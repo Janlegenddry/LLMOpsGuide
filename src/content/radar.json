@@ -1020,6 +1020,473 @@
   },
   {
     "schemaVersion": 1,
+    "id": "vllm-ascend-encoder-cache-async-admission",
+    "kind": "analysis",
+    "title": "vLLM-Ascend 多图排队：encoder 缓存什么时候才可回收？",
+    "summary": "vLLM v0.34.0 与 v0.34.1rc0 的源码对照表明，调度何时释放已消费的 encoder 缓存会影响下一步多图准入。把上游合入、Ascend 待审移植和实机证据分开，附隔离回放与灰度验收。",
+    "publishedAt": "2026-11-26",
+    "reviewedAt": "2026-11-30",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Ascend #23411 · 从源码发现的排队问题",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/23411",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 社区报告者",
+          "status": "attributed",
+          "note": "阅读公开 issue。报告基于源码路径分析，报告者不能在该环境开展 NPU 端到端验证。"
+        },
+        "publishedAt": "2026-11-26",
+        "accessedAt": "2026-11-30"
+      },
+      {
+        "title": "Ascend #23412 · v0.34.0 兼容补丁与验证记录",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/23412",
+        "publishedAt": "2026-11-26",
+        "accessedAt": "2026-11-30"
+      },
+      {
+        "title": "vLLM #68799 · 上游调度顺序和前端校验",
+        "url": "https://github.com/vllm-project/vllm/pull/68799",
+        "publishedAt": "2026-11-20",
+        "accessedAt": "2026-11-30"
+      },
+      {
+        "title": "vLLM v0.34.0 · 固定版本调度代码",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/v1/core/sched/scheduler.py",
+        "accessedAt": "2026-11-30"
+      },
+      {
+        "title": "vLLM v0.34.1rc0 · 预发布标签调度代码",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.34.1rc0/vllm/v1/core/sched/scheduler.py",
+        "accessedAt": "2026-11-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "vLLM v0.34.0 与 v0.34.1rc0 的调度源码显示了不同的 encoder 输入释放位置。",
+        "sourceIndices": [
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "Ascend #23412 尚未合入，目标硬件端到端效果待验证。",
+        "sourceIndices": [
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "多图请求迟迟未入批时，encoder 缓存可回收槽位是否赶得上下次调度？",
+      "加速用例能否在持出负载保持完整流式输出与现有 SLO？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-11-30 公开源码及 PR 核验；作者结果与原创实验设计分开。未在目标 NPU/H20 跑压测，未建议直接修改线上。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：多图尾延迟，先看 encoder 缓存可回收容量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "同一个多图请求如果空载能跑、和小图请求混跑却迟迟进不了批次，应该先区分 encoder 缓存的可回收容量与解码 KV 池，而不是看到排队就加卡。vLLM v0.34.0 的固定标签在结果处理阶段释放已消费 encoder 输入；上游已合入调度时释放，v0.34.1rc0 的固定源码也已出现这个调用。Ascend #23412 是面向 v0.34.0 的开放移植提案，不等于已合入或发版。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最有价值的验证不是把所有请求的平均 TTFT 再测一遍，而是用同一批多图请求，分别测它独跑、与小图混跑时的首次被选中时刻、等待步数、真实首包和完整响应。用结果定是否值得消耗 NPU 回归资源。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：三类缓存故障读数不能混用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "多模态处理器将图像等输入转换为模型可用的特征；这里的 encoder cache 是调度器对已编码输入及其槽位的管理，不等同于存放解码注意力键值的 KV Cache，也不等同于前端用于避免重复发送图片数据的处理器缓存。编码预算按相应的 embedding 位置/槽位记账；同样四张图，并不必然需要同样多槽，且相同内容复用会影响实际压力。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "现场优先把“缓存真的装不下”和“缓存已经用完但还不能回收”拆开。前者是单请求或整体容量问题，后者是生命周期时序问题；仅凭显存曲线、设备忙或 KV hit 不能区分。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：一次调度怎样改变下一步准入",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "编码缓存提前可回收，不是提前物理删除",
+              "caption": "原创时序对照，非硬件实测。N+1 先于 N 的结果回调是异步路径的条件；不假设每批请求都会遇到此顺序。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "old-n",
+                  "label": "调度第 N 步",
+                  "detail": "旧实现已推进请求的逻辑 token 进度，消费过的 encoder 条目还未进入可回收队列。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "调度第 N 步",
+                  "subtitle": "已计入进度",
+                  "tone": "control"
+                },
+                {
+                  "id": "old-next",
+                  "label": "下一步容量紧",
+                  "detail": "异步调度可能在上一步结果入账前开始；多图请求所需一次性空间不足则推迟，不是 GPU 显存 OOM。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "下一步容量紧",
+                  "subtitle": "等待上步回调",
+                  "tone": "kv"
+                },
+                {
+                  "id": "new-n",
+                  "label": "标记可回收",
+                  "detail": "候选在调度记账后解除已消费条目引用；条目可回收不等于立即删除物理缓存。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "标记可回收",
+                  "subtitle": "逻辑引用退出",
+                  "tone": "control"
+                },
+                {
+                  "id": "new-next",
+                  "label": "下一步可复用",
+                  "detail": "后续调度若需要容量，再产生淘汰通知；工作进程按顺序处理，未被淘汰的缓存仍可命中。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "下一步可复用",
+                  "subtitle": "工作进程按序",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old-n",
+                  "to": "old-next",
+                  "label": "N+1 调度读到尚不可回收的容量"
+                },
+                {
+                  "from": "new-n",
+                  "to": "new-next",
+                  "label": "容量评估与工作进程淘汰仍分步"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "v0.34.0：旧回收时机",
+                    "tone": "control",
+                    "nodeIds": [
+                      "old-n",
+                      "old-next"
+                    ]
+                  },
+                  {
+                    "title": "上游修复：调度后记账释放",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "new-n",
+                      "new-next"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "源码中，调度器先推进本步已计入的 token 进度。旧实现把 encoder 输入的释放放在输出处理；异步流水允许下一步抢先读取旧的可回收集合。上游将一部分释放前移，但仍保留输出处理中的调用，因为未完成输出占位可能推迟某些条目的释放。真正淘汰由后续调度和工作进程处理，而不是标记一发生就扔掉本步所需特征。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Ascend 提案仅在 v0.34.0 的分支逻辑上包装基类更新方法，先执行原方法，再检查计划内请求是否带 encoder 输入；不复制上游同一 PR 的多图预算提前拒绝或前端 sender cache 失效修复。不能把上游三个改动合写成这个插件补丁的能力。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定标签、上游回归与 Ascend 提案分开看",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据按版本与试验范围拆分",
+              "columns": [
+                "对象",
+                "观察",
+                "还不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v0.34.0 与 v0.34.1rc0",
+                    "前者只在输出处理调用；后者也在调度更新调用。",
+                    "RC 存在不代表目标 Ascend 镜像含改动。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "上游 #68799，GB200",
+                    "作者的调度器实验：撤回前移逻辑后，多图请求 50 步未入批；带改动第 1 步入批。同步对照两者均第 1 步。",
+                    "此为指定调度夹具，不是稳定版 NPU 的端到端 TTFT。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "Ascend #23412，未合入",
+                    "提案作者报告新 CPU 测试 5 通过，同时说明未在 NPU 做性能验证。",
+                    "更早提交的 CPU 绿灯不能替代当前头提交或硬件证据。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "上游前端 E2E",
+                    "作者在指定 GB200 配置中报告超预算请求 400，随后可容纳的复用请求 200。",
+                    "这是上游完整 PR 结果，不属于 Ascend 的窄补丁。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：别用扩大缓存掩盖释放时序",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "扩大预算可降低竞争出现概率，却会改变内存占用和可服务并发，无法证明释放顺序正确；禁用异步则会改变并发与吞吐，适合作为诊断对照，不宜直接当默认生产修复。相反，前移回收要确认工作进程的步骤顺序、输出占位及实际连接器版本；如果尚无证据，保持原策略而不是人为提前清理缓存。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "小图低并发、纯文本、启用分块预填充与不启用分块预填充的路径都应分桶。零收益或差异只在高压多图桶出现，并不推翻机制；反之只有均值收益却没有准入时序变化，也不能把收益归因于这项修复。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产定位：先找到等待发生在哪一段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "从现有网关请求标识串起请求到达、预处理完成、首次入批、encoder 工作完成、首个可用流式输出和正常结束。若可观测字段不足，可针对回放保留采样事件：每步可回收 encoder 槽、候补请求所需槽位、输出回调时间、是否出现 later-small-request 先入批。采样事件要能关联实际镜像与有效开关。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果首次入批本身未变而首包慢，转查预处理、encoder 计算、传输或出口，不为这个提案扩大灰度；如果同批小图先行且大图在回调后立即获得容量，再评估调度路径。单独记录无效输入、客户端取消和流式中途失败，避免用已完成请求均值隐藏被饿死的请求。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验矩阵：一次只改调度时机",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "测试方案，未在目标环境执行",
+              "columns": [
+                "对照组",
+                "固定条件",
+                "观察项"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "异步旧版 vs 确认可用的候选",
+                    "同一模型权重、前端、硬件、图像尺寸和排序；用冷态多图夹具",
+                    "首入批步、可回收槽位、请求完整终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "多图独跑 vs 多图+较小图交错",
+                    "同一批多图请求及到达方式；两版本各跑两种",
+                    "大图饥饿、客户端 p95 TTFT、合格请求率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同步和纯文本负对照",
+                    "匹配其余配置，按同一脚本重复",
+                    "作用只出现在预期路径；吞吐和错误无意外退化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正常预算边界与取消",
+                    "使用合法合成输入，固定前端/连接器；超预算单独归类",
+                    "不把拒绝/后续复用行为误报成窄补丁收益；核对结束和缓存恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先用 CPU 级单元测试证明版本门和回收调用，再申请目标型 NPU。运行顺序交错、重复固定样本，并另留一组未参与调参的流量回放，避免只对一个到达序列优化。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：怎么决定通过、暂缓或回退",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "先约定判据，再看结果",
+              "columns": [
+                "判定",
+                "最低证据",
+                "失败动作"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "通过",
+                    "确认实际加载候选；多图受压桶入批等候下降；原有 TTFT、有效完成率、输出契约守住约定 SLO",
+                    "人工批准后才可进入小流量灰度"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "暂缓",
+                    "实际加载版本、候选覆盖、回收时序或目标 NPU 结果无法核对",
+                    "补证据；不让 CPU 通过代替服务验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回退",
+                    "出现缓存缺失、错图/异常输出、大图不结束或线上 SLO 越线",
+                    "按已有操作恢复镜像/策略并验证流式终态；保留对应样本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "实效指标推荐报每万条合格请求卡时和每秒合格完成数。总发起中的超时和未完成不能从分母消失；预期非法输入单列，不计入合法请求 SLO。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：昇腾实机、镜像与上游完整修复的落地范围",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "未在 Ascend NPU 或 H20 跑端到端实验；目标镜像是否基于 v0.34.0、运行时是否启用异步、是否走该路径都要从实物确认。上游 RC 的源码证据不证明生产插件支持此 RC。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "公开提案仍开放；提案作者没有给出 NPU 量化收益。上游另明确列出一个未处理的 Rust 分块预填充单项超预算边界，不从本次修复外推。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "flashinfer-v076-prefill-plan-host-buffer-lifetime",
     "kind": "release",
     "title": "FlashInfer v0.7.6：Prefill 计划的页锁缓冲，什么时候才能复用？",
