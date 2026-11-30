@@ -1,6 +1,515 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-worker-context-budget-release-gate",
+    "kind": "analysis",
+    "title": "SGLang 长请求上线门禁：为什么同一个请求会从裁剪变成 400",
+    "summary": "模型标称上下文、Worker 有效预算和 API 合同是三件事。核对主线请求长度变更、拆分 AMD CI 观察和 CPU 校验，并给出无须先改生产配置的灰度门禁。",
+    "publishedAt": "2026-11-28",
+    "reviewedAt": "2026-11-29",
+    "topics": [
+      "SGLang",
+      "故障分析",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #53454 · 主线合入记录与改动说明",
+        "url": "https://github.com/sgl-project/sglang/pull/53454",
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "SGLang 29e67c3 · Worker 长度计算和提示词校验",
+        "url": "https://github.com/sgl-project/sglang/blob/29e67c3294f89067a7693dc8a4a945a72eac6e01/python/sglang/srt/managers/utils.py",
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "SGLang 29e67c3 · Python 入口请求验证",
+        "url": "https://github.com/sgl-project/sglang/blob/29e67c3294f89067a7693dc8a4a945a72eac6e01/python/sglang/srt/managers/tokenizer_manager.py",
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "SGLang 29e67c3 · Rust 入口请求验证",
+        "url": "https://github.com/sgl-project/sglang/blob/29e67c3294f89067a7693dc8a4a945a72eac6e01/rust/sglang-server/src/tokenizer_manager/to_scheduler_validation.rs",
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "AMD CI Monitor · DCP4/HiCache 长度拒绝观察",
+        "url": "https://github.com/sgl-project/sglang/pull/53454#issuecomment-7234719594",
+        "review": {
+          "category": "community",
+          "publisher": "AMD CI Monitor",
+          "status": "attributed",
+          "note": "核对上游公开 CI 监控评论和关联失败任务；200 条计数来自监控方，未在相同镜像与硬件独立复跑。"
+        },
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "SGLang v0.5.23 · 稳定引擎发行记录",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v0.5.23",
+        "publishedAt": "2026-11-02",
+        "accessedAt": "2026-11-29"
+      },
+      {
+        "title": "SGLang #53689 · Rust 启动冒烟用例调整",
+        "url": "https://github.com/sgl-project/sglang/pull/53689",
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-11-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "主线 #53454 统一长度判定。模型上下文容得下、Worker KV 总预算容不下时，显式请求默认拒绝而不是悄悄减少输出上限。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "同一套长上下文 API 用例应同时校验容量边界、客户端可见结果与重试行为，而非只看短请求、吞吐或健康探针。",
+        "sourceIndices": []
+      },
+      {
+        "status": "pending",
+        "text": "未验证任何实际生产镜像、网关、H20 或昇腾流量，也未测量线上影响。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "入口是否保留调用方未传输出上限的语义？",
+      "同一个长度错误在直连与经过网关时如何呈现和归类？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "核对 2026-11-28 合入的主线 29e67c3、v0.5.23 发行记录、指定 AMD CI 评论和后续 Rust 冒烟修订。独立运行 Python AST 提取的 CPU 长度校验；未启动引擎，不代表 Rust、HTTP、网关或生产硬件实测。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：上线要验请求长度合同，不只验能否生成",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "SGLang 主线 #53454 的默认行为有一个会被客户端感知的变化：输入加显式输出预算虽然没有超过模型上下文，但超过当前 Worker 的 KV 容量时，默认返回长度错误。旧路径曾可能先接受，再由调度器缩短允许生成的长度。变更已合入，不在此前发布的 v0.5.23 中。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这不是“实现 32K 就应保证每个请求提出 32K 输出”的问题。SRE 的验收对象是相同请求在候选镜像、相同模型和入口下，究竟被明确拒绝、完整服务，还是悄悄改写；否则提升吞吐的参数改动也可能把原来的长请求排除在好看的吞吐数字之外。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么模型 32K 而 Worker 可能只能支持 16K",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "模型上下文长度是上界，不是当前实例的单请求承诺。初始化后的有效 KV 容量会受模型形态、设备与并行、池配置等影响；它也不是瞬时空闲 KV。队列中暂时缺页、单条请求从数学上永远放不下，诊断和处理不同。对这次变更，先确认固定的 Worker 边界，再看运行态拥堵，不要把两种现象归到同一条告警。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "举例：模型上下文 32,768、Worker 有效容量 16,384，渲染后的输入 400 个 token，不考虑预留。请求 15,984 个新 token 刚好达到总限，请求 15,985 个则只超过一位。这里核验的是最大生成预算，不要求模型实际生成这么长；模型也可能更早遇到停词。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "两道边界：提示词能不能进，显式预算能不能兑现",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "以主线确切提交为准，总上限 L 取模型上下文和 Worker KV 容量的较小值。最大输入 L−1−5−dLLM block−预留 token，等于该值时可通过长度检查。Python 入口对显式输出请求使用渲染输入加预留后的剩余预算；对未指定预算的请求不触发这一条显式预算分支，不代表不受下游限制。"
+            },
+            {
+              "type": "diagram",
+              "title": "同一个显式输出预算，两个检查位置",
+              "caption": "原创对照示意，非硬件实测。两条泳道都假定提示词本身合规；原路径只画出「模型上限通过但 Worker 总预算不足」这一类请求。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "old-front",
+                  "label": "入口先放行",
+                  "detail": "旧流程的相关入口先按模型上下文校验；P 表示渲染后的输入。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "入口先放行",
+                  "subtitle": "按模型上限",
+                  "tone": "control"
+                },
+                {
+                  "id": "old-sched",
+                  "label": "调度再裁剪",
+                  "detail": "调度器按 Worker 可用总预算收紧输出上限；客户端可能看到正常结束或触及长度限制。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "调度再裁剪",
+                  "subtitle": "输出预算缩小",
+                  "tone": "kv"
+                },
+                {
+                  "id": "new-front",
+                  "label": "入口用实限",
+                  "detail": "候选版本的 Python 或 Rust 入口使用 Worker 传来的边界，校验输入和显式输出预算。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "入口用实限",
+                  "subtitle": "模型与 KV 取小",
+                  "tone": "control"
+                },
+                {
+                  "id": "new-sched",
+                  "label": "拒绝或裁剪",
+                  "detail": "默认拒绝超过预算的请求；显式允许自动裁剪时，超额的输出预算可裁剪，多模态提示词超长另有保护。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "拒绝或裁剪",
+                  "subtitle": "由策略决定",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old-front",
+                  "to": "old-sched",
+                  "label": "旧路径：进入调度后再限长"
+                },
+                {
+                  "from": "new-front",
+                  "to": "new-sched",
+                  "label": "新路径：先决定能否进入调度"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "先放行、再裁剪",
+                    "tone": "control",
+                    "nodeIds": [
+                      "old-front",
+                      "old-sched"
+                    ]
+                  },
+                  {
+                    "title": "按 Worker 实际上限校验",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "new-front",
+                      "new-sched"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "如果明确开启自动裁剪，超额的显式输出预算可被缩减并留下警告。不要把它和多模态提示词裁剪混为一谈：该提交对超长多模态输入选择拒绝，以免破坏展开后的资源占位。覆盖入口以实际启用的 Python 或 Rust 为准。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "合入、测试、生产是三种不同证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开来源与独立证据各证明什么",
+              "columns": [
+                "证据",
+                "可确认或可归因",
+                "不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#53454 / 29e67c3",
+                    "11 月 28 日主线合入；确切提交中存在两道长度检查。",
+                    "任一实际镜像已携带该变更。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "上游 AMD CI 监控",
+                    "DCP4/HiCache 用例在 16,384 有效上限下请求 16,000 新 token；监控报告 200 条 GSM8K 请求被拒。",
+                    "H20、其他模型或生产也必然受影响。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立 CPU 夹具，8/8",
+                    "从提交源码提取长度函数及 Python 校验的长度部分：边界相等、超一、遗漏、裁剪、预留、输入等限、输入超限、多模态超限均符合断言。",
+                    "HTTP 状态映射、Rust 同行路径、真实模板、流式终止、调度与 GPU 性能。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "#53689",
+                    "后续 Rust 启动冒烟将其 4 token 的测试上下文改为 8。",
+                    "修好了上述 AMD 用例，或调整了所有 Worker 的默认上限。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "AMD 监控的结果提供了排查方向，不是单提交消融。以该报告的 16,384 与 16,000 作教学计算，留给渲染提示词和预留的空间至多 384；看题目文本长度不够，还要把模板、角色、任务格式以及预留纳入。报告并未独立重跑 AMD 数据。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "明确拒绝与兼容裁剪怎么选",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "明确拒绝适合调用方能识别输入不合规并主动缩短历史或调整预算的接口，避免把改写客户端意图伪装成正常结果。裁剪仅适合业务已明确接受输出预算被收紧的路由；用它兼容旧行为时，仍需记录请求值和最终值，并验工具调用完整性、长度终止和任务成功率。不要因短期 4xx 上升就全局打开裁剪。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "缩短 gateway 默认预算、增加单请求可用容量、在入口发现超额并提示调用方重试之前改写请求，是三个不同动作。分别影响语义、成本和失败处理。只换成一个更大的模型上限不是扩大真实 KV 预算。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "先对同一个逻辑请求核对网关和 Worker",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "选一个 SGLang/H20 的隔离测试路由，记录镜像、模型与模板版本、实际 Worker 的总限和输入限、预留、路由目标，以及入口最终发给引擎的输出预算。流式与非流式分别核对；业务入口层将错误映射成 400、重试、回退还是合成 SSE，属于要测的结果，不是引擎源码能给出的结论。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "生产假设：候选版本拒绝了一批以前被裁剪仍能返回的调用，短请求健康，聚合 TPS 却上升。验证时把原始逻辑请求作为分母，同时保留每次尝试、回退目标和实际 revision；预设超额负例不计入有效业务 goodput，但线上原本兼容的调用不能在分母里事后抹除。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "先跑七个定向用例，再做小流量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同模型和模板、固定拓扑与已核验版本；下表为待执行的服务实验",
+              "columns": [
+                "用例",
+                "对照与观察",
+                "预期或门禁"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "E1 显式预算恰好等于剩余",
+                    "现用与候选分别直连 / 经过网关；按实际 token 数构造。",
+                    "不触发这道长度拒绝；生成和业务输出另验。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E2 显式多一个 token",
+                    "保留 HTTP 状态、错误类别、原始流事件和请求 ID。",
+                    "默认拒绝，且不被包装成成功或原样自动重试。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E3 省略输出预算",
+                    "并排记录客户端 body 与网关下游 body。",
+                    "若网关填了默认值，它已不是引擎省略组。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E4 单独启用裁剪",
+                    "候选隔离组启用；获取预算调整警告。",
+                    "有效预算符合剩余，并能识别因此触及长度限制的响应。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E5 输入等限和超一",
+                    "固定显式输出或省略；对比真实输入序列。",
+                    "恰等于输入边界不能因 off-by-one 被误拒。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E6 预留变化",
+                    "保持其他条件，仅观察投机配置后的真实预留及边界。",
+                    "按新边界重跑 E1–E3；不能靠流式 HTTP 200 判断。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E7 多模态超长",
+                    "仅在模型和路由支持时跑；按展开后的输入计数。",
+                    "不能以文本 ID 子串裁剪截断图像/多模态占位。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收口径：先看语义变化，再看流量收益",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "发布决定需要的最小证据",
+              "columns": [
+                "判定",
+                "必须能观察到",
+                "动作"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "通过定向回归",
+                    "两条路径均对齐长度边界、错误分类、实际预算、终止状态；短/长及需要的工具输出夹具齐备。",
+                    "只进入小流量验证，不以 CPU 夹具直接放量。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "不确定",
+                    "模板计数、Worker revision、尝试链、请求类别或流终点缺失。",
+                    "保持现有流量比例，补证，不算通过。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "阻断或回滚",
+                    "正常边界误拒、网关吞错或回退循环、流式合同破坏，或合法长请求切片达不到事先约定的 SLO。",
+                    "保留原镜像与入口策略的成对回滚；不临时掩盖症状。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "收益成立",
+                    "合规成功定义一致，长请求覆盖足够；TTFT/TPOT、完整响应和每万合格请求卡时没有越过预设约束。",
+                    "负载匹配后再报告生产收益。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：实际版本、流式行为与长请求比例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "未获取任何部署环境信息。后续应确认具体现用和候选镜像是否包含确切修订、入口使用何种前端、是否存在网关默认补参、是否支持按业务请求拆分观察 4xx 和流式终止。未证明 vLLM-Ascend 有同一实现，仅可复用验收思路。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "CPU 校验只抽取 Python 长度分支并为无关对象提供最小替身，未启动引擎也未测试网络。公开 AMD 监控和后续 Rust smoke 的证据不互相替代，未确认该 AMD 任务之后何时恢复。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "inferrsi-v034-measurement-check-status-gate",
     "kind": "release",
     "title": "InferRSI v0.3.4：样本和清理记录都在，为什么还不能给性能分？",
