@@ -39973,6 +39973,618 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-pp-prefill-decode-kv-reservation",
+    "kind": "analysis",
+    "title": "SGLang PP Prefill 延后 Decode KV 预留：省的是槽位，代价可能是 TTFT",
+    "summary": "SGLang #45337 已合入 main。固定 GB300 试验显示待传 KV 预留降低，但首 token 平均变慢；用版本对照、机制图与 A/B 验收区分等待阶段和真实线上收益。",
+    "publishedAt": "2026-10-20",
+    "reviewedAt": "2026-12-01",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #45337 · PP Prefill 延后预留与同构实验",
+        "url": "https://github.com/sgl-project/sglang/pull/45337",
+        "publishedAt": "2026-10-20",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang · #45337 合入点的固定策略说明",
+        "url": "https://github.com/sgl-project/sglang/blob/de631c3be6a2245d76c774d0e5d30cbedf0ffc89/docs/docs/advanced_features/pd_disaggregation.mdx",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang v0.5.23 · Decode KV 分配策略",
+        "url": "https://github.com/sgl-project/sglang/blob/v0.5.23/docs/docs/advanced_features/pd_disaggregation.mdx",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang v0.5.23 · 请求计时统计定义",
+        "url": "https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/observability/req_time_stats.py",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang #48205 · just_in_time 开放提案",
+        "url": "https://github.com/sgl-project/sglang/pull/48205",
+        "publishedAt": "2026-11-03",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang #53860 · PP 测试夹具跟进",
+        "url": "https://github.com/sgl-project/sglang/pull/53860",
+        "publishedAt": "2026-11-29",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang v0.5.23 · Decode 分配、传输与入队",
+        "url": "https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/disaggregation/decode.py",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang v1.0.0 · 12 月 1 日标签",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
+        "publishedAt": "2026-12-01",
+        "accessedAt": "2026-12-01"
+      },
+      {
+        "title": "SGLang v1.0.0 · 固定标签仍限制 PP1",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.0/docs/docs/advanced_features/pd_disaggregation.mdx",
+        "accessedAt": "2026-12-01"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "11 月 29 日 #45337 合入 main；P 端支持 PP，D 端仍要求 PP1。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "v1.0.0 标签的该策略文档仍限制 PP1，不能把 main 的 PP 支持当成该标签能力。",
+        "sourceIndices": [
+          7,
+          8
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标硬件实际收益、链路与线上 SLO 尚待验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "长请求首包慢在等目的页、等 P 完成，还是等 KV 实际搬运？",
+      "目标负载是否同时改善合格完成数和资源成本？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-01 核对公开 PR、固定标签及合入点；作者 GB300 数据不是 H20/Ascend 实机结论，未执行本文回放。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：少占 Decode 槽，不等于首 token 更快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "SGLang #45337 于 2026-11-29 合入 main，让使用流水线并行的 Prefill 也能采用延后 Decode KV 预留。它改变的是单请求什么时候占到 Decode 池里的槽，不是全局 KV 池大小；v0.5.23 的同名开关仍限制 PP 为 1。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                7,
+                8
+              ],
+              "text": "12 月 1 日出现的 v1.0.0 标签指向 168f85b，固定标签的此处策略说明仍要求 PP1。不要用 main 的合入日推断 release 分支已包含该能力；这不是关于未来版本或下游定制镜像的判断。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者在 GB300 的同构低负载测量中，延后策略显著减少尚未收到 KV 的请求所占槽位，但 0.8 请求/秒时配对平均 TTFT 多 121–152 ms，吞吐仍由到达速率决定。先判断服务究竟卡在 Decode 槽位还是握手时延，再决定是否值得试。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么 Decode 还没算，就已经占 KV",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "P/D 分离时，Prefill 处理输入，Decode 要拿到可用于后续生成的 KV。默认提前分配可以先准备接收位置，但长 Prefill 使得 Decode 容量在一段时间内被“预订却没收到货”。如果同一时间有很多长请求，受影响的是其他请求可用的 KV 页，而不是每张卡显示的物理显存必须增加。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "从运维角度看，至少分出已运行请求的 KV、已留槽等待输入的 KV、空闲页和其他管理状态。只有等待态持续挤压可用页，延后预留才可能改善准入；整体 GPU 忙或总显存高都不足以证明这个前提。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：延后目的地分配，逐 stage 确认写入",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一个 KV 目的地，两个不同的预留时点",
+              "caption": "原创机制示意，非实测刻度。两行比较同一请求，箭头表示因果或前置条件；PP 模型张量和 P→D KV 不是同一路数据。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "early-reserve",
+                  "label": "D 提前留槽",
+                  "detail": "Decode 在 Prefill 完成前为请求留出 KV 目的槽位。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "D 提前留槽",
+                  "subtitle": "先给目的地址",
+                  "tone": "kv"
+                },
+                {
+                  "id": "early-prefill",
+                  "label": "P 分段计算",
+                  "detail": "计算过程中 D 的槽位已不可供另一个请求使用；特定配置可重叠分块计算和传输。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "P 分段计算",
+                  "subtitle": "槽位等待数据",
+                  "tone": "compute"
+                },
+                {
+                  "id": "early-ready",
+                  "label": "D 等齐结果",
+                  "detail": "Mooncake 传入 KV，Decode 确认所需数据后进入可运行请求的等待队列。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "D 等齐结果",
+                  "subtitle": "再进调度队列",
+                  "tone": "communication"
+                },
+                {
+                  "id": "late-prefill",
+                  "label": "P 先算结果",
+                  "detail": "Prefill 的 PP stage 接受最后计算结果后发布就绪；各 stage 保存自己的层 KV。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "P 先算结果",
+                  "subtitle": "暂不占 D 槽",
+                  "tone": "compute"
+                },
+                {
+                  "id": "late-reserve",
+                  "label": "D 收到就绪",
+                  "detail": "建立目的地依赖握手。没有目的槽，P 保留已生成的 KV，不会仅凭就绪通知就开始写。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "D 收到就绪",
+                  "subtitle": "再分配目的槽",
+                  "tone": "kv"
+                },
+                {
+                  "id": "late-ready",
+                  "label": "D 等齐回执",
+                  "detail": "各个 P stage 与目的端完成传输，所需成功消息齐全后 Decode 才可以继续调度。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "D 等齐回执",
+                  "subtitle": "再进调度队列",
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "early-reserve",
+                  "to": "early-prefill",
+                  "label": "预留与握手在 Prefill 完成之前"
+                },
+                {
+                  "from": "early-prefill",
+                  "to": "early-ready",
+                  "label": "KV 传入并确认"
+                },
+                {
+                  "from": "late-prefill",
+                  "to": "late-reserve",
+                  "label": "先有 Prefill 就绪通知"
+                },
+                {
+                  "from": "late-reserve",
+                  "to": "late-ready",
+                  "label": "各 stage 写入自身层并返回成功"
+                }
+              ],
+              "presentation": {
+                "kind": "boundary",
+                "panels": [
+                  {
+                    "title": "early：先预留，再等数据",
+                    "tone": "control",
+                    "nodeIds": [
+                      "early-reserve",
+                      "early-prefill",
+                      "early-ready"
+                    ]
+                  },
+                  {
+                    "title": "prefill_complete：就绪后再预留",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "late-prefill",
+                      "late-reserve",
+                      "late-ready"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "候选允许 P 的 PP stage 就绪通知触发 Decode 准入，Decode 把目的地址分发回各 stage，各 stage 等本地结果和目的地齐备才写入对应层。Decode 仍要收到所需的全部 stage 成功通知。通知改由传输 worker 在传输完成后发出，不再把 P 调度侧的释放时机当作 Decode 启动的必经等待；复用同一 bootstrap room 时，旧轮状态的清理仍需核对。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这里有两种等待：PP stage 之间对控制或计算进度的等待，以及跨 P/D 角色搬运 KV 的等待。看到其中一条通信链路正常，不能给另一条签字。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：相同构建、低负载，只观察到库存和延迟变化",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开证据与结论边界",
+              "columns": [
+                "资料",
+                "观察",
+                "不能据此推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v0.5.23 与 main",
+                    "固定标签要求 PP1；11 月 29 日的合入点支持 P 端 PP，D 仍要求 PP1。",
+                    "已装镜像具备该提交。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP4，0.8 请求/秒，两次每组",
+                    "early 的时间平均占槽 79–81k token；候选 21.5–21.6k；平均配对 TTFT +121–152 ms。",
+                    "峰值容量、生产吞吐或 H20 收益。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "实验边界",
+                    "GB300、GLM-5.2 NVFP4 虚拟权重、模拟 MTP、Mooncake over NVLink，无 HiCache；池约 210 万 token，没有成为瓶颈。",
+                    "真实模型输出质量、RDMA 或高负载表现。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "另一个 Agent 流量对比",
+                    "不同构建和后端设置，且对照有错误。",
+                    "不能把 +15.7% 当作单个策略的因果收益。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "回归跟进 #53860",
+                    "修复关联测试夹具对已移除内部类型的依赖。",
+                    "该测试调整等于新的运行时修复。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "bars",
+              "title": "GB300 PP4 实验：Decode 平均预留库存",
+              "caption": "作者在 0.8 请求/秒的两次运行区间。图只显示各组区间端点，单位千 token；不是吞吐、KV 池总容量或 H20 结果。",
+              "unit": "千 token",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "series": [
+                {
+                  "label": "early：区间下端",
+                  "segments": [
+                    {
+                      "label": "下端或上端",
+                      "value": 79
+                    }
+                  ]
+                },
+                {
+                  "label": "early：区间上端",
+                  "segments": [
+                    {
+                      "label": "下端或上端",
+                      "value": 81
+                    }
+                  ]
+                },
+                {
+                  "label": "prefill_complete：区间下端",
+                  "segments": [
+                    {
+                      "label": "下端或上端",
+                      "value": 21.5
+                    }
+                  ]
+                },
+                {
+                  "label": "prefill_complete：区间上端",
+                  "segments": [
+                    {
+                      "label": "下端或上端",
+                      "value": 21.6
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "图表里的占槽量是作者用输入长度乘对应阶段等待时间、再对窗口归一化得到的估算，不是每张卡的逐页分配器实测。比较区间端点也不是置信区间。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：让出 D 的页，同时把握手放到关键路径上",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "延后分配把一部分等待移到 Prefill 侧，并可能失去分块预填充和 KV 搬运的重叠。如果 D 本来有余量，这笔成本不会自动换来吞吐；如果 D 被大量未到货的预留挤满，则值得用实际流量验证能否提高满足 SLO 的有效请求吞吐。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "合入点要求 Mooncake、Python bootstrap、实际 attention TP/CP 为 1、Decode PP1，且互通 P/D 同版本同策略。顶层 TP 不一定等于 attention TP；有 attention DP 时要核对实际分组。不要把 PP 支持理解成任意多机 TP+PP 都适用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4
+              ],
+              "text": "另行提出的 just_in_time 试图贴近传输开始再留槽，12 月 1 日核对时仍开放。它不是 #45337 已交付的第三种策略。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产判断：先分清楚在等槽、等计算还是等链路",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3,
+                6
+              ],
+              "text": "v0.5.23 的 Decode 计时日志把 bootstrap、分配等待、transfer 阶段、进入可运行队列后的等待分开。transfer_duration 从 Decode 进入传输等待计起，至数据处理后入等待队列结束，早预留时可能包含 Prefill 未完成和控制路径推进；它不是网卡线速计时。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议先在已有日志找同一请求和同一尝试，不跨机直接相减不同进程的单调时钟。用 Decode 的本地阶段间隔判断慢在哪边，再联看 Prefill 完成、Mooncake 发送/接收证据和网关首个有效输出与终态。如果 transfer 阶段变长，但实际搬运时间不变而 P 完成延后，先追计算或调度。如果分配等待变长且可用页与预留库存同步挤压，再考虑调整预留策略。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果看不到已分配且未到货的库存，先把不足作为观测盲区。不能用 KV 使用率高、单个阶段长或一次健康检查结果倒推出容量瓶颈。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离回放：不先动线上配置",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实验矩阵（待执行）",
+              "columns": [
+                "分组",
+                "保持恒定",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "已批准的基线回放",
+                    "固定镜像、模型、精度、缓存热度和同一到达序列",
+                    "短/长输入分桶；关联请求、尝试、各角色耗时与网关终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "低负载对照",
+                    "兼容 P/D 镜像完全一致，只变预留策略；交错重复",
+                    "分配等待与握手代价、P 端 KV 保留、完整流"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "受控近饱和",
+                    "保持输出目标、长短比例、可用配额和到达节奏；保留未参与调参的窗口",
+                    "持有队列、最老等待、TTFT/TPOT 尾部、每秒合格完成数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "配置与生命周期负对照",
+                    "隔离环境分别检查不兼容配对、取消、超时、重算",
+                    "拒绝是否可观测；是否有未释放槽位、重复接收或客户端终态丢失"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先拿到实际加载的启动配置和 worker 版本，再申请目标机。既有镜像如果缺功能或不满足 topology，保留诊断数据就停在观察，不要把验证变成一串并行的引擎升级。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：不拿一条平均值替代上线证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "通过、暂缓与回退",
+              "columns": [
+                "判决",
+                "判据",
+                "动作"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "通过",
+                    "P/D 版本和有效参数明确；持出窗口队列不持续积压，端到端正确性与 TTFT/TPOT 守现有 SLO，同时目标负载下改善有效吞吐或卡时成本。",
+                    "人工审核后才小流量验证。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "暂缓",
+                    "只能证明占槽降、不能证明有容量瓶颈，或阶段指标和客户端结果无法配对。",
+                    "保持原策略；补样本或可观测性。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回退",
+                    "流式终态异常、缓存残留、长请求尾延迟越线或有效吞吐下降。",
+                    "先停止向候选引流，按既有发布流程恢复配对策略，再验证客户端恢复。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "有效吞吐以每秒满足约定延迟、错误和完整性要求的请求数计。把发起、接受、超时、取消、完整终态分别对账，禁止只看成功样本。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：实际硬件、网络和重试覆盖",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "公开数据不是目标硬件验证。H20、Ascend、不同 RDMA 网络与自定义运行环境的结果未知；需要分别核对实际发布包含关系、attention 分组、跨机连通、启动参数以及版本配对。公开低负载实验没有观察到 Decode retraction，不能代替本地 room 复用回归。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "delta-tokenizer-front-end-boundaries",
     "kind": "analysis",
     "title": "Delta Tokenizer：KV命中之后，CPU入口还在等待什么",
