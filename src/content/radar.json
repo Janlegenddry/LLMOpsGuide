@@ -1,6 +1,510 @@
 [
   {
     "schemaVersion": 1,
+    "id": "adaption-autoscientist-inference-rsi-gates",
+    "kind": "analysis",
+    "title": "推理 RSI：AutoScientist 两轮达标，怎样证明下次也更快？",
+    "summary": "八张 B200 上的 SGLang 配置搜索对比，分开看达标速度、终局性能与跨任务历史价值；给出面向推理 SRE 的盲测门和预算口径。",
+    "publishedAt": "2026-12-01",
+    "reviewedAt": "2026-12-02",
+    "topics": [
+      "SGLang",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Adaption · AutoScientist 推理配置搜索实测",
+        "url": "https://adaptionlabs.ai/blog/cloudflare-and-adaption-self-improving-intelligence-for-optimized-inference",
+        "review": {
+          "category": "blog",
+          "publisher": "Adaption",
+          "status": "attributed",
+          "note": "已核对正文、图注、表 1 目标与试验边界；实验由作者报告，不是 Cloudflare 生产验证。"
+        },
+        "publishedAt": "2026-12-01",
+        "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "Harvard Systems Group · 线上编码 Agent 会话表征",
+        "url": "https://systems.seas.harvard.edu/blog/agentic-traces-freeinference",
+        "review": {
+          "category": "blog",
+          "publisher": "Harvard Systems Group",
+          "status": "attributed",
+          "note": "已核对来自生产流量与独立基准回放的会话长度和输入规模对照；不是本地工作负载。"
+        },
+        "publishedAt": "2026-11-04",
+        "accessedAt": "2026-12-02"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "先衡量首个合格配置的探索成本，再比较等预算最佳结果；两者不是同一排名。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "公开材料不能单独量化历史试验记录的跨任务收益，线上验证未建立。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "把历史账本作为唯一实验变量时，首个合格配置的卡时能降低多少？",
+      "留出真实会话后，最优配置是否仍然合格？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "Adaption 作者实验与 Harvard Systems Group 的独立负载表征，核验至 2026 年 12 月 2 日；未执行目标硬件、自动优化任务或生产变更。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：两轮找合格配置，不等于生产更快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "这个推理 RSI 案例证明的主要是“更早找到合格配置”的作者观测，不是最高吞吐、不是卡时降低，也不是 Cloudflare 已上线。在同一公开试验中，AutoScientist 第 2 轮到 59.5 tok/s/user，Codex 第 10 轮到 62.0；后者在已测合格配置里反而约高 4.2%。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "值得借鉴的是让代理试错、让证据决定准入。最先衡量的是找到第一个合格配置要用多少卡时，然后才是等预算下最好配置的服务收益。要证明“越做越会”，单独测试历史账本是否在新任务上带来改善。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：配置搜索不是线上改引擎",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者在单机八张 NVIDIA B200 上跑 SGLang。与通用 Agent 的表 1 对照固定 64 并发、8K 输入、1K 输出；作者报告底层模型、工具和 10 次试验预算相同。合格约束包括 p95 TTFT ≤8 秒、p95 端到端延迟 ≤35 秒。文章另有 8 并发 GLM-5.2 示例，不能把两个条件的提升拼在一起。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "文章称此前试验的经验能指导新搜索，公开材料没有把历史、提示、初始化方式和工具编排的贡献拆开。实验中展示的是配置选择和约束搜索，不等于自动修改 kernel 或自动决定生产发布。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：代理可以试错，但不能自己修改裁判",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从配置试验到跨批次改进：两段证据",
+              "caption": "原创实验设计，非 Adaption 内部实现复刻，非测量图。前一组验证闭环能提案和筛选，后一组验证历史是否产生可转移价值。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "固定目标",
+                  "detail": "冻结镜像、同一基线、资源上限和验收阈值。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "固定目标",
+                  "subtitle": "锁硬件与 SLO",
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "提出候选",
+                  "detail": "代理读测量和失败原因，提出下一份允许的配置差分。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "提出候选",
+                  "subtitle": "有限配置改动",
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "同条件测",
+                  "detail": "记录配置指纹、耗时、卡时、质量、TTFT、TPOT 和结局。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "同条件测",
+                  "subtitle": "留痕包括失败",
+                  "tone": "communication"
+                },
+                {
+                  "id": "g",
+                  "label": "按同一规则判定",
+                  "detail": "冻结验收规则；失败给出原因但不降低门槛。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "独立判定",
+                  "subtitle": "先过硬约束",
+                  "tone": "control"
+                },
+                {
+                  "id": "d",
+                  "label": "保留合格候选",
+                  "detail": "只保留通过当轮约束的配置；不等于盲测通过，更不等于批准生产上线。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "保留候选",
+                  "subtitle": "上线仍需人审",
+                  "tone": "control"
+                },
+                {
+                  "id": "e",
+                  "label": "给下一轮",
+                  "detail": "失败和成功尝试都进入可审计账本；不能把留出集反馈给搜索。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "给下一轮",
+                  "subtitle": "包括反例",
+                  "tone": "kv"
+                },
+                {
+                  "id": "f",
+                  "label": "跨任务检验",
+                  "detail": "等起点、等预算、按会话切分；测是否能在新任务更快找出合格配置。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "跨任务检验",
+                  "subtitle": "有账本对空白",
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "隔离留出回放",
+                  "detail": "按会话或时间隔离最终数据；对照候选和基线，避免测过的样本进入探索反馈。",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "留出回放",
+                  "subtitle": "结果不回流搜索",
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "冻结资源和目标"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "部署候选并采集完整结果"
+                },
+                {
+                  "from": "c",
+                  "to": "g",
+                  "label": "按预先写好的门槛判定"
+                },
+                {
+                  "from": "g",
+                  "to": "b",
+                  "label": "不合格：错误与代价进入下一轮"
+                },
+                {
+                  "from": "g",
+                  "to": "d",
+                  "label": "合格：送独立验收，不自动放量"
+                },
+                {
+                  "from": "d",
+                  "to": "e",
+                  "label": "保存成功与失败证据"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "下一批比较有账本与空白"
+                },
+                {
+                  "from": "f",
+                  "to": "h",
+                  "label": "将候选送到隔离留出数据验收"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "单批次：闭环找配置",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "g"
+                    ]
+                  },
+                  {
+                    "title": "跨批次：历史有没有用",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "d",
+                      "e",
+                      "f",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "每次试验需要能还原完整因果链：候选差分 → 运行工件身份 → 成功启动和预热 → 回放窗口 → 按同一规则计算合格结果 → 留存或拒绝。将失败的启动、OOM、超时和只产出半段流的请求记入结果，避免搜索器只学会筛掉坏样本。搜索反馈和最终留出回放由不同数据集合产生。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：把寻优效率和终局质量拆开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者表 1 的固定并发展示；单位 tok/s/user，不是集群 goodput。",
+              "columns": [
+                "试验臂",
+                "首个合格轮 / 合格速度",
+                "最快候选如何判读"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "AutoScientist",
+                    "第 2 轮；59.5",
+                    "表中最快 59.5，合格。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Codex CLI",
+                    "第 10 轮；62.0",
+                    "表中最快 62.0，合格。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "OpenCode",
+                    "十轮内没有合格结果",
+                    "78.6，但 p95 TTFT 11.1 秒，超过 8 秒。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Prime Agent",
+                    "十轮内没有合格结果",
+                    "75.3，但 p95 TTFT 11.4 秒，超过 8 秒。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者还报告四个模型相对默认设置快 33%–73%，以及两个有公开专家配置的对照。那是另一组基线，不应与代理比较的轮数或实际成本合并，也不自动验证线上稳定性。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：试验次数少不必然更便宜",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "同一试验次数预算允许每轮的部署、编译、加载和压测成本不同。若一轮用掉一小时而另一轮只用十分钟，“第几轮找到”就不能替代从开始到首个合格结果的墙钟时间和累计卡时。统计需要包含失败、提前终止、镜像加载和必要的预热，不只计算最终性能窗口。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "单负载越容易调出漂亮数字，越需要盲测新负载。独立会话研究里，线上编码 Agent 的会话中位时长是 30.2 分钟，SWE-Bench 回放是 3.2 分钟；请求输入中位值分别 129.1K 与 25.4K。它提醒应保留会话间隔和上下文变化，不能拿该研究的具体分布替代本地负载。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：SRE 拿住裁判和发布权",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先只给一个模型、一个非生产环境、一组允许的调参项。引擎或代理提出小范围候选，SRE 冻结基准、维护选流分层、负责客户端质量门和回滚条件。不要同时换模型、硬件、引擎及并行拓扑，否则无法解释结果。人工审阅之后另走灰度，灰度不授予代理修改生产系统的能力。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对结构化输出与流式请求，合格完成应同时满足正确终态、有效内容或有效工具调用及延迟目标。首包 200、输出 token 计数、缓存水位和 GPU 利用率可以诊断，不能替代这个分母。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：把“带历史”做成唯一差异",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原创非生产 A/B；搜索集和最终留出按会话与时间切分。",
+              "columns": [
+                "试验臂",
+                "相同条件",
+                "唯一变化与观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "人工基线",
+                    "模型、镜像、拓扑、同一流量集、冷暖及预算一致。",
+                    "固定采用当前合格配置，给基线波动和失败率。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "无历史 Agent",
+                    "同一 Agent/Harness、搜索空间、起始配置与预算。",
+                    "账本为空，记录到首个合格的墙钟、轮数及卡时。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "有历史 Agent",
+                    "沿用无历史臂的同一配置、权限、验收和预算。",
+                    "只开放前一批次可审计记录，测它在新任务是否更省探索成本。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同批盲测",
+                    "新时间段或未参与搜索的完整会话，预先配对回放。",
+                    "比较当前基线和两个候选，不给代理留出结果，不改变阈值。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：先能复刻，再算节省",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "门槛应在试验前冻结。",
+              "columns": [
+                "门",
+                "需要看到",
+                "失败处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "搜索效率",
+                    "同预算下记录无通过的比例、达标卡时与墙钟，并报告重复波动。",
+                    "预算内未通过记为未通过，不把峰值冒充结果。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "留出质量",
+                    "长短输入、工具输出和高峰队列各自满足完整性、质量、p95 TTFT/TPOT 与错误率。",
+                    "分组退化即不扩大灰度；不存在的观测标为缺失。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "单位成本",
+                    "每万 SLO 合格请求的实际卡时，并报告上线后的产出分布。",
+                    "先保持合格率，再判断节省；保留配置指纹和回滚开关。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真正迁移的是哪部分",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "未核实文章公开了完整配置差分、引擎镜像、各轮启动与运行成本、随机种子、跨任务无历史对照或生产灰度。当前是 B200 的实验线索，不能外推 H20 或昇腾。若做 H20 试点，应先验证本地代表负载；换 Ascend 时重新校准支持的参数和验收口径。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-worker-context-budget-release-gate",
     "kind": "analysis",
     "title": "SGLang 长请求上线门禁：为什么同一个请求会从裁剪变成 400",
@@ -502,6 +1006,497 @@
               "basis": "pending",
               "sourceIndices": [],
               "text": "CPU 校验只抽取 Python 长度分支并为无关对象提供最小替身，未启动引擎也未测试网络。公开 AMD 监控和后续 Rust smoke 的证据不互相替代，未确认该 AMD 任务之后何时恢复。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-shared-kv-lifecycle-output-gates",
+    "kind": "analysis",
+    "title": "昇腾共享 KV 验收：答对了，不等于缓存发布正确",
+    "summary": "分开解读 A3 的 DSpark 分层写入收尾修复与 A2 的 bulk Mooncake 夜测差异，给出独立的输出质量与缓存生命周期验收。",
+    "publishedAt": "2026-11-27",
+    "reviewedAt": "2026-12-02",
+    "topics": [
+      "NPU/昇腾",
+      "KV Cache",
+      "投机解码"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "DSpark 分层 KV 写入收尾与 A3 对照",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/23540",
+        "publishedAt": "2026-11-27",
+        "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "A2 bulk Mooncake 原始验收用例",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/22205",
+        "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "A2 夜测的输出差异及新断言提案",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/24036",
+        "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "v0.34.0 分支的专项用例撤下",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/24133",
+        "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "A2 构建路径补齐稀疏索引算子",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/23800",
+        "accessedAt": "2026-12-02"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "vLLM-Ascend #23540 已合入主线，修复零草稿路径漏做分层 KV 写入收尾。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "A3 作者对照中请求和答案通过数不变，两类相关存储异常各由 264 降为 0。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "A2 的逐 token 差异需要独立的关闭投机对照；v0.34.0 发布分支已撤下这一夜测。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "怎么证明本次回放验到共享池，而不是本地命中或回退重算？",
+      "能否将存储收尾与客户端质量分别作为上线门槛？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "公开 vLLM-Ascend PR、夜测作者陈述与非实测的验收设计，核验至 2026 年 12 月 2 日。未运行硬件或生产回放。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：正确输出和正确发布是两道门",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "共享 KV 上线不能只看命中率、HTTP 成功或一道答案。针对 layerwise AscendStore 的 A3 实验，旧版也完成全部 36 个请求、答对全部 12 道题，但出现了未完成读取和租约错误。先把“用户拿到可用输出”和“缓存写完、被正确读回”各自定义成可证伪的验收，再谈性能。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "另一个 A2 bulk Mooncake 用例遇到相反的判读难点：精确命中数和任务答案符合预期，16 个输出 token 却有 9 处不一致。这只能证明当前断言看到了差异，不能直接证明 KV 损坏，也不能证明 DSpark 一定是唯一原因。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：两个场景不能互相背书",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "A3 修复是运行时改动，作者测试使用 16 颗 Ascend A3、DeepSeek-V4-Flash-0731 W8A8、DP4 / TP1 / PCP4、DSpark 7 枚投机 token，以及分层 AscendStore。对照为 r195 原镜像和同镜像加补丁，固定输入并用隔离缓存空间。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "A2 案例是单机八卡 TP8、DeepSeek-V4.1-Flash W4A8、bulk Mooncake，分别检查 DRAM 与带 SSD 的场景。构建符号缺失和生成后的 token 断言失败是两个不同阶段；后来主线构建修复让对应夜测到了生成阶段。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：不要把查询回调当成发布承诺",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同样跳过草稿查询，谁负责完成 KV 发布？",
+              "caption": "原创机制示意，非时序实测。只描述 A3 作者验证所对应的分层 AscendStore 路径；不是 bulk Mooncake 的数据流。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "local",
+                  "label": "本地更新",
+                  "detail": "K=0 仍更新本地草稿上下文。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "本地更新",
+                  "subtitle": "写入上下文 KV",
+                  "tone": "compute"
+                },
+                {
+                  "id": "skip",
+                  "label": "跳过查询",
+                  "detail": "调度器不要求提议草稿，查询分支及其注意力回调不会执行。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "跳过查询",
+                  "subtitle": "K 等于零",
+                  "tone": "control"
+                },
+                {
+                  "id": "miss",
+                  "label": "漏掉收尾",
+                  "detail": "旧路径依赖最后一层保存任务标记发布完成；本地算完不表示外部键已完成。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "漏掉收尾",
+                  "subtitle": "未提交完成",
+                  "tone": "kv"
+                },
+                {
+                  "id": "update",
+                  "label": "本地更新",
+                  "detail": "仍先更新草稿上下文，K=0 不强制执行查询。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "本地更新",
+                  "subtitle": "保留零草稿优化",
+                  "tone": "compute"
+                },
+                {
+                  "id": "finish",
+                  "label": "步骤收尾",
+                  "detail": "普通共享池的草稿层在 speculator 返回后统一收尾；独立伴随缓存保持自己的责任边界。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "步骤收尾",
+                  "subtitle": "提交分层保存",
+                  "tone": "control"
+                },
+                {
+                  "id": "publish",
+                  "label": "发布完成",
+                  "detail": "等最后一层的拷贝完成，再通知外部存储其可以作为完成的写入处理。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "发布完成",
+                  "subtitle": "先拷贝再完成",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "local",
+                  "to": "skip",
+                  "label": "计算已更新但查询无需执行"
+                },
+                {
+                  "from": "skip",
+                  "to": "miss",
+                  "label": "查询回调没有提交最终标记"
+                },
+                {
+                  "from": "update",
+                  "to": "finish",
+                  "label": "以 speculator 步骤返回为准"
+                },
+                {
+                  "from": "finish",
+                  "to": "publish",
+                  "label": "最后拷贝完成后确认"
+                }
+              ],
+              "presentation": {
+                "kind": "boundary",
+                "panels": [
+                  {
+                    "title": "旧路径：依赖注意力回调",
+                    "tone": "control",
+                    "nodeIds": [
+                      "local",
+                      "skip",
+                      "miss"
+                    ]
+                  },
+                  {
+                    "title": "修复：在步骤边界收尾",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "update",
+                      "finish",
+                      "publish"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "关键区别是三个时间点：草稿层状态更新、写入外部存储的副本完成、对消费者宣告这一代写入可用。零草稿分支只跳过查询，并不取消上下文状态更新。如果最后一个发布事件绑在查询回调上，合法的跳过就会让存储状态悬空。修复把收尾移到两条分支都会经过的步骤边界。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "该补丁还按实际层索引识别不同名称下的同一草稿层，避免统一收尾之后又被常规回调重复处理。不应理解为每个模式都保存两次；独立伴随缓存没有并入这个范围。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：区分观测、归因和缺失覆盖",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开来源的有限对照，不是生产收益。",
+              "columns": [
+                "来源 / 环境",
+                "直接观测",
+                "不能推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A3 分层 AscendStore",
+                    "两臂完成 36/36，QA 12/12；未完成读取与租约异常各 264→0。",
+                    "两种日志可指向同一批键，不能累加为请求数；没有普遍准确率或加速结论。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A3 修复臂关键零草稿步骤",
+                    "作者报告 13 步中计划的 1,803 个键完成，最后一层拷贝在发布确认前。",
+                    "不能外推到其他引擎、模型、写回模式或跨租户场景。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A2 bulk Mooncake 夜测",
+                    "DRAM 示例两端长度都是 16，9 处 token 不同；预期答案和命中数通过。",
+                    "关闭投机后的严格对照结果未核实，不能把作者对接受边界的解释当作因果定论。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "v0.34.0 发布分支",
+                    "撤下该 A2 nightly 测试文件和矩阵条目。",
+                    "只改变这个测试的覆盖，不证明功能删除或其他回归通过。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：既不把严格一致丢掉，也不拿它一票否决",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "如果目标是验证存储非干扰，先在尽量固定的生成设置、后端、形状和拓扑上找到可重复的冷跑对照，再用关闭投机的一组测试定位差异。如果目标是上线真实服务，则保留实际投机配置，另看完成、答案、结构化输出与异常重复，并记录分歧位置。对照是用于缩小原因，不是用于放宽质量要求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一条数学题答对只是窄语义探针；逐 token 不同也可能由合法的生成路径变化放大。把任务正确、格式正确、缓存隔离、存储发布/恢复和性能分列，可避免一个红灯被不相关的绿灯冲掉。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产诊断：先证明验过的就是目标路径",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一条请求可以在本地前缀命中、外部池命中或回退重算后正常完成。只有外部层读取事件或可定向归因的每请求统计才能证明验到了外部恢复；只看到整体命中量或输出成功，不足以把该路径标绿。观察事件优先按请求与缓存代际关联，使用匿名测试标识，不把原始输入、KV 或租户信息写入公共日志。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "如果启用分层 AscendStore 且支持存储观测，优先确认本地状态更新、最后一个写任务、发布确认、后续读取和租约结果的先后。其他连接器要换成它自己定义的操作，不能复用错误码作为通用标准。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：同一版本对照先验证基线，再切候选",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "非生产实验设计，表内未实测。",
+              "columns": [
+                "组别",
+                "控制与操作",
+                "预期证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A 冷跑",
+                    "独立缓存空间、固定长前缀和语义题，保持同镜像硬件与生成设置。",
+                    "记外部无命中、正确答案、首可用输出和流终态。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B 外部再用",
+                    "清开本地前缀干扰，确认写入后从受控对端或新本地实例读取。",
+                    "实际外部路径被证明、命中对齐预设前缀、答案与格式通过。可用时校验写完和恢复。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C 隔离对照",
+                    "更换独立命名空间或不同前缀，植入另一个预期答案。",
+                    "不复用上一空间的缓存，不返回上一个探针的答案。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D 归因控制",
+                    "若 A/B 输出有差异，再做投机关闭的固定配置 A/B，并检查冷跑自身重复性。",
+                    "记录差异是否仍出现和首个分歧位置，不以一次消失替代质量验收。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：缺证据不是通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "合格规则在跑测前写好，以下为示例口径。",
+              "columns": [
+                "验收门",
+                "通过口径",
+                "停止或缺证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "路径",
+                    "每种目标场景都有观测可归因的外部读和预设命中。",
+                    "无外部读、观测缺失或回退不明：记未覆盖。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "发布生命周期",
+                    "适用后端写入完成在先、恢复在后，匹配同一版本或代际；无新增发布与租约异常。",
+                    "发现提前访问或跨代读取：阻断扩大范围；不能观测则单列风险。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "客户端质量",
+                    "完整结束，题目及格式合乎规则，无串答或异常复读。",
+                    "即使首 token 很快也不得抵消质量回归。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务收益",
+                    "同负载看 TTFT/TPOT 分位数、合格完成率和成本；单独记录回退。",
+                    "未保持质量或覆盖时不纳入收益计算。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：提交、产物和线上覆盖不是一件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "A3 修复合入主线，不代表某个发布镜像已包含，也未验证目标部署的连接器版本和同类路径。A2 发布分支撤下这个夜测后，应核对将要使用的精确镜像、可执行的替代用例，以及开启和关闭投机时的对应结果。作者归因、实际流量吞吐、格式质量、稳定性和生产成本均不能从目前公开数据推出。"
             }
           ]
         }
