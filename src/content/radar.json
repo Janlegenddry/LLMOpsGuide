@@ -1,6 +1,1211 @@
 [
   {
     "schemaVersion": 1,
+    "id": "ascend-v0-30-0-post1-kv-pool-release-gates",
+    "kind": "analysis",
+    "title": "vLLM-Ascend v0.30.0.post1：共享 KV 先验块身份、寿命与加载顺序",
+    "summary": "同一 vLLM 0.30.0 基线下，Ascend 后续版本修复滑窗 KV 批量保存、外部同步加载，另改变 KV 传输默认 QoS。用三组独立对照拆开正确性、时延和传输设置。",
+    "publishedAt": "2026-12-04",
+    "reviewedAt": "2026-12-05",
+    "topics": [
+      "NPU/昇腾",
+      "KV Cache",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend v0.30.0.post1 · 正式发布说明",
+        "url": "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.30.0.post1",
+        "publishedAt": "2026-12-04",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "vLLM-Ascend #21556 · 刷新滑窗保存块表",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/21556",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "vLLM-Ascend #23180 · 滑窗批量保存保活",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/23180",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "vLLM-Ascend #21454 · 同步外部加载标记",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/21454",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "vLLM-Ascend #22229 · 传输 QoS 改为显式开启",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/22229",
+        "accessedAt": "2026-12-05"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "正式 post1 版本包含滑窗 KV 保存的块表与生命周期修复，以及同步加载标记修复。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "新版本省略 qos_priority 时不再主动覆盖优先级；显式整数 0–7 通过校验。",
+        "sourceIndices": [
+          0,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标 NPU、镜像和真实请求的效果尚未验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "部署目标实际选中了 bulk Pool、layerwise 外部加载还是其他连接器路径？",
+      "在活动窗口推进且批量写入重叠时，有没有观察到最后一个 ACK 前保活？",
+      "升级前后实际传输优先级一致吗？"
+    ],
+    "related": [
+      {
+        "title": "昇腾共享 KV：生命周期与输出验收",
+        "path": "/radar/ascend-shared-kv-lifecycle-output-gates/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-05 核对正式 v0.30.0.post1 标签、四项发布分支修复及测试陈述。没有进行 NPU、真实流量或生产配置验证。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先做正确性验收，再测收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "v0.30.0.post1 是 v0.30.0 发行分支的后续版本，不是基础 vLLM 的大版本升级。对共享 KV 业务，优先检查三处：发布的是当前逻辑窗口的有效块、保存期间物理块不会被抢先复用、必须同步外载的 KV 在 forward 用到前已可用。默认传输 QoS 变化则另做一组对照。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "如果只能抽一台测试环境，先跑能分辨正确与错误的固定负载，而不是先测最大吞吐。保存路径和加载路径可能由不同配置触发；单一短请求成功或缓存命中上升，不证明这几条分支都跑到了。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "同样叫 KV 命中，数据责任并不相同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "窗口式注意力允许旧逻辑位置退出活跃窗口。分块 Prefill 推进窗口后，一个物理块号可能被释放甚至重新分配。外部池若按过期块表发布，历史逻辑键和当前物理数据就可能错配。即便拿到了正确快照，后台写线程读完前复用物理块也会破坏同一约束。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "发布说明仍固定 vLLM 0.30.0，KV Pool 依赖更新到 1.3.1；A5 UBX、PCIe 的额外镜像配置不要外推给 A2/A3。核对实际镜像，而不是只看包版本。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "写入方保活与读取方顺序",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "共享 KV 写入与消费的两条依赖",
+              "caption": "原创机制示意，非实测；上、下两条是独立路径，箭头代表依赖，不代表时间比例。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "snapshot",
+                  "label": "刷新块表",
+                  "detail": "按当前请求表过滤无效的滑窗槽。",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "retain",
+                  "label": "保活源块",
+                  "detail": "固定本批次快照的有效物理块引用。",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "acks",
+                  "label": "等待所有 Worker 确认",
+                  "detail": "单个 Worker 完成不代表所有读取完成。",
+                  "column": 2,
+                  "row": 0
+                },
+                {
+                  "id": "release",
+                  "label": "释放保活引用",
+                  "detail": "最后确认后释放本次保存的引用；避免把事件完成当成客户端成功。",
+                  "column": 3,
+                  "row": 0
+                },
+                {
+                  "id": "plan",
+                  "label": "调度发出同步加载标记",
+                  "detail": "同步外部命中必须写入当前调度步输出；异步命中不同。",
+                  "column": 0,
+                  "row": 1
+                },
+                {
+                  "id": "load",
+                  "label": "同步加载所需数据",
+                  "detail": "Worker 根据标记避免把同步加载推迟到 forward 之后。",
+                  "column": 1,
+                  "row": 1
+                },
+                {
+                  "id": "forward",
+                  "label": "本轮 forward 使用 KV",
+                  "detail": "以实际加载完成及正确输出做最后验证。",
+                  "column": 2,
+                  "row": 1
+                },
+                {
+                  "id": "check",
+                  "label": "验收本轮输出",
+                  "detail": "检查固定输入对照的完整终态与可用输出；不是标签承诺。",
+                  "column": 3,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "snapshot",
+                  "to": "retain",
+                  "label": "有效快照"
+                },
+                {
+                  "from": "retain",
+                  "to": "acks",
+                  "label": "在途读保护"
+                },
+                {
+                  "from": "acks",
+                  "to": "release",
+                  "label": "全部确认"
+                },
+                {
+                  "from": "plan",
+                  "to": "load",
+                  "label": "同步依赖"
+                },
+                {
+                  "from": "load",
+                  "to": "forward",
+                  "label": "先满足依赖"
+                },
+                {
+                  "from": "forward",
+                  "to": "check",
+                  "label": "验收边界"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "写入侧：块身份与寿命",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "snapshot",
+                      "retain",
+                      "acks",
+                      "release"
+                    ]
+                  },
+                  {
+                    "title": "读取侧：调度与同步依赖",
+                    "tone": "control",
+                    "nodeIds": [
+                      "plan",
+                      "load",
+                      "forward",
+                      "check"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "发布分支同时修复两个不同问题：#21556 用当前 SWA/RSWA 组的块表过滤失效槽；#23180 让本次保存用到的活跃块保留到全部 Worker 报告完成，避免一个后台批次读到已被复用的数据。两者针对快照正确性与物理块寿命，不能相互替代。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3
+              ],
+              "text": "调度端修复只针对本应同步加载的外部 KV。balance/dyntra 的调度输出若漏传标记，Worker 会选择把加载放到 forward 之后。没有外部命中或仅异步外部加载仍不需要这个同步标记。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据与已知覆盖",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "发布分支证据",
+              "columns": [
+                "改动",
+                "已核对覆盖",
+                "不能推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正式标签",
+                    "v0.30.0.post1 声明相关修复和依赖范围",
+                    "目标设备实际加载相同镜像"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "滑窗块表与保活",
+                    "作者在修订代码上用 CPU/mock 验证重叠保存及多 Worker 确认；较早 head 有 A3 1P1D",
+                    "修订 head 已在 NPU 性能复测"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "同步外载标记",
+                    "CPU 测试覆盖同步、异步、无命中与混合步",
+                    "真实外载流量在目标硬件无回归"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "传输 QoS",
+                    "CPU 配置和 mocked 后端覆盖省略、显式整数及越界",
+                    "网卡完成预期排队或尾时延收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "保活、时延与 QoS 不要混在同一次改动",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "保活只延长本批保存需要的引用。慢 Worker 可能让块占用时间变长，因此除验证无早释放，也看持有块峰值、确认尾延迟与失败批次能否收敛。没有证据不用把这种等待直接归因于网络带宽。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "省略 qos_priority 后保持传输设置原状，而不再默认强制 1。显式 0–7 合法，5–7 会告警；越界和非整数仍拒绝。端到端优先级还要从运行环境和实际传输路径核对。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "用同一请求尝试核对真实分支",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "先记录镜像 digest、NPU/CANN、模型窗口、连接器、分层或批量路径、调度器和请求尝试 ID。再查块数与逻辑窗口推进、批次最终 ACK、同步加载与 forward 的先后。若没有现成计数或版本不暴露字段，应记录覆盖未知，不要拿缓存命中率补证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "做对比前固定 QoS 的实际状态。若两个版本省略相同字段但传输配置结果不同，就不算单变量引擎对照。先用只读方式核对有效值和日志，再决定是否需要隔离测试。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离环境实验矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "计划实验，未运行",
+              "columns": [
+                "对照",
+                "最小触发",
+                "观测"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "bulk 正确性",
+                    "同模型窗口内短请求基线；跨窗口多 chunk，并制造自然重叠批次",
+                    "逻辑键与块身份、最终 Worker 完成、同输入参考输出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "同步与异步加载",
+                    "balance/dyntra 各跑同步命中、异步命中、冷前缀；条件允许再混在同一步",
+                    "标记、实际加载与 forward 顺序，结果与冷基线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "QoS 单变量",
+                    "隔离环境比较继承现有设置与显式优先级；固定流量与其他传输参数",
+                    "有效值、告警、客户端尾时延和传输重试"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "观察不到关键信号时，不判通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收和回退门",
+              "columns": [
+                "维度",
+                "通过证据",
+                "失败处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正确性",
+                    "参考输出检查通过；关键分支均确实触发；无历史键错配或同步加载迟到",
+                    "暂停放量，保留运行参数和失败请求，回退至已知通过的镜像及策略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "资源与稳定性",
+                    "在途块和批次可收敛；请求完成率、P95 TTFT/TPOT、SLO goodput 不低于事先约定门槛",
+                    "检查写队列、确认、外部连接器及有效 QoS，不用峰值吞吐抵消失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "边界覆盖",
+                    "按模型、连接器、调度器和设备记录实际覆盖",
+                    "无指标或没触发目标分支记未验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "已发布不是已验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "待核对各平台镜像和已锁定依赖的实际可获得性、目标 NPU 的修订版回放及稳定性，以及本地发布原有 QoS 是否依赖旧的默认行为。此文不将主线 release notes 中其他配置变更视为 post1 已交付。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "dynamo-pd-rollout-route-and-capacity-gates",
+    "kind": "analysis",
+    "title": "Dynamo 滚动升级：候选能路由，为什么还不能下线旧 P/D？",
+    "summary": "Dynamo v1.7.1 修复新 P/D 未成对时旧代过早收缩；仍开放的 Worker 准入提案与这次交付无关。用独立的路由、请求终态和兼容容量证据决定何时退旧。",
+    "publishedAt": "2026-12-02",
+    "reviewedAt": "2026-12-05",
+    "topics": [
+      "PD 分离",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Dynamo #19897 · 按 Worker 探测前端准入（开放，核对至 769b288）",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/19897",
+        "publishedAt": "2026-12-02",
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #19616 · 零输出候选路由探针（未合入关闭）",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/19616",
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #19618 · Kind 验证与作者结果",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/19618",
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #15635 · 兼容 P/D 容量与替换缺口",
+        "url": "https://github.com/ai-dynamo/dynamo/issues/15635",
+        "review": {
+          "category": "community",
+          "publisher": "Dynamo GitHub 维护者",
+          "status": "attributed",
+          "note": "阅读 Coherent 容量缺口与独立替换历史跟踪章节；两者证据不同，容量序列是规则允许的例子，并非复现实测。"
+        },
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #19256 · 操作器控制的 Kubernetes 就绪门提案",
+        "url": "https://github.com/ai-dynamo/dynamo/issues/19256",
+        "review": {
+          "category": "community",
+          "publisher": "Dynamo GitHub 维护者",
+          "status": "attributed",
+          "note": "阅读 Kubernetes 就绪门控制器的公开设计，属于未交付提案，实际集成尚未核验。"
+        },
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #15714 · Grove Coherent 显式启用",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/15714",
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #19930 · Pod 重名时的实例身份",
+        "url": "https://github.com/ai-dynamo/dynamo/issues/19930",
+        "review": {
+          "category": "community",
+          "publisher": "Dynamo GitHub 维护者",
+          "status": "attributed",
+          "note": "对照最新探针 PR 的已知限制；跟踪的是 Pod 名复用导致的实例代次识别缺口，未在生产环境复现。"
+        },
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo #15558 · 12 月 2 日滚动发布跟踪",
+        "url": "https://github.com/ai-dynamo/dynamo/issues/15558#issuecomment-7350098837",
+        "review": {
+          "category": "community",
+          "publisher": "Dynamo GitHub 维护者",
+          "status": "attributed",
+          "note": "阅读 12 月 2 日维护者对发布计划的修订与更新表。目标、冻结日期及阶段是作者计划，不代表完整功能合入、发布或产线验证。"
+        },
+        "publishedAt": "2026-12-02",
+        "accessedAt": "2026-12-03"
+      },
+      {
+        "title": "Dynamo v1.7.1 正式发布说明",
+        "url": "https://github.com/ai-dynamo/dynamo/releases/tag/v1.7.1",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "Dynamo #18586 · 旧代 P/D 保留与单元测试",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/18586",
+        "accessedAt": "2026-12-05"
+      },
+      {
+        "title": "Dynamo #19097 · 迁移指标口径回合",
+        "url": "https://github.com/ai-dynamo/dynamo/pull/19097",
+        "accessedAt": "2026-12-05"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "#19897 的公开实现提案按单 Worker 和单前端副本查询准入，不向 Worker 派发请求，也不等同于自动路由可选。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前候选路由检查在真实网关、P/D 和生产负载上的行为尚未验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "能否将真实请求归因到当前部署代次和实际 P/D 实例？",
+      "旧实例停止接单后，兼容路径是否还满足最低合格处理能力？",
+      "停接新流量、在途排空、旧实例停止是否都有独立证据？"
+    ],
+    "related": [
+      {
+        "title": "Dynamo Live Retune：回放与灰度验收",
+        "path": "/radar/dynamo-v170-live-retune-replay-gates/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-05 核验。覆盖 v1.7.1 已发布的控制器和指标改动，及尚开放的 #19897 前端探针。区分官方交付、作者测试和原创验证设计。未执行生产或 GPU 实测。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先证明剩余链路够用，再让旧实例退场",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                8
+              ],
+              "text": "v1.7.1 已交付旧代保留修复：新 Prefill 就绪但必要的同代 Decode 尚不可用时，控制器不会只因 Prefill 就绪就提前缩掉可配对的旧 Prefill。它在组件的可用性与扩容预算内保留旧代，不承诺滚动过程中的实际峰值容量。该修复与仍开放的前端准入探针是两件事。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                1,
+                3
+              ],
+              "text": "一次探针成功可以帮你确认候选可寻址，一条真实推理成功可以帮你确认链路贯通。真正决定是否下线旧单元的，是把它排除后，正常网关入口还能否用兼容的 Prefill 与 Decode 路径承接受影响流量，并持续满足 SLO。三项证据要分别记录，不能互相替代。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                7,
+                3
+              ],
+              "text": "12 月 2 日维护者把前端准入列为 Dynamo 1.8 的风险目标。随后公开 PR #19897 用每个前端副本对单个 Worker 的准入查询替代早期零输出探针；查询不需要其他角色同时就绪。先扩新再退旧所需的服务容量保证仍是独立问题，追踪器不承诺在 1.8 交付。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "进程在线、网关可见、能够承载流量是三张表",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                4
+              ],
+              "text": "启动进程是运行时的职责，控制器可能依据本地信号更新 Pod 条件，网关再依据自身的发现与路由状态选择可用实例。不同副本看到新版本的时刻可能不同。直接访问某个 Pod 只能回答该路径的问题，不能替其他网关确认已经收敛。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "P/D 分离增加一层约束：有存活的 P 和 D，并不保证两者可以跨代交换 KV。应按实际兼容分组核容量，分别观察 P 排队、D 拥塞与客户端完成情况。新旧实例合计的 Ready 数比目标大，也可能没有足够的可用 P/D 组合。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "准入与容量的证据如何连接",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从进程启动到旧服务退场，要收齐哪些证据？",
+              "caption": "原创验收顺序示意，非 Dynamo 实现图或实测时序。前端对单 Worker 的准入状态查询和正常自动选路是两项证据；通过前者不表示已对候选放量。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "spawn",
+                  "label": "启动引擎",
+                  "detail": "运行时记录实例、部署代次和实际镜像。",
+                  "column": 0,
+                  "row": 0,
+                  "subtitle": "进程已启动",
+                  "tone": "compute"
+                },
+                {
+                  "id": "local",
+                  "label": "本地就绪",
+                  "detail": "本地健康与预热是进程级证据，不保证网关观察到候选。",
+                  "column": 1,
+                  "row": 0,
+                  "subtitle": "检查引擎",
+                  "tone": "compute"
+                },
+                {
+                  "id": "pin",
+                  "label": "前端准入",
+                  "detail": "拟议的 #19897 在候选仍被隔离时读本前端副本的已提交准入状态，不向 Worker 发送请求。",
+                  "column": 2,
+                  "row": 0,
+                  "subtitle": "读单实例状态",
+                  "tone": "control"
+                },
+                {
+                  "id": "visible",
+                  "label": "网关接纳",
+                  "detail": "同一候选必须被覆盖范围内的网关副本实际视为可选。",
+                  "column": 3,
+                  "row": 0,
+                  "subtitle": "正常流量可选",
+                  "tone": "control"
+                },
+                {
+                  "id": "smoke",
+                  "label": "完整推理",
+                  "detail": "让真实请求通过目标链路，核对 Prefill、Decode、输出和结束状态。",
+                  "column": 0,
+                  "row": 1,
+                  "subtitle": "归因到候选",
+                  "tone": "kv"
+                },
+                {
+                  "id": "canary",
+                  "label": "代表性灰度",
+                  "detail": "同窗比较完整合格完成率、尾延迟和错误，保留真实采样与停止条件。",
+                  "column": 1,
+                  "row": 1,
+                  "subtitle": "比较客户端 SLO",
+                  "tone": "compute"
+                },
+                {
+                  "id": "floor",
+                  "label": "剩余容量",
+                  "detail": "估计移除旧服务后每个相关流量组的兼容 P/D 容量，验证达标且证据新鲜。",
+                  "column": 2,
+                  "row": 1,
+                  "subtitle": "剔除拟退单元",
+                  "tone": "communication"
+                },
+                {
+                  "id": "drain",
+                  "label": "下线旧服务",
+                  "detail": "先停止接受新请求，再按排空策略处理在途流，最后释放旧资源。",
+                  "column": 3,
+                  "row": 1,
+                  "subtitle": "先排空后停止",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "spawn",
+                  "to": "local",
+                  "label": "本地信号"
+                },
+                {
+                  "from": "local",
+                  "to": "pin",
+                  "label": "分副本查询"
+                },
+                {
+                  "from": "pin",
+                  "to": "visible",
+                  "label": "另核正常选路"
+                },
+                {
+                  "from": "visible",
+                  "to": "smoke",
+                  "label": "真实派发"
+                },
+                {
+                  "from": "smoke",
+                  "to": "canary",
+                  "label": "开始灰度"
+                },
+                {
+                  "from": "canary",
+                  "to": "floor",
+                  "label": "估算余量"
+                },
+                {
+                  "from": "floor",
+                  "to": "drain",
+                  "label": "达标后排空"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "实例与路由证据",
+                    "tone": "control",
+                    "nodeIds": [
+                      "spawn",
+                      "local",
+                      "pin",
+                      "visible"
+                    ]
+                  },
+                  {
+                    "title": "请求与退场证据",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "smoke",
+                      "canary",
+                      "floor",
+                      "drain"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "新提案 #19897 在推理 HTTP 监听器上查询单个 Worker。前端要看见 WorkerSet 提交、自己的派发客户端与适用的 KV scheduler 完成登记，并检查该 WorkerSet 自身需要开启的 HTTP 路由。满足才返回 204，不会向 Worker 发请求。即使 Kubernetes 仍保持候选不就绪，前端也可以返回 204。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "旧方案 #19616 已关闭、未合入；它原本 借一次零输出 completion 做选择检查，只覆盖聚合文本且不派发；新提案改为按单实例查状态，刻意不等待配对角色。否则，当控制器等待 P 放行才起 D，而 P 又必须等 D，两个条件会互相卡住。后端可逐角色准入，真实 P/D 配对与请求完成由下一道门验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                3
+              ],
+              "text": "没有固定候选能力的系统可以由正常受控路由发送完整请求，再查询请求尝试、路由代次和实际 P/D 实例。响应如果走到了旧实例或触发了回退，即使文本和延迟正常，也要将本次候选记为未覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据表：哪些已交付，哪些还只是设计",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开证据与适用边界。同行报告不等于本站复现。",
+              "columns": [
+                "证据",
+                "证明了什么",
+                "没有证明什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v1.7.1 #19500（已发布）",
+                    "控制器测试：新 Decode 不可用时旧 Prefill 目标保留为 1，而非 0",
+                    "没有发真实 HTTP 请求，不能证明峰值 SLO；并非 #19897 准入探针"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "#15714 与跟踪器",
+                    "Coherent 为显式启用；维护者列作 1.7 已交付范围。",
+                    "不能保证每次先扩后退，也不意味着没有容量谷底。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "开放 PR #19897",
+                    "单前端、单 Worker，204 可以早于自动选路；不会派发。",
+                    "不验证对端兼容、真实生成、P/D 传输或 KV 正确性。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "开放 PR #19618 的作者说明",
+                    "三次 CPU Kind 通过的是旧零输出探针；变为新接口后尚未复跑。",
+                    "不能把旧通过数转移到新探针、控制器集成或 GPU。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2,
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#15635 容量例子",
+                    "单一 1P+2D 单元的协调替换可容许可用 D 数 2→0→2。",
+                    "这是允许状态；提案中的历史独立替换跟踪不是这条序列的复现。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "#19930 / #19897 已知限制",
+                    "Pod 名复用会复用发现用实例 ID；旧前端状态有机会返回旧 204。",
+                    "不能只靠相同名字或 ID 确认为本次发布。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6,
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "12 月 2 日跟踪更新",
+                    "聚合文本是当时的条件性端到端目标；控制器接入仍需验证。",
+                    "开源提案扩展单角色查询，不等于功能已在 1.8 发版。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    7,
+                    4,
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "探针要便宜，放量要看代表性请求",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "轻探针适合覆盖多个网关副本，因为目标是确认路由且无须占用 GPU 生成。完整探针的频率可以更低，但应经过真实入口并校验完整返回。盲目用真实长请求替代每次探针会引入探测流量；反过来，用零输出健康检查替代灰度会漏掉 KV 传输、冷前缀和流式输出问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "先扩新再退旧需要额外资源。如果没有临时容量，明确降低并发或进入受控变更窗口，再以既定 SLO 决定是否继续。不能把旧实例还能帮忙完成请求时测出的速率，直接当作下线后的容量。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "把退场门禁加到真实灰度上",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先选一个模型别名和一种拓扑。证据至少关联 rollout attempt、候选实际镜像与有效配置、网关副本或等价路由视角、请求尝试 ID，以及实际接单的 P 与 D。P、D 的标识应能解释它们属于哪一组兼容版本。需要回滚时重新取证，不复用上一次的结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "代次不能用易复用标识代替。优先绑定不可变实例标识或 Pod UID、当前发布代次及真实配置；若网关入口只返回可复用 ID，需用实际请求或旁证把它绑定到当前代次，绑定不上就不作为退场证据。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "每个影响到的流量组提前定义可用容量最低线，例如在一段代表性到达流量下，满足 TTFT、TPOT、完整性和错误约束的每秒完成请求数。仅对下线后仍然可达的兼容路径计数。跨组争抢同一 Decode 池时不能把各组测出的独占峰值相加。灰度证明的负载范围之外不外推。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "旧单元停止接新请求与旧单元可以关闭是两个时刻。分开记录最后一次新请求分配、在途流数量、终态和可接受排空上限；达到终止条件后才释放资源。回滚若要保留旧路径，应在操作前写清旧配置实际可用、路由收敛及停止放量的责任。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                8,
+                10
+              ],
+              "text": "升级前给迁移图表标注版本切点。现有迁移计数器只在获准重试开始时计一次，首次尝试和被拒重试不再纳入；上限 gauge 显示配置值。升级前后计数下降不能单独作为恢复率提升的证据。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离环境：让四类通过或拦截都可解释",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "测试设计，未执行生产测试。短请求、冷长前缀和流式输出覆盖不同风险。",
+              "columns": [
+                "实验",
+                "固定或改变什么",
+                "期望看到什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "基准与正常接纳",
+                    "固定镜像、模型、P/D 拓扑和到达节奏，维护旧单元；核对候选在各相关入口的准备与接纳。",
+                    "完整流准确归因到当前候选，客户端拿到有效文本及预期终态。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "路由观察未收敛",
+                    "离线构造一台网关观察仍为旧代次的记录，其余证据保持有效。",
+                    "即使候选能被另一台网关选中，也暂不退旧；明确缺失的是哪一台。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "复用实例名",
+                    "模拟旧回执带相同服务名或实例 ID，但旧 UID、旧代次；验证端不访问真实集群。",
+                    "旧 204 不能通过当前候选的证据门；找得到具体身份和配置差异。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实链路断项",
+                    "先用离线样例区分候选可寻址与真实请求未完成；再在隔离拓扑验证预期的观测链。",
+                    "路由通过仍不能越过请求完整性门；输出回退或中断单列。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "剩余容量不足",
+                    "保留旧容量，在受控流量上验证候选单独或剩余兼容池能承受的负载。",
+                    "一条完整请求不放行；用可归因的合格完成速率和 SLO 说明是否达到最低线。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "安全排空或回滚",
+                    "非生产中按已批准流程停止新分配，跟踪长流；另启动新回滚代次。",
+                    "确认在途终态，恢复路径用新证据验证，旧报告不可累计到新代次。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：从单条通路到有余量的稳态",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "门禁按顺序核验，缺证据时保持旧路径。",
+              "columns": [
+                "门禁",
+                "放行条件",
+                "阻断信号"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实例身份",
+                    "当前代次、目标运行配置与实际 Worker 一致。",
+                    "旧代次、配置未生效或身份不可归因。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "网关接纳",
+                    "覆盖相关网关的正常选路判定，不只查固定探针。",
+                    "路由滞后、正常规则仍拒绝，或探针由旧实例代答。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "客户端 SLO",
+                    "真实生成正常完成；输出质量、错误、TTFT、TPOT 按请求组监控。",
+                    "空输出、不完整流、错误上升或尾延迟出界。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "退场容量",
+                    "不计旧单元，剩余兼容链路达事前约定的最低线，证据新鲜。",
+                    "跨不兼容代次加总、样本不足或容量失效。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "排空",
+                    "在途请求按既定时限终结，结果完整可核。",
+                    "过早终止旧池、丢终态，或回滚路径不可用。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：项目发布状态与实际平台边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "需要追踪探针、控制器和验证测试的合入及具体版本，并分别验证聚合文本、P/D 和模型专用路径。公开材料未证明任选硬件、网络、模型或流式工作负载的连续服务能力。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "先在现有平台核对是否已有按网关副本的候选可选性、跨 P/D 的请求归因、容量及排空观测。没有这些证据时先用离线演练补采集方案，不直接试探生产；本文没有测试任何生产环境。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                9
+              ],
+              "text": "控制器测试没有重测真实请求。仍需分别验证替换期间可用请求比例、峰值兼容容量、旧代排空与客户端终态；复现时固定 maxUnavailable 和 surge 预算。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "adaption-autoscientist-inference-rsi-gates",
     "kind": "analysis",
     "title": "推理 RSI：AutoScientist 两轮达标，怎样证明下次也更快？",
@@ -508,9 +1713,9 @@
     "id": "sglang-v1-0-0-artifact-admission",
     "kind": "analysis",
     "title": "SGLang v1.0.0 升级门禁：从产物可用到服务可升",
-    "summary": "固定标签、镜像与 PyPI 的各自证据，解释 0.5.x 参数迁移和 PP/前端边界，给出 H20 及其他平台分别验证的准入矩阵。",
+    "summary": "GitHub 已正式发布 v1.0.0。保留标签、镜像与 PyPI 的独立证据，补齐控制面鉴权、旧参数硬拒绝与工具调用回放门禁。",
     "publishedAt": "2026-12-01",
-    "reviewedAt": "2026-12-02",
+    "reviewedAt": "2026-12-05",
     "topics": [
       "SGLang",
       "故障分析",
@@ -520,10 +1725,10 @@
     "containsPrivateData": false,
     "sources": [
       {
-        "title": "SGLang v1.0.0 标签，168f85b",
+        "title": "SGLang v1.0.0 · 12 月 1 日标签及正式发布说明（168f85b）",
         "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
         "publishedAt": "2026-12-01",
-        "accessedAt": "2026-12-02"
+        "accessedAt": "2026-12-05"
       },
       {
         "title": "v1.0.0 PyPI 文件",
@@ -602,12 +1807,17 @@
           "status": "attributed",
           "note": "核对最新 Release 元数据快照，值可随以后发布变化。"
         },
-        "accessedAt": "2026-12-02"
+        "accessedAt": "2026-12-05"
       },
       {
         "title": "v1.0.0 工具调用解析器注册表",
         "url": "https://github.com/sgl-project/sglang/blob/v1.0.0/python/sglang/srt/function_call/function_call_parser.py",
         "accessedAt": "2026-12-02"
+      },
+      {
+        "title": "SGLang v1.0.0 · 流式工具调用分片测试",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.0/test/registered/unit/function_call/test_streaming_chunk_boundaries.py",
+        "accessedAt": "2026-12-05"
       }
     ],
     "claims": [
@@ -628,6 +1838,13 @@
           5,
           10
         ]
+      },
+      {
+        "status": "confirmed",
+        "text": "GitHub 正式发布 v1.0.0；管理路由不能再只用普通 API key 访问。",
+        "sourceIndices": [
+          0
+        ]
       }
     ],
     "questions": [
@@ -637,12 +1854,20 @@
     "related": [],
     "report": {
       "version": 1,
-      "scope": "公开标签、registry、PyPI、源代码和工作流静态核验，截止 2026 年 12 月 2 日，不包含实际推理硬件或服务数据。",
+      "scope": "2026-12-05 核验，保留 12 月 2 日标签、registry 和 PyPI 快照，追加正式发布说明与标签级代码证据。未运行实际推理硬件或线上服务。",
       "sections": [
         {
           "id": "conclusion",
           "title": "结论：产物已就绪，升级需单独准入",
           "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "GitHub 于 12 月 4 日 22:25 UTC（北京时间 12 月 5 日 06:25）正式发布 v1.0.0，非预发布；标签仍指向 168f85b。此次新增的是正式升级说明，不是目标平台的上线验收。"
+            },
             {
               "type": "paragraph",
               "basis": "inference",
@@ -672,7 +1897,7 @@
                 3,
                 11
               ],
-              "text": "核验时 GitHub v1.0.0 标签页对应 168f85b，源代码标签已可访问；精确 GitHub Release API 未返回对象，latest API 仍列 v0.5.23。与此同时，分发端已经存在 v1.0.0。这里描述的是有版本号的产物，不给缺失的 GitHub Release 元数据猜测正式或预发布标志。"
+              "text": "12 月 1 日已有源码标签；12 月 2 日核对到 NVIDIA 镜像和 PyPI 制品时，Latest 仍是 v0.5.23。12 月 5 日重新查精确 Release 与 Latest API，均返回 v1.0.0。同一标签先到、有可安装产物、正式发布说明补齐，是不同证据。"
             },
             {
               "type": "paragraph",
@@ -858,6 +2083,14 @@
                 6
               ],
               "text": "源码 Dockerfile 对 v1.0.0 使用 CUDA 13.0.3 和镜像构建中安装的 NCCL wheel pin 2.30.7。镜像基底记录、已装包、进程实际装载的共享库可以不一样。以所用环境的运行证据验证驱动与通信，不用一个版本字符串代替。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "发布说明给出两个独立变更：Rust sgl-router 0.1.0 取代旧开源 gateway，实验 Rust HTTP frontend 仍默认关闭；同时 admin routes 不再接受普通 API key。推理 HTTP 入口能用不自动证明权重更新、profiling 或 P/D 切换等管理操作可用。不使用上游开源 gateway 的平台也不应把这次替换等同于自己的网关迁移。"
             }
           ]
         },
@@ -874,6 +2107,17 @@
                 "不能代替"
               ],
               "rows": [
+                {
+                  "cells": [
+                    "GitHub 正式发布",
+                    "12 月 4 日 22:25 UTC，Latest v1.0.0，非草稿或预发布。",
+                    "目标平台可以上线。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
                 {
                   "cells": [
                     "源码与 NVIDIA CI",
@@ -933,6 +2177,18 @@
                   "sourceIndices": [
                     10
                   ]
+                },
+                {
+                  "cells": [
+                    "流式工具边界",
+                    "标签的 Python 单元测试保留 7 个解析器与分片组合的预期失败。",
+                    "不能推出线上模型一定失败，或一个 smoke 覆盖所有分片。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    13
+                  ]
                 }
               ]
             }
@@ -958,6 +2214,14 @@
                 7
               ],
               "text": "Rust 前端为可选实验路径，不与基础版本升级绑定。若启用自定义 warmup，标签实现要求预热名称可解析且适用 Rust，经本地生成端点执行，完成之前健康门可能保持未就绪。多模态同时确认真正处理输入的是哪一条链路。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "不把 GB300 的特定 P/D 吞吐或 B300 大共享前缀成绩当作 H20 目标。对同一张量并行和请求组合固定待测条件，先确认升级不改功能，再单独评估启用 Rust 或切换路由。"
             }
           ]
         },
@@ -980,6 +2244,15 @@
                 9
               ],
               "text": "如果候选默认没有启用 Rust，就不要用 Rust 的健康策略解释所有首包问题。P/D 时还应对照是否实际有远端 KV 交接。只在模型拓扑本来受支持时进行验证，不能用另一个模型的结果替不受支持组合背书。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                13
+              ],
+              "text": "先用实际渲染模板预检；对普通推理与管理面逐项记录权限、状态码和终态。给支持工具的服务加一条无副作用的端到端 SSE 回放：按调用索引重组，检查名字、JSON 参数、普通文本无标记泄漏，以及完整的成功终态。失败时同配置比较引擎直连和网关返回。不要记录密钥或请求敏感内容。"
             }
           ]
         },
@@ -1042,6 +2315,17 @@
                   "sourceIndices": [
                     7
                   ]
+                },
+                {
+                  "cells": [
+                    "管理面独立验收",
+                    "在隔离候选中核对无副作用的授权行为，确认普通推理与已批准管理路径符合各自鉴权契约。",
+                    "路由、预期权限结果、实际状态与回滚说明。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
                 }
               ]
             }
@@ -1095,6 +2379,18 @@
                   ],
                   "basis": "inference",
                   "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "管理与流式工具",
+                    "评估范围内的运维接口可控；客户流式工具结构和终态正确。",
+                    "管理链路丢失、工具异常或未覆盖所需场景则停止扩大。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    13
+                  ]
                 }
               ]
             }
@@ -1112,9 +2408,9 @@
                 4,
                 9,
                 10,
-                11
+                13
               ],
-              "text": "当前不宣称 GitHub 把 v1.0.0 标为最新正式 Release。也没有实际运行目标 H20、昇腾、网关、长输入或工具路径。每个平台需要自己的留出回放和兼容性证据。开发主线新合并的其他特性不因产物变为可安装而自动出现在此标签。"
+              "text": "正式 Release 已核实。仍未运行目标 H20、昇腾、真实网关或工具回放。单元测试和制品检查不证明现场通过；标签之外的主线改动不自动进入当前升级。"
             }
           ]
         }
