@@ -510,6 +510,512 @@
   },
   {
     "schemaVersion": 1,
+    "id": "rsinfer-cold-rebuild-release-gate",
+    "kind": "analysis",
+    "title": "推理 RSI：暖态调优通过，为什么还要独立冷启动？",
+    "summary": "RSInfer 的一个候选通过暖态热更新，却未通过 355 次独立冷态图回放。拆解状态继承如何掩盖缺陷，并给出从同版本冷启、真实网关灰度到回退验收的独立门禁。",
+    "publishedAt": "2026-12-03",
+    "reviewedAt": "2026-12-06",
+    "topics": [
+      "SGLang",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "RSInfer 预印本 · RSI-Native LLM Serving Infrastructure",
+        "url": "https://arxiv.org/html/2612.05815v1",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv",
+          "status": "attributed",
+          "note": "核对第 4.2、4.3、6.2、6.4 和第 7 节；实验和故障注入均为作者报告，未独立复现。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-03",
+        "accessedAt": "2026-12-06"
+      },
+      {
+        "title": "RSInfer 项目仓库 · 实现与适用范围",
+        "url": "https://github.com/open-agent-infra/RSInfer",
+        "review": {
+          "category": "community",
+          "publisher": "Open Agent Infrastructure",
+          "status": "attributed",
+          "note": "核对公开实现入口与项目说明；不据此认定 SGLang 或 Ascend 集成。"
+        },
+        "accessedAt": "2026-12-06"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "暖态探索与独立冷态验收回答不同问题；上线前还需在真实入口做小流量验证。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、昇腾、跨节点和 PD 分离未按本文矩阵验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "相同候选在旧缓冲区和独立冷启中，为何可能走不同路径？",
+      "回滚后如何证明真实请求已切回稳定版本？"
+    ],
+    "related": [
+      {
+        "title": "推理 RSI：配置探索与跨任务盲测",
+        "path": "/radar/adaption-autoscientist-inference-rsi-gates/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "基于 2026-12-03 提交的预印本 v1 及公开仓库，2026-12-06 核对。未运行 RSInfer、SGLang 或 vLLM-Ascend 的硬件实验。实验矩阵、指标和生产假设均为原创建议，不是任何线上团队的实测结果。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：暖态能跑不是独立可部署",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "我会把独立冷启动放在自动调优与灰度之间。暖态实验回答的是「在已有进程、图和缓冲区上，这个改动是否更好」；独立冷启回答「这份镜像和配置，换一台干净的 Worker 能不能重建同样的服务」。两道门不互相替代，生产流量也不能承担发现冷启正确性缺陷的职责。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RSInfer 预印本里有一个具体反例：一个 Qwen3.8 改动在预填充的缓冲区上通过暖态重载，却未通过 355 次冷态图回放。它是同一候选的回放结果，不是 355 次独立故障，更不是生产事故率。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：RSI 的下一轮改进要能复现上一轮结果",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "递归改进不只是扫一轮参数。新的合格结果可以成为下一轮基线，拒绝原因也可帮助缩小后续搜索。若基线只活在一个暖进程里，节点替换时便无法知道候选已损坏，还是实验阶段带走了额外状态。前一篇 AutoScientist 解读关注试验历史有没有价值；这里关注历史中的结果能否重建。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者把长寿命状态与可重载逻辑分开，尝试让部分变更沿用已加载的数据；影响对端协作、图和状态的变更则走更强的处置。研究重点是单机的迭代，而不是生产级多节点无中断升级。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：重用什么，决定你证明了什么",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "图捕获会把执行时所用的设备地址等条件固定下来。热改动沿用已有图或缓冲区时，恰好已经初始化的资源可以遮住遗漏；新进程不继承这些前提。论文用依赖声明和绑定方式决定是更新活参数、重载逻辑、重捕获图，还是扩大到角色或引擎重启。对需要排空的步骤，它公开描述了按共同步边界暂停、执行与提交，不等于单个进程服务探针转绿。"
+            },
+            {
+              "type": "diagram",
+              "title": "暖态候选到冷启和真实灰度",
+              "caption": "原创验收示意，非 RSInfer 调用图、非实测；失败分支不得用暖态结果放行。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "baseline",
+                  "label": "冻结基线",
+                  "detail": "记录镜像、权重、启动参数、设备和流量基线。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "candidate",
+                  "label": "生成候选",
+                  "detail": "每轮只改一个可归因变量；失败结果进入实验账本。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "warm",
+                  "label": "暖态筛查",
+                  "detail": "继承状态，仅回答当前进程能否正确运行。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "ledger",
+                  "label": "保留证据",
+                  "detail": "记录候选身份、失败原因、探索卡时和终止条件。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "cold",
+                  "label": "独立冷启",
+                  "detail": "隔离新容器、新进程、新图和新缓存，重建同一候选。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "canary",
+                  "label": "网关灰度",
+                  "detail": "通过实际服务路由，对比合格吞吐和尾延迟。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "retain",
+                  "label": "保留改动",
+                  "detail": "各个门都通过才保留；保留上一稳定镜像及配置。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "rollback",
+                  "label": "停发回退",
+                  "detail": "回到上一版并核对流量、有效版本和持续 SLO。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "baseline",
+                  "to": "candidate",
+                  "label": "固定比较条件"
+                },
+                {
+                  "from": "candidate",
+                  "to": "warm",
+                  "label": "可逆筛查"
+                },
+                {
+                  "from": "warm",
+                  "to": "cold",
+                  "label": "通过才重建"
+                },
+                {
+                  "from": "warm",
+                  "to": "ledger",
+                  "label": "记录拒绝或收益"
+                },
+                {
+                  "from": "cold",
+                  "to": "canary",
+                  "label": "独立复现后再引流"
+                },
+                {
+                  "from": "cold",
+                  "to": "rollback",
+                  "label": "语义、冷启或资源失败"
+                },
+                {
+                  "from": "canary",
+                  "to": "retain",
+                  "label": "连续窗口达标"
+                },
+                {
+                  "from": "canary",
+                  "to": "rollback",
+                  "label": "超过预设门槛"
+                },
+                {
+                  "from": "rollback",
+                  "to": "ledger",
+                  "label": "记录真实恢复"
+                },
+                {
+                  "from": "retain",
+                  "to": "ledger",
+                  "label": "沉淀跨轮证据"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "探索与暖态筛查",
+                    "tone": "control",
+                    "nodeIds": [
+                      "baseline",
+                      "candidate",
+                      "warm",
+                      "ledger"
+                    ]
+                  },
+                  {
+                    "title": "隔离重建与上线验收",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "cold",
+                      "canary",
+                      "retain",
+                      "rollback"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "移植到普通 SRE 流程时，不需要引入论文的热替换机制。可用同一不可变镜像、同一模型版本、同一解析配置，从干净容器重建候选。进程替换也不必等于宿主冷盘：权重文件是否预置、OS page cache 是否热、共享 KV 是否隔离，应分开记录，而不是统称为「冷」。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：一次反例和一个阶段计时",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开结果和可迁移的边界",
+              "columns": [
+                "证据",
+                "可以得出的结论",
+                "不能推出来"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Qwen3.8 候选：暖态通过、355 次冷图回放均未通过",
+                    "至少存在被继承缓冲区掩盖的变更",
+                    "不能估计线上发生概率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DeepSeek V4.1，单节点四张 SM100，16 个图 buckets",
+                    "作者报告完整 Worker 重载中位 5.18 秒",
+                    "不是从用户失败到服务恢复的时间，也不是 H20 结果"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者列出跨节点 EP、解耦推理为后续工作",
+                    "直接把内部提交成功当作跨节点服务安全没有证据",
+                    "不能预测 NIC、P/D 生命周期或线上失效率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：把最便宜的拒绝条件放前面",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "暖态筛查适合淘汰大部分明显不合格的候选；为每个失败配置安排全量冷启动会把搜索成本放大。保留候选时则换独立切片或隔离容器，以小集合覆盖首次图回放、不同输入尺寸以及输出终态，用完整冷态回放覆盖最后留下的候选。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "重启表达不了一切：只换进程却仍接到旧路由，或候选意外读进了共享前缀，就可能把基线混进结果。另一方面，强行清空整个磁盘缓存又把模型下载和初始化混为一谈。先声明哪些状态故意保留、哪些独立，再比较卡时和时间。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：先证明是候选变了，而不是命中路径变了",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若暖态候选首包更快，而新 Worker 的首批长请求出现空输出，先对照镜像、权重、有效推理参数、图模式以及模型解析器；同一个请求分别走候选直连和正式类型入口。HTTP 200、流结束与生成了可用正文是三类证据。结构化工具场景还要验证完整参数和终态，不以单个空增量判失败。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在 PD 分离环境，局部 Ready 无法证明 Prefill 生成的状态被 Decode 接收并使用。先保持现有 P/D 拓扑，只在获批测试环境用一条唯一前缀的请求，串起同一请求的 Prefill、交接、Decode 和客户端输出。实验若发生重试，用同一逻辑请求归并多次尝试。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：用三个同类过程区分改动和温度",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待执行矩阵：固定权重、精度、拓扑、路由、并发、输入与输出预算",
+              "columns": [
+                "组别",
+                "唯一关键差异",
+                "验什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A：基线冷启",
+                    "上一稳定镜像，新进程、新图和隔离缓存",
+                    "对照首轮、后续请求及启动时间"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B：候选暖态",
+                    "同一候选，但允许该实验路径继承已记录的暖态",
+                    "能否快速筛去明显语义错误与性能回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C：候选冷启",
+                    "复刻 B 的有效配置；隔离可变状态",
+                    "A 对 C 衡量净变化，B 对 C 找暖态掩盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D：小流量入口灰度",
+                    "C 通过后才引流，留一组同期基线",
+                    "用户实际终态、尾延迟、资源以及回退恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最小请求组合：短流式、首次长输入、刻意短截断、一个结构化工具请求。吞吐测试另加等比例并发，先标记是否初次请求，再汇总相同工作负载。老版和候选各做多次独立启动；单个成功样本只能用来排错。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：只计算满足正确性和 SLO 的请求",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议在试验前写好的判定条件",
+              "columns": [
+                "门",
+                "通过的证据",
+                "不通过怎么办"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "冷态语义",
+                    "固定种子或定义可核查的不变量；首批和后续均符合约定",
+                    "停止推进并保留最小复现"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实入口",
+                    "正常、长度终止、结构化输出的客户端终态符合协议",
+                    "隔离网关与 Worker，不能用健康探针代替"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务效率",
+                    "合格请求数 ÷ 窗口时长；每万合格请求卡时 = 10000 × 卡时 ÷ 合格请求数",
+                    "低于质量或稳定性线不计提速，可另列探索/预热成本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回退完成",
+                    "旧版本确已命中、客户接收有效输出、错误率及延迟持续恢复",
+                    "继续止损；回退命令返回成功不算完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把计时锚定在同一入口，从首个异常、停止新流量、恢复旧路由，到达到稳定 SLO 连续窗口。若样本量太小无法估计 P95，报告可观测区间和样本数，不把偶然成功当成功率。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：不要把原型的提交时延换算成生产恢复",
+          "blocks": [
+            {
+              "type": "list",
+              "basis": "pending",
+              "sourceIndices": [],
+              "items": [
+                "未复现预印本实验，也未验证论文方案能修改任意第三方推理镜像。",
+                "H20/SGLang 与昇腾/vLLM 的图缓存、设备状态和具体冷启条件需要分别定义。",
+                "PD 交接、多节点通信、网关重试和挂起流的服务恢复未验证。",
+                "先确认目标是易回滚的常规配置优化还是需要改引擎代码，再选择风险与验证预算。"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "dynamo-pd-rollout-route-and-capacity-gates",
     "kind": "analysis",
     "title": "Dynamo 滚动升级：候选能路由，为什么还不能下线旧 P/D？",
