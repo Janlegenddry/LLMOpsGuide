@@ -1,6 +1,476 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-deepseek-v41-h20-prefill-vpp",
+    "kind": "analysis",
+    "title": "DeepSeek-V4.1 的 H20 交错 Prefill：吞吐涨了 47.8%，究竟能归因给谁？",
+    "summary": "SGLang 上游在 8 张 H20 做 Prefill、8 张做 Decode 的实验里，交错流水线方案提高了输入吞吐。但普通 PP 与交错方案的窗口重放设置不同，这不是 VPP 单变量实验，也不是跨机 TP8×PP2 对 TP16。",
+    "publishedAt": "2026-12-06",
+    "reviewedAt": "2026-12-07",
+    "topics": [
+      "SGLang",
+      "GPU 通信",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #55816：VPP 路线与作者 H20 对照",
+        "url": "https://github.com/sgl-project/sglang/issues/55816",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub contributors",
+          "status": "attributed",
+          "note": "已核对议题和作者原始实验评论；并非正式发布或独立复现。"
+        },
+        "publishedAt": "2026-12-06",
+        "accessedAt": "2026-12-07"
+      },
+      {
+        "title": "SGLang #55203：eager Prefill VPP 接入草案",
+        "url": "https://github.com/sgl-project/sglang/pull/55203",
+        "accessedAt": "2026-12-07"
+      },
+      {
+        "title": "SGLang #53409：普通 PP Prefill 基础路径",
+        "url": "https://github.com/sgl-project/sglang/pull/53409",
+        "accessedAt": "2026-12-07"
+      },
+      {
+        "title": "SGLang v1.0.0 正式发布清单",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
+        "accessedAt": "2026-12-07"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "SGLang 上游有交错 Prefill 接入草案；截至 12 月 7 日核验，不把草案作为正式版部署能力。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "没有独立 H20 复现、在线网关结果或单独 VPP 收益证据。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "层段按哪个逻辑顺序通过物理 rank，哪些边真正跨宿主机？",
+      "普通 PP 与 VPP 是否存在一个共同支持且语义相同的窗口重放设置？",
+      "输入吞吐改善在客户端首字和合格完成率的约束下还能保留多少？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "核验日期 2026-12-07。只涉及上游 DeepSeek-V4.1 公开路线、草案和作者 H20 测试。本文未运行 GPU、生产网关或故障实验，全部实验设计为待执行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先把方案收益与变量收益分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把这组结果当作值得验证的方案，而不是马上切换的配方。交错方案的输入吞吐比普通 PP 高 47.8%，但同时开了普通 PP 在该次测试中不能用的有界重放。要回答交错本身值多少，得找共同配置；要回答哪个方案值得上线，得测同一服务目标下的合格吞吐。两者不是同一个问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "上游初始目标是文本、CUDA eager 的 PP2/VPP2 Prefill，DP1/CP1，配 PP1 Decode。接入仍是草案，这次不能据此宣布正式镜像已支持。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：16 张卡不等于 16 卡一条模型流水线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者的资源分配是 Prefill 八张 H20、Decode 八张 H20。VPP 行的 Prefill 配置是 PP2 形态下 TP4/EP4；TP8 行也是 P 侧的对照。P 和 D 合计卡数、P 侧并行组合、P 的物理节点数是三件事，报告未给足节点和链路证据，不能把它当作两宿主机 TP8×PP2 与 TP16 的对照。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "PP 把层切成核算顺序不同的阶段；TP 是层内切分；EP 是专家的分布；P/D 则把处理输入和生成拆成不同实例。先列出这些独立维度，就不会把 GPU 数相同误当拓扑与通信成本相同。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：一个物理 rank 持有两个逻辑层段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "普通 PP2 可把层段连续放在两个 rank 上。交错方案把早段与晚段分配给同一 rank，一个请求仍按模型层顺序走，但不同请求或批次可以在更细的边界交错。此处 rank 指 PP 逻辑上的参与者，不能直接读成单卡或单机。"
+            },
+            {
+              "type": "diagram",
+              "title": "交错 Prefill：逻辑层序与物理 rank 分开看",
+              "caption": "原创教学示意，不是实测时间轴。上轨演示 R0→R1→R0→R1 的层段所有权，下轨单列 P/D KV 交接与客户端观察；箭头不表示已验证的物理网卡或带宽。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "逻辑层段 0 · R0",
+                  "detail": "R0 的早段执行后交激活给对端。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "层段 0",
+                  "subtitle": "R0 早段",
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "逻辑层段 1 · R1",
+                  "detail": "R1 的早段执行后回到 R0，不能因为 R1 是物理最后 rank 就采样。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "层段 1",
+                  "subtitle": "R1 早段",
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "逻辑层段 2 · R0",
+                  "detail": "R0 的晚段继续前向。相同物理 rank 重入不同逻辑层段。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "层段 2",
+                  "subtitle": "R0 晚段",
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "逻辑层段 3 · R1",
+                  "detail": "R1 的晚段为最后逻辑阶段；只有最后阶段拥有最终输出语义。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "层段 3",
+                  "subtitle": "R1 晚段",
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "P/D KV 交接",
+                  "detail": "独立核对请求身份、页状态及 Decode 消费。图中的汇聚是职责边界，不代表所有 KV 都从最后一个 rank 发出。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "P/D 交接",
+                  "subtitle": "KV 与请求身份",
+                  "tone": "kv"
+                },
+                {
+                  "id": "f",
+                  "label": "客户端合格完成",
+                  "detail": "记录首个可用 token、有效终态与服务目标；不能用一次成功建链代替。",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "客户端",
+                  "subtitle": "有效终态待验",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "R0→R1 激活",
+                  "shortLabel": "激活"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "R1→R0 激活",
+                  "shortLabel": "逆向激活"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "R0→R1 激活",
+                  "shortLabel": "激活"
+                },
+                {
+                  "from": "d",
+                  "to": "h",
+                  "label": "最后逻辑阶段后进入独立服务交接验收",
+                  "shortLabel": "职责边界"
+                },
+                {
+                  "from": "h",
+                  "to": "f",
+                  "label": "Decode 消费与客户端终态",
+                  "shortLabel": "生成"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "有界重放是另一条变量：草案需要让共享注意力状态和滑窗重放所需尾部跨逻辑层段接续。它改变是否、以及如何重算部分输入工作。能交接激活不能据此证明 KV 或重放尾部正确；负载越长、分块越多，越值得单独查这些边界。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：同一负载，三组不是单变量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开负载为 32K 输入、32 输出、并发 16，8 H20 P 加 8 H20 D。吞吐列是输入 token 每秒，不是输出 token 每秒或 SLO 合格请求数。"
+            },
+            {
+              "type": "table",
+              "caption": "作者报告的三组数据，不是独立复现",
+              "columns": [
+                "Prefill 组",
+                "有界重放",
+                "输入 token/s",
+                "可用的终态证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "TP8 / EP8",
+                    "开",
+                    "11,340.92",
+                    "未列出配对 p95 TTFT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "普通 PP2 / TP4 / EP4",
+                    "关",
+                    "12,531.45",
+                    "该实现不支持开启；未列出配对 p95 TTFT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "交错 VPP2 / TP4 / EP4",
+                    "开",
+                    "18,515.63",
+                    "64/64 完成；p95 TTFT 29.85 s，非任务准确率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对普通 PP 是约 47.8%，对 TP8 是约 63.3%。前者改变了重放设置，后者连 TP/EP 与流水线布局都变了。没有配对首字分位数，既不能说 TTFT 一起改善，也不能据此说 TTFT 恶化。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：空泡、传输边与尾部状态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "交错的机会是让一台参与者在另一个批等待交接时推进自己的另一个逻辑段，从而减少空等。如果请求到达稀疏或各段原本就不均衡，机会会减少。图中单请求的逻辑交接边更多；如果物理 rank 跨主机，链路等待、调度和在途激活可能吃掉收益。以上是机制推导，不是该测试的瓶颈定位。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不要用较高吞吐掩盖较长尾延迟，也不要用调度器忙碌证明业务成本下降。生产上比较的是在输出语义、TTFT、TPOT、错误和截止时间限制下完成的请求；只有负载需求相同，才适合再比较每万合格请求的卡时。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产判断：把 PP、RDMA 和 P/D 拆成三个证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先用进程、rank、GPU 与宿主机映射确认哪些逻辑边实际跨机；若两 rank 同机，不能用这个结果证明跨机 PP 通信。若确实跨机，分别核对 R0→R1 和 R1→R0 的应用实际传输。再单独根据启用的后端与路径证据判断传输类型；网关流量、引导套接字与网卡配置信息单独都不够。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "P/D 交接验收关注同一请求的 KV 是否交付并被消费。即使 VPP 路径可用，也不能从它推导 Kubernetes Pod 必须共享宿主机网络；网络命名空间是配置，物理数据路径靠部署证据确认。候选还在草案阶段，先保留可回滚基线，不照抄上游 flags。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：先确认语义，再辨别性能贡献",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待执行：固定模型、产物和负载，按目标分组",
+              "columns": [
+                "组别",
+                "对照",
+                "保持不变或明确改变",
+                "判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A 最小正确性",
+                    "普通 PP 与候选 VPP",
+                    "固定 P/D 拓扑、模型/精度、短输入及单请求；再加跨分块长输入",
+                    "同一请求的有效输出、边界和终态符合各自参考"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B 分离影响",
+                    "普通 PP vs VPP；VPP 内重放关 vs 开",
+                    "若共同平台允许，普通 PP 与 VPP 使用同一重放模式；VPP 自身只改变重放",
+                    "没有共同支持的配置就不报告 VPP 独立贡献"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C 网络归因",
+                    "同机拓扑先验收；真实跨机另开组",
+                    "保持每组的 GPU/网卡、切分、请求集；用实际 rank 事件核对",
+                    "确认两个方向激活与独立 P/D KV；不将 transport 差异伪装成纯 VPP"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D 服务容量",
+                    "扰动前后的配对服务流量",
+                    "低/高并发、长短混合、缓存冷热分别控；重复运行",
+                    "先确认有效业务完成，再比较合格吞吐、卡时与尾延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：明确暂停和回退理由",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上测试环境前约定各项门槛",
+              "columns": [
+                "类别",
+                "统计口径",
+                "停 / 回退判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正确性",
+                    "有效完成数/尝试数，长上下文、边界、输出和终态分开",
+                    "出现可复现语义或状态错误即停；未知终态单列"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "延迟",
+                    "同一请求分组对比 TTFT/TPOT 分位数；保留失败与超时",
+                    "任一关键组超过已有 SLO 或回归门槛时不放量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "容量",
+                    "单位时间 SLO 合格完成数；记录输入吞吐、排队、P 与 D 卡时",
+                    "质量与 SLO 通过前不给容量收益；不足以覆盖代价则留基线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "恢复",
+                    "可控取消/超时之后观察请求与回收，确认能回到基线",
+                    "无法回退或出现资源不回收，停止继续扩大"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：哪些证据会改变推荐",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "仍需确认针对这套方案实际合入的提交、可复现构建、可支持的节点与后端、共同重放模式，以及同负载基线的延迟和任务质量。首次报表应同时给出启动身份、分段路径和客户端结果。当前没有跑过相关环境，请勿把上游测量写成线上承诺。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "ascend-v0-30-0-post1-kv-pool-release-gates",
     "kind": "analysis",
     "title": "vLLM-Ascend v0.30.0.post1：共享 KV 先验块身份、寿命与加载顺序",
