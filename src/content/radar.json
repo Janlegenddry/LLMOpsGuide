@@ -1,6 +1,559 @@
 [
   {
     "schemaVersion": 1,
+    "id": "llmd-prefix-affinity-ready-to-goodput",
+    "kind": "analysis",
+    "title": "Pod Ready 之后，扩出来的推理容量去哪了？",
+    "summary": "llm-d 的公开压测中，六个新副本 Ready 后拿到 0% 流量。另一组同条件对照说明队列等待影响热冷分流；12 月 7 日的路由默认值变化则给出了同时衡量冷端重算与热端等待的理由。报告拆解有效扩容的验收链和测试矩阵。",
+    "publishedAt": "2026-12-07",
+    "reviewedAt": "2026-12-08",
+    "topics": [
+      "服务调度",
+      "KV Cache",
+      "故障分析",
+      "vLLM"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "llm-d-router #4971：首 token 时间估算默认值变化",
+        "url": "https://github.com/llm-d/llm-d-router/pull/4971",
+        "review": {
+          "category": "community",
+          "publisher": "llm-d-router 项目维护者及 PR 作者",
+          "status": "attributed",
+          "note": "核对 PR 描述、合入记录 b8f4a84 和作者 12 月 7 日补充的 H200 对照；合入不等于正式制品，作者实验未独立复现。首源日期取合入日期。"
+        },
+        "publishedAt": "2026-12-07",
+        "accessedAt": "2026-12-08"
+      },
+      {
+        "title": "llm-d：KEDA/EPP 扩容指南的共享前缀压测",
+        "url": "https://github.com/llm-d/llm-d/blob/main/docs/architecture/autoscaling/keda-epp.md#prefix-affinity-routing-and-scale-out",
+        "review": {
+          "category": "blog",
+          "publisher": "llm-d",
+          "status": "attributed",
+          "note": "对照项目指南原文的流量条件、就绪后窗口及配置表；表中不同路由器不等同于 #4971 单变量试验。"
+        },
+        "accessedAt": "2026-12-08"
+      },
+      {
+        "title": "llm-d-router #3421：按条件纳入队列等待",
+        "url": "https://github.com/llm-d/llm-d-router/pull/3421",
+        "review": {
+          "category": "community",
+          "publisher": "llm-d-router PR 作者",
+          "status": "attributed",
+          "note": "核对队列等待估算的设计和负载条件；与 #4971 的默认切换分开。"
+        },
+        "accessedAt": "2026-12-08"
+      },
+      {
+        "title": "llm-d-router v1.1.0：前缀亲和过滤器固定标签源码",
+        "url": "https://raw.githubusercontent.com/llm-d/llm-d-router/v1.1.0/pkg/epp/framework/plugins/scheduling/filter/prefixcacheaffinity/plugin.go",
+        "review": {
+          "category": "blog",
+          "publisher": "llm-d-router",
+          "status": "attributed",
+          "note": "核对配置默认值、候选分组、门槛比较、候选回退及数据依赖；该固定标签与 12 月 7 日主干变更不是同一状态。"
+        },
+        "accessedAt": "2026-12-08"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "llm-d 项目指南记录过扩容后新副本就绪但无流量的场景；不能把 Ready 当作 SLO 下的有效产能。",
+        "sourceIndices": [
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "本报告未在其他硬件或生产网关验证同类行为。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "Ready 到候选可选、首个派发及持续合格完成分别花多久？",
+      "在同一流量下，冷副本接流量的重算代价是否小于热副本排队？",
+      "队列指标缺失时应如何解释选路和回退？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-08 核对 llm-d 扩容指南、llm-d-router #3421、#4971 和 v1.1.0 标签源码。A100 扩容与 H200 热点是作者不同试验；本站未跑任何 GPU 或生产流量验证。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先确认新增副本接单，再判断扩容是否有效",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "判断推理扩容，不要只问副本起来没有。先记录新副本何时被路由发现、何时真正接到请求，再看它何时开始持续贡献满足延迟和质量要求的完成量。只有 Ready 而没有派发时，继续加卡通常不是首选排查动作。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "llm-d 团队的共享前缀压测里，副本从 2 个扩到 8 个，默认策略下新增组在全部 Ready 后的观测窗口内仍拿到 0% 请求。12 月 7 日合入的另一个 PR 改的是首 token 时间估算默认值，不是把这一组扩容数据重跑了一遍。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "两个回路看的是不同的量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "扩容器决定要多少副本，路由器决定下一条请求去哪个副本。共享前缀长时，原副本通常已经存有前缀 KV；新副本有闲算力，却要先付一笔重算账。如果路由只比较缓存命中，新副本再空也可能接不到活。反过来，如果路由看不到移动过去要重算多少输入，又会过早把请求赶去冷端。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "指南用 A100、Qwen3-30B-A3B、TP1，从 2 副本扩到 8 副本。512 个并发请求使用 8 组共享前缀，每条另有独立后缀；表中的扩容阶段与全就绪后窗口分开统计。首 token p90 不可和扩容阶段中位数直接相减。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "候选过滤不是最终路由，空闲也不等于更快",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "扩容控制面与推理请求数据面分开验收",
+              "caption": "原创示意，非实测。不把 Pod Ready 或候选可选等同于请求成功；末端按客户端有效完成计量。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "signal",
+                  "label": "扩容触发",
+                  "detail": "扩容器识别持续需求并提高期望副本数。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "扩容触发",
+                  "subtitle": "负载超出目标",
+                  "tone": "control"
+                },
+                {
+                  "id": "ready",
+                  "label": "Pod Ready",
+                  "detail": "记录新实例进入 Ready 的时间，不把这一步计为有用产能。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "Pod Ready",
+                  "subtitle": "仅证明探针通过",
+                  "tone": "control"
+                },
+                {
+                  "id": "eligible",
+                  "label": "发现与候选资格",
+                  "detail": "检查 endpoint 发布、池归属与健康门槛，验证是否已经可选。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "候选资格",
+                  "subtitle": "进入路由候选集",
+                  "tone": "control"
+                },
+                {
+                  "id": "route",
+                  "label": "逐请求路由选择",
+                  "detail": "缓存亲和、估算首 token 等待与最终排序共同决定去向。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "路由选择",
+                  "subtitle": "比较热端和冷端",
+                  "tone": "control"
+                },
+                {
+                  "id": "arrive",
+                  "label": "Worker 收到请求",
+                  "detail": "关联逻辑请求 ID、重试尝试 ID、具体副本与时间。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "Worker 收到",
+                  "subtitle": "逻辑请求与尝试",
+                  "tone": "compute"
+                },
+                {
+                  "id": "exec",
+                  "label": "等待后执行推理",
+                  "detail": "拆开 scheduler 等待、未缓存前缀的 prefill 与 decode。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "排队执行",
+                  "subtitle": "分开等待与计算",
+                  "tone": "compute"
+                },
+                {
+                  "id": "useful",
+                  "label": "客户端见首个有效内容",
+                  "detail": "角色字段、心跳或空 chunk 不算首个有效输出。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "首个有效",
+                  "subtitle": "判首个业务内容",
+                  "tone": "compute"
+                },
+                {
+                  "id": "done",
+                  "label": "有效完成并满足服务目标",
+                  "detail": "在同一客户端口径聚合质量、完整性、延迟与合格完成率。",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "合格完成",
+                  "subtitle": "持续可用才计入",
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "signal",
+                  "to": "ready",
+                  "label": "新增副本加载并通过探针",
+                  "shortLabel": "新增副本"
+                },
+                {
+                  "from": "ready",
+                  "to": "eligible",
+                  "label": "候选集可见，不由 Ready 单独证明",
+                  "shortLabel": "发现可选"
+                },
+                {
+                  "from": "eligible",
+                  "to": "route",
+                  "label": "逐请求判断热/冷候选",
+                  "shortLabel": "候选比较"
+                },
+                {
+                  "from": "route",
+                  "to": "arrive",
+                  "label": "路由选中后还需确认 Worker 实际收取",
+                  "shortLabel": "实际派发"
+                },
+                {
+                  "from": "arrive",
+                  "to": "exec",
+                  "label": "排队并开始执行",
+                  "shortLabel": "调度执行"
+                },
+                {
+                  "from": "exec",
+                  "to": "useful",
+                  "label": "交付第一个合法内容",
+                  "shortLabel": "首个内容"
+                },
+                {
+                  "from": "useful",
+                  "to": "done",
+                  "label": "检查终止帧与输出质量及延迟",
+                  "shortLabel": "完整验收"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "控制面：供给就绪与路由资格",
+                    "tone": "control",
+                    "nodeIds": [
+                      "signal",
+                      "ready",
+                      "eligible",
+                      "route"
+                    ]
+                  },
+                  {
+                    "title": "数据面：实际接单与合格完成",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "arrive",
+                      "exec",
+                      "useful",
+                      "done"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3
+              ],
+              "text": "标签实现先用前缀覆盖度分热、冷候选；如果热端最佳估算与冷端最佳估算的差超过容许门槛，亲和过滤放开候选集，由后续排序重新选择。放开并不等于必定选中新实例，也不意味着选中的实例一定拿到了请求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "对于 prefillThroughput 估算法，backlog 只看已有在途输入；full 还按候选补上本次请求未缓存的输入开销，并在符合条件时计入 KV 压力下的队列等待。#4971 让未显式配置时默认 full，明确设置 backlog 仍沿旧口径；阈值和硬件吞吐系数不是通用值。"
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学估算，非项目参数：\n热端：已有工作 0.4s + 本单未缓存输入 0.1s + 可观测等待 4.0s = 4.5s\n冷端：已有工作 0.1s + 本单未缓存输入 2.6s + 等待 0.0s = 2.7s\n差值 1.8s：若示意门槛 1.0s，可放开候选；若 2.0s 则仍保持亲和。\n放开候选 ≠ 选中冷端 ≠ 冷端已完成请求。",
+              "language": "text"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "扩容数据、热点数据和版本边界别混在一起",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者结果及固定版本读法",
+              "columns": [
+                "证据",
+                "原文记录",
+                "能说明什么 / 不说明什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A100 指南：默认优化基线",
+                    "六个新增副本请求占比 0%；就绪后 TTFT p90 22.7s。",
+                    "证明在作者这一共享前缀突发中，Ready 不保证接单。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "A100 指南：同一有界批次对照",
+                    "#3421 前后保持 max-num-seqs=64、覆盖门槛 2s；新增组 55% → 72%–73%，就绪后 TTFT p90 13.9s → 5.8–7.0s。",
+                    "该对照比较队列等待修正；扩容期间 TTFT p50 约 30s，不能宣称启动变快。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "H200：PR 作者补充热点试验",
+                    "作者报告局部热点的总体 TTFT p99 为 32.96s → 4.15s；四个副本故障的场景仍有路由覆盖突发。",
+                    "这是不同硬件和侧重的对照，不能用其尾延迟替换 A100 扩容数据。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "路由器主干与标签",
+                    "12 月 7 日 #4971 合入 b8f4a84；核对 v1.1.0 标签默认仍为 backlog。",
+                    "检查镜像来源和实际配置，不能把主干合入当作已部署。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "既别让热卡排长队，也别白白丢掉缓存",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "长共享前缀、多轮 Agent 和热点租户更容易撞到这组矛盾；短输入或前缀高度分散时，冷端重算代价可能小得多。为了让新卡快速接单而全关亲和，虽然能验证路由瓶颈，却可能增加无缓存输入、推高 prefill 负载。为了保住命中率而永不分流，又可能让客户端长时间等首字。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "缩紧允许并发会让等待显性化，但在新副本还没有进候选时，服务可能更早把请求排到队列里。若扩出窗口内 TTFT 反而变坏，应把扩容期间和 Ready 后两段分开看。全池同时故障、路由信号过期或指标缺报也不能靠一个估算公式包办。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "上线排查：先找断在哪一段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "按新旧副本分组，把网关逻辑请求 ID、每次派发 ID、选路理由、Worker 收取和客户端终止打到同一条时间线。先看 Ready 后有没有资格：若没有，查服务发现、池归属和健康；有资格但无派发，再查缓存偏好、队列样本年龄和过滤否决；有派发却无进行，才看引擎等待、KV 内存压力或其他执行路径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "有首字但没有合法终止仍不是容量。对文本流验证正常终止；工具调用流在组装参数并验证结构后再计有效完成。以逻辑请求去重，多次重试引发的卡耗单独记账。P/D 部署若使用远端 KV，再加跨阶段传输完成信号，不把路由选择、KV 到达和解码开始混成一个时间点。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "用两类前缀和同一扩容批次做对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议测试环境矩阵；不涉及现网改配",
+              "columns": [
+                "试验",
+                "固定条件与变量",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A：共享前缀，现行路由",
+                    "固定到达轨迹、长度、模型镜像与并行；旧副本同样预热，新副本保持冷。",
+                    "Ready → 可选 → Worker 收取 → 首个有效输出 → 持续合格完成。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B：共享前缀，只换候选策略",
+                    "回放 A；仅调整一项热／冷候选估算或使用有上限的分流开关；不同时改并发限制、阈值和预热。",
+                    "新旧请求占比、缓存重算 tokens、各阶段 TTFT、TPOT、合格完成量。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C：分散前缀，复跑 A/B",
+                    "匹配输入长度、输出长度与到达分布，只改变前缀重合；使用同一新旧拓扑。",
+                    "确认收益是否依赖共享前缀，并拦截冷端重算造成的回归。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D：可观测性负对照",
+                    "测试环境制造过期或缺失的队列样本，与正常样本对照；预先声明回退策略。",
+                    "记录样本年龄、缺失率和选路原因；不把未知写成空队列。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "每轮重新对齐旧副本的热态，交替执行顺序并重复；按相同的请求窗口分别统计扩容前、扩容中和新增组全部 Ready 后。对没有被派发的副本，记为窗口内未发生，不要把它们从延迟分母悄悄删掉。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "用合格完成量和卡时做最后判断",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收口径要在实验前固定",
+              "columns": [
+                "指标",
+                "怎么记",
+                "怎么判"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "首次派发与首次有效完成",
+                    "每个新副本记录 Ready 后两条时间差及无事件比例。",
+                    "派发虽早但有效完成无改善，不认定容量恢复。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "新组实际承载",
+                    "新组收到的逻辑请求占比、持续合格完成/秒，重复派发单列。",
+                    "占比不以均匀为胜；看旧组排队下降和总合格完成增长。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "体验与质量",
+                    "同客户端口径比较 TTFT p90/p99、TPOT、错误、完整终止，必要时核工具调用。",
+                    "任一预定 SLO 或输出约束退化则停止放量，回到已知配置。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "重算成本与卡耗",
+                    "统计未复用的 prefill tokens 和总 accelerator-hours，卡耗按一万次合格完成归一。",
+                    "如果合格完成没有增长或单位成本失控，即使多了副本或缓存命中变化也不算收益。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "还不能替自己的服务下结论",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "main 的后续标签、部署镜像是否包含 b8f4a84、实际选路配置与队列采样精度，需要按目标环境逐项核实。本文没有测 SGLang/H20、vLLM-Ascend，也没有验证任何生产网关的缓存估算或故障回退。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果复现零派发但缓存亲和并非原因，应从候选资格、路由审计和流量范围开始排除，而不是照抄 llm-d 的阈值。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-deepseek-v41-h20-prefill-vpp",
     "kind": "analysis",
     "title": "DeepSeek-V4.1 的 H20 交错 Prefill：吞吐涨了 47.8%，究竟能归因给谁？",
