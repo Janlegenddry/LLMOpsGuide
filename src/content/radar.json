@@ -1,6 +1,497 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-ascend-fused-gmm1-release-gate",
+    "kind": "analysis",
+    "title": "昇腾推理发版：开了融合开关，怎么证明请求真的走了融合算子？",
+    "summary": "两次 SGLang main 变更把昇腾 MoE INT8 融合路径从允许回退改成显式要求；验证应分开证明产物、执行路径和业务收益。",
+    "publishedAt": "2026-12-08",
+    "reviewedAt": "2026-12-11",
+    "topics": [
+      "SGLang",
+      "NPU/昇腾"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #56385 · 要求已启用的 INT8 专家融合路径",
+        "url": "https://github.com/sgl-project/sglang/pull/56385",
+        "publishedAt": "2026-12-08",
+        "accessedAt": "2026-12-11"
+      },
+      {
+        "title": "SGLang #53727 · 引入 GMM1、SwiGLU 和量化融合",
+        "url": "https://github.com/sgl-project/sglang/pull/53727",
+        "accessedAt": "2026-12-11"
+      },
+      {
+        "title": "sgl-kernel-npu #1120 · 原生融合算子依赖",
+        "url": "https://github.com/sgl-project/sgl-kernel-npu/pull/1120",
+        "review": {
+          "category": "community",
+          "publisher": "sgl-project / sgl-kernel-npu",
+          "status": "attributed",
+          "note": "核对公开算子依赖 PR 与 SGLang 框架 PR 的关联；未自行运行或验证发布包。"
+        },
+        "accessedAt": "2026-12-11"
+      },
+      {
+        "title": "SGLang v1.0.0 · 正式发布说明",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
+        "publishedAt": "2026-12-04",
+        "accessedAt": "2026-12-11"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "12 月 10 日合入 main 的 #56385 将开启融合后的适用 W4A8/W8A8 专家路径改为必须使用融合算子；融合仍由开关选择。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "上述变更并非 v1.0.0 发布能力；目标镜像、设备和业务链路仍需独立验收。",
+        "sourceIndices": [
+          0,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "是否能在运行容器内确认 SGLang 提交、原生 wheel 和实际权重布局？",
+      "代表性 P/D 请求能否证明实际融合，且给出完整终态？",
+      "相同流量形状下，正确性、尾延迟与合格吞吐能否同时达标？"
+    ],
+    "related": [
+      {
+        "title": "SGLang v1.0.0 升级门禁",
+        "path": "/radar/sglang-v1-0-0-artifact-admission/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "核对至 2026-12-11。分析 SGLang 昇腾后端两次 main 合入、原生算子依赖和作者实验。没有执行硬件回归、灰度或生产配置变更。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：开关、算子和服务结果是三份证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "12 月 7 日合入的 #53727 让昇腾上符合条件的 INT8 激活专家可选走融合，但不匹配时能回退。12 月 10 日合入的 #56385 改变了开启后的约定：适用的非空专家工作要么执行融合，要么明确报错。两次合入均晚于 v1.0.0 正式发布；不能仅凭版本字符串判断定制镜像包含哪次改动。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议首次在隔离环境分三步验收：先认实际镜像、wheel 和模型格式，再确认真实 Prefill 和 Decode 触达融合，最后用相同负载对比完整请求的质量和延迟。三步不能互相替代：启动成功不等于走了内核；看见内核也不等于值得灰度。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：优化的是路由专家内的一段计算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1
+              ],
+              "text": "MoE 路由把 token 分给各专家。这里讨论单个专家收到活后的一段：门控/上投影 GMM1，接着 SwiGLU，再把中间激活量化为 INT8 供下投影 GMM2 使用。W4A8 与 W8A8 对应不同的权重位宽，都是 8 位激活；只看 W4A8/W8A8 标签不能判断权重布局、补偿和 wheel 是否符合融合路径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把相邻步骤交给一个算子可以减少独立提交和中间结果往返的机会。它不是把 MoE 路由、跨卡派发与合并，甚至整个 GMM2 都合在一起。若请求主要等通信、KV 或排队，局部计算收益不一定主导端到端。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：数据去哪了，开关改变了哪一段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "旧实现默认分开走 GMM1 与激活/量化路径；开启融合后，#53727 还会检查原生绑定和输入条件。不兼容时能继续分段，从 HTTP 侧很可能看不出差别。#56385 保留默认关闭的基线路径，但把开启后的适用路径改为强约束。空 rank 可跳过本地 GEMM 并参与后续 combine；BF16 草稿专家不应按 INT8 目标层的规则判失败。"
+            },
+            {
+              "type": "diagram",
+              "title": "同一专家计算的两条路径",
+              "caption": "原创数据流示意，非实测；两泳道对比局部算子职责，不代表两条同时执行。GMM2 仍在融合算子之外，严格模式的拒绝分支不通向服务成功。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "nodes": [
+                {
+                  "id": "old",
+                  "label": "分段 GMM1",
+                  "detail": "专家接收的 token 先做门控/上投影。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "分段 GMM1",
+                  "tone": "compute"
+                },
+                {
+                  "id": "act",
+                  "label": "激活与量化",
+                  "detail": "SwiGLU 与 INT8 量化之后，仍交给分段路径的 GMM2。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "激活与量化",
+                  "tone": "compute"
+                },
+                {
+                  "id": "fused",
+                  "label": "融合 GMM1",
+                  "detail": "兼容的 wheel、权重和派发输入由同一调用完成投影、SwiGLU 与量化。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "融合 GMM1",
+                  "tone": "compute"
+                },
+                {
+                  "id": "down",
+                  "label": "原有 GMM2",
+                  "detail": "接收融合输出的激活和 scale，沿用分组元数据完成下投影。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "原有 GMM2",
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old",
+                  "to": "act",
+                  "label": "投影中间结果"
+                },
+                {
+                  "from": "fused",
+                  "to": "down",
+                  "label": "量化激活与 scale"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "分段基线",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "old",
+                      "act"
+                    ]
+                  },
+                  {
+                    "title": "兼容的融合路径",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "fused",
+                      "down"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "同一进程可能先预热或捕图，再用图重放真实请求。绑定可加载只说明符号存在；捕图记到调用也未必证明目标流量选中那张图。路径证明应把请求形状、阶段、设备和图选择对应起来，而不是只记录进程级别的「已加载」。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：性能来自引入融合的实验，不来自严格检查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开变更的证据强度",
+              "columns": [
+                "来源",
+                "说明了什么",
+                "不能说明什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#53727／12 月 7 日合入",
+                    "兼容条件满足时走融合，原版可回退。",
+                    "不能从开关值反推执行路径。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "#56385／12 月 10 日合入",
+                    "适用路径开启后不再悄悄回退；作者报告 14 项 CPU mock 派发测试。",
+                    "无新增性能测试；不等于 910B4 已做端到端精度验证。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#1120／原生依赖",
+                    "原生算子与框架选择属于两份独立构件。",
+                    "不能用发布文字替代镜像内部 wheel 核验。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.0.0／12 月 4 日 UTC",
+                    "正式版标签为 168f85b；两次合入是之后的 main 事件。",
+                    "不能推断任意自定义镜像未回移植。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者的 W4A8 长输入对照：DeepSeek-V4.1-Flash、16 个 Ascend A3 逻辑设备、CANN 9.2，TP16/EP16、attention DP8、并发 1，每组 8 个固定 16,384 输入/1,024 输出 token 请求。输出吞吐为 11.50 → 21.61 tok/s；TTFT 中位 6.10 → 4.93 s；TPOT 中位 81.27 → 41.48 ms。两组用相同原生 wheel；这是基线与加上 #53727 且启用融合的对照，不是 #56385 的性能数据，更不是网关 SLO 或支持矩阵。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者另报告 W4A8 的 AIME-2026 检查：29 题有终态，28 题正确；若将手动停止的一题算错，分母为全部 30 题。任务结果、终态覆盖和逐算子数值检查是不同证据。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：静默回退提高兼容性，也掩盖未达成目标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "宽容回退让同一开关更容易跨镜像使用，但以融合为前提的容量估算可能被静默打破。严格模式把偏差变成可发现的错误，代价是未经验证的组合可能起不来，或在相关请求到达后才暴露。不能把启动失败与首请求失败都解释成不支持硬件；配置冲突、wheel 缺失、权重和派发输入要分别查。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对候选镜像不要一边更换原生 wheel、量化权重和并行布局，一边把性能变化归因于融合。先做同一候选产物内的开关 A/B，再做旧镜像对候选镜像的完整升级对照。不可避免的组合变化应明确整组收益，不报成某个内核的净收益。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "交付诊断：同样的「没变快」，至少有三种解释",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "现场决策树（待用于验证，不是事故复盘）",
+              "columns": [
+                "看到什么",
+                "下一项证据",
+                "处置"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本与开关看起来正确，未看到融合",
+                    "核对实际容器中的框架提交、wheel 原生绑定与布局；用同一请求验证 P / D。",
+                    "若路径没走到，不评估融合收益。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "部分 rank 无融合事件",
+                    "对齐专家实际收到的有效 token；区分零 token 和追踪未覆盖。",
+                    "零 token 不做失败；非空目标未证明则暂缓。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "目标层走到融合但尾延迟更大",
+                    "分开看 Prefill、Decode、队列、通信、完整终态和 profiler 是否干扰。",
+                    "回到匹配负载对照；不能拿内核事件抵消业务回退。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验矩阵：关闭基线、开启兼容、隔离负例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "均为计划，不是已执行结果",
+              "columns": [
+                "组别",
+                "设计",
+                "验真信号"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A：关闭",
+                    "同一候选镜像、wheel、模型、拓扑与预定义回放，关闭融合作基线。",
+                    "分段路径出现，完整请求与正确性参照可用。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B：开启兼容",
+                    "与 A 只改变开关。分别覆盖长短输入、至少两个并发档、冷启动与重放；如果是 P/D，分别观察两侧。",
+                    "追踪轮确认非空适用专家命中融合；单独跑不带 profiler 的计时轮。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C：开启但不兼容",
+                    "独立且无正式流量的候选环境，用一种明确不受支持的绑定或组合制作负例；不在真实 Worker 修改安装。",
+                    "在该组合相应入口拒绝并给出原因；不能正常返回却偷偷用分段路径。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "较小的额外对照",
+                    "保留合法的零 token rank 与可选 BF16 草稿路径；如果目标镜像没有草稿配置，不强行扩范围。",
+                    "空 rank 与非 INT8 草稿不被误判；目标路径仍独立验真。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "放量门槛：只认可完整、正确且达标的服务结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "发布前约定口径，门槛数字由服务方按真实负载确定",
+              "columns": [
+                "门槛",
+                "通过证据",
+                "不通过时"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "产物",
+                    "记录镜像 digest、框架提交、wheel 构建、CANN/设备型号、模型量化与并行配置。",
+                    "缺任一关键身份，不把上游结果套入该镜像。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "执行",
+                    "代表性非空请求的 P/D 路径证据；覆盖冷建与相应图重放。",
+                    "日志缺失是无法判断；适用路径未走或负例未拒绝则停。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "请求级终态、结构化输出以及任务质量在预定基线内；显式截断单列。",
+                    "质量或终态退化时停止，不靠平均吞吐抵消。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务收益与回退",
+                    "同流量形状下记录 p95 TTFT/TPOT、错误率、完整且达 SLO 的请求每秒；提前确认已验证的旧镜像/配置。",
+                    "样本不足暂缓；超过预定门线时停止扩大，按已验证回退路径处理。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：能迁移的是验收思路，不是加速数字",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "尚未确认目标昇腾型号和交付镜像的算子覆盖、图重放、长尾与输出质量，也没有真实业务灰度。H20 属于不同硬件后端，vLLM-Ascend 属于不同引擎实现；这两处可借用「产物、路径、服务」三层证明，不能直接复用开关、支持结论或 A3 数字。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这是一轮融合能力与验收契约的改进，不是推理 RSI 的自我改进实验。如果日后把它纳入自动候选循环，先用同样的负例和终态规则验证裁判，再让候选改进进入下一轮；本次没有运行这种闭环。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "llmd-prefix-affinity-ready-to-goodput",
     "kind": "analysis",
     "title": "Pod Ready 之后，扩出来的推理容量去哪了？",
