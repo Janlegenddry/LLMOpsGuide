@@ -492,6 +492,385 @@
   },
   {
     "schemaVersion": 1,
+    "id": "armil-independent-verification-serving-rsi",
+    "kind": "analysis",
+    "title": "推理 RSI：Armil 为什么让优化器提案，却不让它判卷？",
+    "summary": "11 次晋级只是结果；更值得迁移的是将提案、独立验收和真实业务放量拆开，并用负例证明裁判没有失灵。",
+    "publishedAt": "2026-12-07",
+    "reviewedAt": "2026-12-12",
+    "topics": [
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Armil: Verifiable Recursive Self-Improvement of AI Infrastructure（arXiv v1）",
+        "url": "https://arxiv.org/html/2612.11567v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Yi、Zhao、Zhou、Guo（arXiv）",
+          "status": "attributed",
+          "note": "已读第 4 节、5.1–5.4 节和表 3、5；未独立部署或复现。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-07",
+        "accessedAt": "2026-12-12"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "按作者报告，每次晋级后优化器继续使用新版执行栈；这是改进自身基础设施，而非重新训练基座模型。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "论文的正确答案每分钟与优化器纯推理回放，不等于生产 SLO 或完整优化周转。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "放量判断能否独立于模型生成的候选？",
+      "已知坏候选是否确实会被拒绝？",
+      "冷启动与真实灰度的关键负载是否覆盖？"
+    ],
+    "related": [
+      {
+        "title": "RSInfer：暖态调优之后的独立冷启动门",
+        "path": "/radar/rsinfer-cold-rebuild-release-gate/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-12 核对 arXiv v1，属预印本。文章提供公共资料解读和原创验收设计；未复现实验，未操作任何生产环境。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：候选可以递归改进，判据不能随它漂移",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文的关键不只是同一模型接连晋级 11 次，而是它在改好的基础设施上继续优化，且提案方不能覆盖独立验收或绕过晋级控制。该实验没有训练更新模型权重（部分配置改了部署精度），不是让模型递归训练自己的权重。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "应用到服务运维，先证明裁判会拦下已知坏结果，再讨论收益；已通过独立算子检查的候选仍须经过冷启动和真实流量门。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：一次自动调优，与改进自身运行栈不同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者在 8 张 NVLink A100 上自托管 DeepSeek-V4.1-Flash-1017，vLLM、TP8/EP8；为保留 1M 上下文能力，配置 0 起步时每步共用 token 预算只有 128。后续同时调整调度预算、算子、图、内存放置、通信和部分精度。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这一基线及多变量改动是解释速度比的前提。1M 是保留的能力约束，不是说每个吞吐样本都跑了 1M token。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：提案、独立裁判、晋级控制各负其责",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文第 4 节：提案角色诊断和修改候选；Aritheia 使用从算子规格推导、独立于候选实现的宿主参考，并用正确与故障变体验收新增检查；晋级控制器读取验收结果、独立试跑、比较并在不通过时保留旧栈。证书绑定候选身份；当降低精度时另走固定参考对照。"
+            },
+            {
+              "type": "diagram",
+              "title": "候选可迭代，独立规则不让位",
+              "caption": "原创机制示意，非实测。候选通过才继承新版，未通过保留旧栈。真实流量放量是本文的独立验收建议，不是论文实验。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "propose",
+                  "label": "优化器提案",
+                  "detail": "以当前已准入栈运行，产生候选；不改判据。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "verify",
+                  "label": "独立验证",
+                  "detail": "对候选绑定规则、参考输出和覆盖样本。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "controller",
+                  "label": "晋级控制",
+                  "detail": "从独立证据判定，不取模型自报得分。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "promote",
+                  "label": "继承新栈",
+                  "detail": "合格才用新执行栈继续下一轮。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "hold",
+                  "label": "保留旧栈",
+                  "detail": "失败或证据不足不继承。",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "propose",
+                  "to": "verify",
+                  "label": "候选"
+                },
+                {
+                  "from": "verify",
+                  "to": "controller",
+                  "label": "验收结果"
+                },
+                {
+                  "from": "controller",
+                  "to": "promote",
+                  "label": "通过"
+                },
+                {
+                  "from": "controller",
+                  "to": "hold",
+                  "label": "不通过"
+                },
+                {
+                  "from": "promote",
+                  "to": "propose",
+                  "label": "下一轮以新版运行"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：三种数字回答不同问题",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者报告，非独立复现",
+              "columns": [
+                "比较",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "配置 0→11",
+                    "75.40→766.51 正确答案/分钟（10.17×）",
+                    "端点并发 128，200 道固定题，试验长度可变；不是 token/s 或单项改动净收益。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "优化器任务重放",
+                    "128 项任务 493.3→56.7 s（8.70×）",
+                    "端点为完整批次；配置 1–3 来自短前缀缩放，不计工具执行、验收和重启。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立裁判",
+                    "定向用例中拒绝 4 个被所选 replay/输出判据放过的坏变体，也接受有效融合。",
+                    "只支持论文测试的比较，不能推断一般业务正确性。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "第 8 代缩减输出头和 40 个路由门精度。第 7 代作固定精度参考，第 8 代 top-1 对齐 98.65%；论文门槛为 98%，不是服务质量标准。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：正确性不靠一个阈值，快也不是每轮都划算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "算子边界用独立规格或可信基线，协议用确定性契约，业务质量和线上延迟分别看。回路成本另记候选生成、编译、测试、评审、重启和失败试验的总耗时；只有模型作答更快，不能推断总周转更短。固定裁判也可能过期，维护应留版本和审批痕迹。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "落地：先补已有评审的一个盲区",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先选一条既有推理发布链路，不新建平台。将“流式首 token 后中断”作为离线负例；如果现有检查仍判通过，应先修正终态口径。检查器独立读取终态，候选的文本和自报通过不写回准入结果。通过后也只能进入既有灰度，不能直接放量。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：同参考、相同负载，先测验收自身",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议矩阵，未执行",
+              "columns": [
+                "场景",
+                "设计",
+                "信号"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "校验判据",
+                    "同一组已有正确流式样本和已知中断负例，先跑现有判据再跑候选验收。",
+                    "正常完成接收；HTTP 200 后中断不算完整。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "候选对照",
+                    "同模型、请求、并发和预算，验证候选冷态完整输出；再分开看暖态缓存命中。",
+                    "规则不变，记录首个有用内容、终态、完成质量及 SLO。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "已有灰度",
+                    "按预先选定的输入长度切片，在同窗比较原分组与对照；诊断时另看真实去向与重试。",
+                    "关键切片缺覆盖则无法判定，不取平均掩盖。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：质量、速度和放量是三票",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "沿用现有服务门槛，不照搬论文数值",
+              "columns": [
+                "门",
+                "证据",
+                "不足怎么办"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "裁判",
+                    "规则与产物版本可追溯，已知正负例达到预期。",
+                    "停止晋级，先纠正判据。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "独立冷建立，覆盖完成、质量、TTFT/TPOT 与端到端 SLO。",
+                    "未覆盖不放行，不用暖态替代。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "灰度",
+                    "真实流量关键切片具有足够有效终态，按现行回滚阈值执行。",
+                    "证据不足暂缓；硬门失败走现有回退。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "未验证：A100 论文不能替代本地证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0
+              ],
+              "text": "未验证 H20、昇腾、具体服务拓扑或真实流量。只有在固定验收定义下能减少一次既有判断的成本或更可靠地改变决定，才值得延伸到下一轮。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "llmd-prefix-affinity-ready-to-goodput",
     "kind": "analysis",
     "title": "Pod Ready 之后，扩出来的推理容量去哪了？",
