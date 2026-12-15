@@ -1,6 +1,528 @@
 [
   {
     "schemaVersion": 1,
+    "id": "glm53-h200-mxfp4-memory-budget",
+    "kind": "analysis",
+    "title": "GLM-5.3-Flash 在 H200 上做 MXFP4：省下的显存到底换来了什么？",
+    "summary": "分清权重变小、KV 变多和并发变大三件事。拆开同拓扑 FP8 对照、草稿 KV 环和 DPA，并给出固定卡数下的验收方法。",
+    "publishedAt": "2026-12-14",
+    "reviewedAt": "2026-12-15",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "LMSYS 公开预览 · GLM-5.3-Flash-MXFP4 H200 作者报告",
+        "url": "https://staging.lmsys.org/blog/2026-12-14-glm53-mxfp4-h200",
+        "review": {
+          "category": "blog",
+          "publisher": "LMSYS Org（作者技术报告）",
+          "status": "attributed",
+          "note": "已读显存分项、负载、阶段对照、质量测试与自定义部署说明。预览域公开可读；正文测量由作者报告，未独立复现。正式域对应路径未见可用页面。"
+        },
+        "publishedAt": "2026-12-14",
+        "accessedAt": "2026-12-15"
+      },
+      {
+        "title": "LMSYS · 11 月 H200 GLM-5.3-Flash P/D 报告",
+        "url": "https://www.lmsys.org/blog/2026-11-01-glm53-h200-pd",
+        "publishedAt": "2026-11-01",
+        "accessedAt": "2026-12-15"
+      },
+      {
+        "title": "SGLang #48842 · FA3 草稿 KV 环和 NIXL P/D 支持",
+        "url": "https://github.com/sgl-project/sglang/pull/48842",
+        "accessedAt": "2026-12-15"
+      },
+      {
+        "title": "SGLang #53575 · compressed-tensors MXFP4 路由系数修复",
+        "url": "https://github.com/sgl-project/sglang/pull/53575",
+        "accessedAt": "2026-12-15"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "同卡数下，省下的权重显存可以换成更大目标 KV 或不同拓扑；只有同负载下完整达标请求增多，才可称为服务容量改善。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者组合依赖自定义路径；H20、昇腾和常规发行镜像的可用性、性能与正确性尚未独立验证。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "权重节省首先解除哪种约束：目标 KV、请求槽、还是 Prefill 排队？",
+      "继续加并发后，完整达标请求数能否一起增长？"
+    ],
+    "related": [
+      {
+        "title": "H20 推理优化：从跑分快到服务可交付",
+        "path": "/radar/h20-serving-slo/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "核对 2026-12-14 LMSYS 公开预览、11 月 H200 前作和两条 SGLang PR。作者实测、公开源码状态、本文推导和待做实验分开；未执行设备或线上实验。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先算显存换来的是什么",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "这次 H200 实验最值得复用的是显存重新分配的思路。MXFP4 在 P/D 同拓扑对照下，压低作者统计的目标模型显存，但输入吞吐反而略降；空间的第二次价值才是把 Prefill 拆成两个实例，或给 Decode 的状态与并发留余量。决定上线前，先问省下的显存解除了哪个瓶颈。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "评估顺序：相同拓扑先验量化正确性，再用账本证明空间去了哪里，最后在同卡数、同到达波形下看完整且满足延迟目标的请求。若只是吞吐涨、尾延迟或失败率变差，不能直接加并发。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "分清两次 H200 研究的基线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "11 月文章主要研究长上下文 P/D 的缓存与执行；本篇研究同样的 H200 卡预算下，换权重格式之后如何重新购买 Prefill 实例数、Decode 请求槽和 KV。前一篇的速度倍数不能拿来给这份部署做基线。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开预览的性能试验用了两种刻意不同的流量：输入侧偏向 64K 冷长输入和短输出；输出侧偏向高度共享的 64K 前缀与 1K 输出。Decode 性能样本含投机接受长度模拟，质量评估关闭该模拟。即使同一张表里都有 TTFT，也不应把两类压测当成同一种业务请求。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "从压缩存储到有效批次",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "MXFP4 专家权重以 4 位数据加分组尺度存储；H200 路径把片段展开为 FP8，再与 FP8 激活计算。压缩形式主要影响显存与搬运量，展开、工作区和专家收发仍有成本。DPA 把不同请求分到不同注意力副本，减少注意力 TP 的同步，但 MoE 的 EP 路径仍需交换激活。"
+            },
+            {
+              "type": "diagram",
+              "title": "显存预算：权重省出的空间会被谁使用？",
+              "caption": "原创示意，非实测面积。箭头串起预算扣减；实际高水位由工作负载和实现决定。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "budget",
+                  "label": "固定卡数",
+                  "detail": "同一对照保持 P、D 各四张 H200；设备内存额度不因权重格式而增加。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "weights",
+                  "label": "常驻权重",
+                  "detail": "MXFP4 缩小主要专家权重的驻留体积；执行时展开为 FP8，仍需读写及计算。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "workspace",
+                  "label": "运行工作区",
+                  "detail": "临时展开缓冲、通信工作区和 CUDA Graph 有各自高水位，不可视为零开销。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "draft",
+                  "label": "草稿窗口",
+                  "detail": "草稿模型按独立请求槽保留滑窗及投机余量，环槽复用前必须确认前次读写完成。",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "state",
+                  "label": "状态与副本",
+                  "detail": "DPA 增加注意力和 LM head 副本、独立状态及图的预算。",
+                  "column": 1,
+                  "row": 3,
+                  "tone": "compute"
+                },
+                {
+                  "id": "kv",
+                  "label": "目标 KV 余量",
+                  "detail": "从设备额度扣掉上游各类占用后才得到目标 KV 空间；还要查请求槽与尾延迟。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "budget",
+                  "to": "weights",
+                  "label": "占用设备预算"
+                },
+                {
+                  "from": "budget",
+                  "to": "workspace",
+                  "label": "占用设备预算"
+                },
+                {
+                  "from": "budget",
+                  "to": "draft",
+                  "label": "占用设备预算"
+                },
+                {
+                  "from": "budget",
+                  "to": "state",
+                  "label": "占用设备预算"
+                },
+                {
+                  "from": "weights",
+                  "to": "kv",
+                  "label": "扣减后决定余量"
+                },
+                {
+                  "from": "workspace",
+                  "to": "kv",
+                  "label": "扣减后决定余量"
+                },
+                {
+                  "from": "draft",
+                  "to": "kv",
+                  "label": "扣减后决定余量"
+                },
+                {
+                  "from": "state",
+                  "to": "kv",
+                  "label": "扣减后决定余量"
+                }
+              ],
+              "presentation": {
+                "kind": "memory-budget",
+                "panels": [
+                  {
+                    "title": "设备预算",
+                    "tone": "control",
+                    "nodeIds": [
+                      "budget"
+                    ]
+                  },
+                  {
+                    "title": "扣减项",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "weights",
+                      "workspace",
+                      "draft",
+                      "state"
+                    ]
+                  },
+                  {
+                    "title": "剩余空间",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "kv"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "目标模型 KV 与草稿 KV 分开记账：目标模型仍要支撑目标上下文；滑窗草稿只保留它实际依赖的历史和投机执行余量。环形页减少预留，不应指望直接缩短每次 Decode；跨 P/D 还要确认页布局和槽位生命周期。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "三组数据，三种不同的比较",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 H200 数据的重组；不是独立复现，也不是同一组可相乘的收益。",
+              "columns": [
+                "变化",
+                "作者结果",
+                "解释边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "只换到 MXFP4、P/D 拓扑匹配",
+                    "目标模型显存 P −43.14%、D −38.51%；输入吞吐 −5.69%、输出 +8.86%",
+                    "显存不是整卡占用；输入与输出为不同负载"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "草稿全量池 → 滑窗池",
+                    "每卡释放约 17.48 GiB；目标 KV 容量 +40.81%；输出基本持平",
+                    "同显存比例、同 128 请求上限；释放的是草稿预算"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "注意力 TP4 → DPA4；136 并发",
+                    "输出约 9,926 → 12,595 tok/s（+26.88%）",
+                    "同请求上限，但注意力并行与状态分配均改变"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DPA4 继续加请求槽与并发",
+                    "并发 136 → 200，输出 +13.82%；平均 TTFT 1.28 → 1.58 秒；每副本 KV 8.16M → 7.05M",
+                    "多项资源同时变动，不能归因给任一开关"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "一组 TP4 Prefill → 两组 TP2",
+                    "MXFP4 输入 +5.72%，大体回到 FP8 TP4 水平",
+                    "分组、切块与权重展开策略共同变化，Decode 不变"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "多放一个副本，会不会反而打散前缀？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "两个 TP2 副本可以并行接住两条长输入，但各自保存自己的模型和前缀缓存。高复用请求若在两边反复漂移，节省的排队时间可能被重复计算吃掉；如果只开一边，另一半又可能吃不到负载。短请求、高集中前缀和低并发不应沿用同一结论。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "重点看实际约束：如果峰值先撞上请求槽而不是 KV 容量，继续节省权重显存不一定提高完成数。反过来，提高槽数要消耗状态、草稿和图空间，可能挤掉长上下文的余量。用单副本最小可用空间和请求级结果，而非平均显存占用，判断是否值得。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "上线前先查实际执行路径与路由语义",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3
+              ],
+              "text": "预览稿的实现清单以 12 月 10 日为截点，其中把 Marlin 路由系数修复列为待定。12 月 12 日 #53575 已合入 SGLang main；该修复针对 compressed-tensors MXFP4 的非单位路由系数，仍需核对目标镜像包含它。合入这条修复也不等于获得作者的整套 MegaMoE 或跨 TP 草稿 KV 重分片。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果显存持平却有预期外的质量差异，先核对实际内核、专家路由缩放和投机开关，固定模型与采样做短样本对照。如果 Decode TPOT 恶化，区分工作区峰值引起的容量压力、P/D 草稿页交接、以及等待请求过多；不能用一条 GPU 利用率曲线定根因。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "作为独立反例，若同版本工件只能跑普通 P/D，保留该路径作为对照；没有实测资格的配置不应加入自动切流候选。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "先隔离变量，再逐步调高流量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "预发布验证计划，尚未执行。每组固定卡数、已到达请求形态、请求完成判定和可比较热态。",
+              "columns": [
+                "步骤",
+                "对照",
+                "最有区分度的证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "资格核对",
+                    "基线 FP8 与候选 MXFP4，相同 P/D 计划",
+                    "模型/镜像摘要、实际内核、目标 KV 与状态精度；数据面走通"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "量化归因",
+                    "只更换权重/所需实现；锁定拓扑与并发",
+                    "权重驻留、高水位、路由与输出质量、完整请求数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "草稿池边界",
+                    "同目标上下文；关闭投机作为语义对照，再比较全量和滑窗",
+                    "跨窗前后输出、重复槽复用、取消后回收、实际接受长度"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "拓扑与容量",
+                    "固定注意力策略比较 P 副本数；另做 D 侧 TP/DPA；最后并发阶梯",
+                    "按请求标识对齐发送与完成；分冷前缀、热前缀及突发，观察排队和达标 goodput"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "哪些证据足以让下一步继续",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "用目标业务既有阈值作判定，本文不编造上线阈值。",
+              "columns": [
+                "门",
+                "判定依据",
+                "不足时如何处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正确性",
+                    "固定的工具调用、长上下文、流式终态、使用投机与独立参照的输出没有超阈值回归",
+                    "停止扩大，保留已知基线，定位权重路径或交接"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "显存",
+                    "记录各进程实际高水位与每副本可用 KV、请求槽和最小余量",
+                    "只见平均显存、看不到限制因素时不加并发"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "性能",
+                    "相同到达形态与卡数，完整达标请求/s 改善，首个可用输出和输出间隙尾部没有劣化",
+                    "流量未实际送达或关键分层样本不足时标为未验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "成本",
+                    "达到同一业务标准下卡时/万条完整达标请求下降，且不牺牲峰值安全余量",
+                    "仅 tok/s 改善时不宣称生产成本收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "哪些结论还不能带进生产",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "作者用的是自定义 SGLang/DeepGEMM 配置。官方发版或上游 main 局部合入不证明部署组合可复用；H20、昇腾、其他通信后端以及实际业务流量的收益都尚未独立验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "真实投机接受长度、突发到达、低前缀命中以及灰度阶段的质量与尾延迟，仍需分别实测。即使质量样例通过，也不代表真实流量已经满足放量条件。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-ascend-fused-gmm1-release-gate",
     "kind": "analysis",
     "title": "昇腾推理发版：开了融合开关，怎么证明请求真的走了融合算子？",
