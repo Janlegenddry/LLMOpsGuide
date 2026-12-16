@@ -1,6 +1,545 @@
 [
   {
     "schemaVersion": 1,
+    "id": "vllm-allreduce-rank-wait-diagnosis",
+    "kind": "analysis",
+    "title": "All-Reduce 看起来很慢，先查谁迟到：vLLM 推理 Trace 的归因方法",
+    "summary": "AMD 在单机 8×MI355X 的 vLLM Trace 里看到很长的 All-Reduce 区间，却用通信量级和逐 rank 时间轴把原因追到主机供给。本文把这条证据链转成可验证的推理运维排查顺序。",
+    "publishedAt": "2026-12-15",
+    "reviewedAt": "2026-12-16",
+    "topics": [
+      "GPU 通信",
+      "vLLM",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM 博客 · AMD 的 All-Reduce 归因与实测",
+        "url": "https://vllm.ai/blog/2026-12-15-when-the-trace-blamed-all-reduce",
+        "publishedAt": "2026-12-15",
+        "accessedAt": "2026-12-16"
+      },
+      {
+        "title": "NVIDIA NCCL · 集合操作语义",
+        "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html",
+        "accessedAt": "2026-12-16"
+      },
+      {
+        "title": "NVIDIA nccl-tests · 时延、algbw 与 busbw",
+        "url": "https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md",
+        "review": {
+          "category": "community",
+          "publisher": "NVIDIA nccl-tests",
+          "status": "attributed",
+          "note": "核对文档对 payload、algbw、busbw 的定义；不能证明实际服务命中了 NCCL。"
+        },
+        "accessedAt": "2026-12-16"
+      },
+      {
+        "title": "vLLM #44804 · CDNA4 MoE 布局选择",
+        "url": "https://github.com/vllm-project/vllm/pull/44804",
+        "accessedAt": "2026-12-16"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "vLLM 官方博客于 12 月 15 日发布 AMD 的归因案例；案例为单机 MI355X，不是跨机 RDMA 实测。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、昇腾、其他后端与部署镜像均不能继承这个案例的根因或收益。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "最长的区间是否来自同一个 collective、相同迭代与已校准的 rank 时间线？",
+      "实际执行的是哪种通信实现、精度和拓扑？",
+      "去掉 profiler 之后，用户可见尾延迟与合格完成数是否同时改善？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-16 核对 vLLM/AMD 原文、布局 PR 与 NCCL 口径。作者测量、原创推导和拟议验收分开。未在 H20、昇腾、任何业务网关或生产服务上复现。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先找最后到的 rank，再判断是不是链路慢",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "看到某张卡在 All-Reduce 上占了很长一段，第一步不是改通信协议。对同一轮操作，先对齐各 rank 的进入点和退出点，再拿实际消息量与同拓扑的正常耗时做对照。早到的卡停留更久、迟到的卡很快离开时，优先查迟到卡进入这段之前做了什么。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "AMD 在一个 TP8 Prefill 点观察到 7.81 ms 的 rank 到达差，而用其系统的干净带宽和较保守的数据量估算，搬运项约 0.16–0.26 ms。团队随后把异常影响缩小到主机侧执行、图捕获与争用，再重新分析 GPU 热点。这个对照不能单独证明所有通信都正常。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：同一份 Trace 能回答两种完全不同的问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开案例是 gpt-oss-120b 的 W4A8 AMD checkpoint、单机八张 MI355X；采集使用 ROCm / rocprof。原测量为 vLLM 0.23.1 开发快照、AITER 0.1.16 等；文章另列了后来验证启动方法的 vLLM 0.35.0rc1 nightly，不能拿后者当原始测量版本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "问题一是时间记在谁的账上，问题二是该去修改谁。集合通信需要多卡协作，颜色标成通信只回答了第一问。真正要分的是三条链：谁在主机上准备和提交，哪个设备执行遇到前置依赖，哪些字节实际走了哪条设备互连。相同 p95 也可能由不同环节造成。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：把到达差、真实搬运和固定开销分开",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一次 All-Reduce：早到者的区间长，不代表它搬得慢",
+              "caption": "原创机制示意，非 AMD 实测时间轴，不按比例。早到者可以在真实实现中先进行部分数据交换；箭头表示参与和同步依赖，不表示所有数据传输必须等到最后一张卡到达才开始。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "nodes": [
+                {
+                  "id": "s1",
+                  "label": "较早 rank 进入集合操作",
+                  "detail": "较早 rank 进入集合操作",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "较早到达",
+                  "subtitle": "本地计算已完成",
+                  "tone": "compute"
+                },
+                {
+                  "id": "s2",
+                  "label": "早到 rank 等待迟到参与者",
+                  "detail": "早到 rank 等待迟到参与者",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "等待对齐",
+                  "subtitle": "等待不是搬运",
+                  "tone": "control"
+                },
+                {
+                  "id": "s3",
+                  "label": "主机调度或 eager 提交拉长",
+                  "detail": "主机调度或 eager 提交拉长",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "提交偏晚",
+                  "subtitle": "上游延迟",
+                  "tone": "danger"
+                },
+                {
+                  "id": "s4",
+                  "label": "最后参与者到达后比较各 rank 完成边界",
+                  "detail": "最后参与者到达后比较各 rank 完成边界",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "开始协作",
+                  "subtitle": "归约与后续",
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "s1",
+                  "to": "s2",
+                  "label": "已就绪 rank 被计入 profiler 范围"
+                },
+                {
+                  "from": "s3",
+                  "to": "s4",
+                  "label": "迟到 rank 最后提交相同算子"
+                },
+                {
+                  "from": "s2",
+                  "to": "s4",
+                  "label": "其他参与者的完成会受到最迟就绪影响"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "早到 rank",
+                    "tone": "control",
+                    "nodeIds": [
+                      "s1",
+                      "s2"
+                    ]
+                  },
+                  {
+                    "title": "最后到的 rank",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "s3",
+                      "s4"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一次可对照的观测用同一迭代、算子序号和通信组，把每个 rank 的入口 aᵢ、终点 bᵢ、上一段 GPU 工作及主机提交证据排在一起。max(aᵢ)−min(aᵢ) 量的是到达差；bᵢ−aᵢ 是各自观察范围，不是线速。max(bᵢ)−max(aᵢ) 也仅是最后到达后的尾段，仍可能包含同步和调度，并不等于纯传输。无法对齐时钟时，不在不同节点上硬减纳秒时间戳。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "两种带宽口径不能混用：如果用测试工具的算法带宽，分子是逻辑 payload；如果用按通信因子换算的总线带宽，则以相同因子换算分子。以 8 rank 的典型两阶段近似，因子是 2×(8−1)/8；若后端压缩、走层级拓扑、存在并行路径，需重新确认有效流量与比较口径。用干净路径的实测量级排除解释，比用规格峰值直接宣判更稳妥。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "假设某条同拓扑、同算子的健康基线，在对齐到达后以约 100 GB/s 搬运 20 MB，搬运量级约 0.2 ms，另算固定开销。如果早到 rank 停了 5 ms、迟到 rank 只停 0.3 ms，应先检查前置提交；如果全体近同时到达且一起慢、扫大包时斜率也变差，才更支持链路或算法路径退化。这是原创假设，不是源文数据。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：不同对照回答不同问题",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "归因链与数据边界",
+              "columns": [
+                "证据层",
+                "作者或来源观察",
+                "不能据此推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "一处 Prefill 的 rank 时间轴",
+                    "7.81 ms 到达差；对照的搬运项估计为 0.16–0.26 ms",
+                    "估计不是直接测到的有效线速；差值也不是 NIC 计数器"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "近邻重复运行",
+                    "作者报告慢跑出现 130–160 ms 的主机空档；无竞争任务的主机未出现同级空档",
+                    "并非所有输入都走 eager；也不能把这段空档加到每个请求上"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "更换内核路径与扩大图覆盖",
+                    "作者分别观察到 rank 到达差收敛与剩余不均衡收窄",
+                    "不能把每一项增益相乘，也不等于重写 All-Reduce 的收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "布局合入证据",
+                    "vLLM #44804 由约束相同的判断同时决定加载布局和内核参数",
+                    "PR 已合入不证明任意已部署镜像都包含该路径"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整软件栈",
+                    "32 个有历史基线的配置：两类负载几何均值分别 1.63× 与 1.48×",
+                    "不是固定 SLO 的合格吞吐；不是单一修复的收益，也不是所有 56 点"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "特别注意：作者测试发生在单机，不能把该算子当成 P/D 的 KV 数据面。没有检查实际后端时，即使报表里写着 TP 或 All-Reduce，也不应该先假定命中了 NCCL、HCCL 或某一种厂商快速路径。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：排除伪热点以后，还要按负载重新定位",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "主机提交稳定后，要重新抓一次短 trace 再找热点，不能延用旧饼图。对 MoE 来说，小 batch 更像为了少量计算反复读权重，大 batch 更可能让同一批权重参与更多运算。升 TP 可能省每卡的注意力工作，却让部分矩阵的收缩维变小、对齐损失增加。不同硬件的 tile 和 layout 支持不同，不照搬某个 TP 阈值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者的 AMD 内核扫点和布局 A/B 支持这种分负载判断；算术强度使用字节模型而非 HBM 实测。文章比较 TP4 与 TP8 的单实例吞吐，并做了每卡换算，不是把两组 TP4 实例并行跑一遍得到的服务对照。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "收集短 Trace 有成本，Profiler 也可能改变调度。只用它选择下一条假设；最终是否提升，一律靠关闭采集后的重复回放和完整结果证明。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "迁移到推理运维：三类嫌疑如何逐一排除",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "只选一个现有的 TP 推理服务与一次可重复的预发布异常。先将请求归入有效的负载形状与阶段，把网关排队和 worker 时间分开，不把 Pod Ready、首个网络包或 TP 同步混成同一指标。下一步才对 TP 组抽样，同时核对 rank 与物理卡/CPU NUMA 的映射。不要先在生产更改 CPU 绑核、图捕获或网卡参数。"
+            },
+            {
+              "type": "table",
+              "caption": "诊断分岔",
+              "columns": [
+                "形态",
+                "接下来查",
+                "转变结论的反证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "早到长、迟到短",
+                    "迟到 rank 的主机提交、cgroup CPU 节流、调度等待，以及实际捕获/重放形状",
+                    "对齐到达后整个集合仍慢，大包斜率也异常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同时到达、一起慢",
+                    "用同消息量和拓扑做独立通信对照；核实后端、placement 和实际走的链路",
+                    "微基准正常，只有带计算的内部时间轴变差，继续查设备依赖或资源竞争"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "抓 Trace 才出现",
+                    "重复关闭采集的相同流量，检查观察行为是否引入负担",
+                    "无采集时尾延迟和合格完成数仍异常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "NVIDIA 路径上先确认确实进入 NCCL 才使用 nccl-tests 对照；昇腾路径选对应集合通信基线。若影响来自跨节点 Prefill/Decode 交接，应按实际连接器和传输段另立假设，不应由 TP 归约的区间反推。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "预发布实验矩阵：只改变能区分假设的一件事",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "计划实验，不是已完成验证",
+              "columns": [
+                "组",
+                "固定条件",
+                "唯一主要变量",
+                "观测与判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A：可复现基线",
+                    "镜像 digest、权重、TP 拓扑、请求到达、形状、缓存初始状态",
+                    "不改；同样回放多次",
+                    "分别记录无采集的完整请求与少量有采集的逐 rank 相位"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "B：主机供给对照",
+                    "沿用 A；不同时改 GPU 配额、模型或 NUMA 绑定",
+                    "隔离已知竞争任务或使用同配置的空闲主机",
+                    "CPU 等待/节流、rank 到达差与尾延迟一同改善，才支持主机假设"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "C：图路径对照",
+                    "同形状、同引擎、同硬件、同放量策略",
+                    "受支持的捕获/重放路径与 eager 对照",
+                    "需要看到实际执行路径；仅参数变化不算，另记 warmup、显存及首轮成本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D：通信对照",
+                    "同 rank 映射、消息量、类型和比较口径",
+                    "移除模型计算，仅比较健康和疑似环境的 collective",
+                    "对齐参与后仍异常才扩大到链路/后端调查；微基准正常不排除业务内竞争"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "E：防误判样例",
+                    "合成数据，仅测试观测/判据",
+                    "故意标记一个 rank 晚到，保持搬运量级不变",
+                    "排查者应定位上游等待，而不是把变长的区间记录为线速下降"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "分短输入与长输入，分别固定输出约束；过载组另放，不与正常流量混算。若无法对齐同一 collective 的各 rank 或候选同时改变多个变量，降级为整栈比较，不宣称单项归因。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把归因证据和发版证据分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "进入下一步前的最低证据",
+              "columns": [
+                "检查项",
+                "满足才继续",
+                "证据不足时"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "归因",
+                    "同一序号的跨 rank 到达差、设备时间与主机线索一致",
+                    "先补可用日志和时钟，保持原因未知"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "比较公平",
+                    "用同镜像/模型/拓扑/到达流量只改一项，记录重复轮结果",
+                    "如果不能只改一项，明确整栈口径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务价值",
+                    "以首个有效输出、生成间隔、完整流成功与既有 SLO 的达标请求数为准；关注高峰尾部",
+                    "吞吐上升但任务被截断或错误增多，不晋级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "代价和回滚",
+                    "对图覆盖相关候选额外检查预热时长、显存余量、长输入首轮及旧镜像回退",
+                    "缺关键负载或超出预定边界，保持基线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不从单次最优值设阈值。先按已有 SLO 与自然波动设定基线范围，再约定哪类服务指标恶化立刻停止。真实流量足不足也是独立门槛，预发布通过不等于灰度通过。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：哪些东西不能从这篇文章继承",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "H20、昇腾 910、跨机 RDMA、P/D KV 交接和任何现有镜像均未验。AMD 原测与后来 recipe 使用不同版本；选定部署版本仍需核对镜像及真正命中的后端。当前报告没有执行 GPU 实验，也没有把公开吞吐成绩外推为成本或稳定性收益。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果手头只有宏观图，最小有价值的下一步是从一次异常取出一轮同序 collective，先回答“迟到的是哪个 rank，迟到之前最后一段能够证明的工作是什么”。若答不出来，暂时还不到改通信参数的时候。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "glm53-h200-mxfp4-memory-budget",
     "kind": "analysis",
     "title": "GLM-5.3-Flash 在 H200 上做 MXFP4：省下的显存到底换来了什么？",
