@@ -1062,6 +1062,426 @@
   },
   {
     "schemaVersion": 1,
+    "id": "vllm-ascend-deepseek-prefill-branch-verification",
+    "kind": "analysis",
+    "title": "vLLM Ascend 两项 DeepSeek V4.1 Prefill 优化：先确认请求走了哪条路径",
+    "summary": "910B3 上补齐子步骤更快，但作者服务测试平均 p95 TTFT 只降 1.48%；另一项重放跳过要求 PCP1/PP1，不能叠加到 PCP4 结果。用同条件分组、负对照和完整请求验收判断是否能放量。",
+    "publishedAt": "2026-12-14",
+    "reviewedAt": "2026-12-17",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM Ascend #26070：投影前补齐优化",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/26070",
+        "publishedAt": "2026-12-14",
+        "accessedAt": "2026-12-17"
+      },
+      {
+        "title": "vLLM Ascend #26070：代码差异",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/26070/files",
+        "accessedAt": "2026-12-17"
+      },
+      {
+        "title": "vLLM Ascend #26129：跳过部分非末尾块重放",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/26129",
+        "publishedAt": "2026-12-14",
+        "accessedAt": "2026-12-17"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "两个改动已合入主分支，重放跳过要求 PCP=1 和 PP=1。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未验证任何生产镜像、真实流量路径或可放量收益。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "真实流量有多少进入优化分支？",
+      "首个可用输出与完整请求是否改善？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "核验于 2026-12-17。公开 PR 的代码和作者结果，未自行复现。两篇主分支改动不代表正式版、部署镜像或生产结果。 两项 PR 于 12 月 14 日提出，12 月 16 日分别以 27601f3、94f9996 合入。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先证明请求走了快路径，再判断要不要放量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "这两项 vLLM Ascend 的 DeepSeek V4.1 Prefill 改动，不能放在同一张加速账单上。#26070 改的是必须做的补齐怎么完成；#26129 改的是何时可以安全地跳过部分重放。前者公开服务实测在 910B3 的 PCP4 上，后者明文要求 PCP=1 和 PP=1。两者已合入主分支，不是已验证的正式发版或镜像。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最值得借鉴的是验收顺序：先确认镜像有改动，再确认实际流量进入对应分支，最后看首个可用输出和完整请求。局部快了不等于用户可感知，也不是单卡指标可以直接推成线上成本的理由。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：补齐和重放解决的是不同问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "Prefill 先把输入送过模型以建立生成阶段需要的状态。上下文并行把输入的工作分给多个 rank；某个 rank 的有效输出行数可能少于投影所需的形状。这里补的是 token 维度，不是给用户提示词加入新 token，也没有删模型层。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2
+              ],
+              "text": "分块 Prefill 则把长输入分成多次调度。旧的非末尾块离后续局部窗口足够远时，某些解码层重放可能不必做，但仍有必须保留的共享 KV 写入；跳过的不是用户历史，也不是整个 Prefill。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：保留形状，或有条件地少做一段计算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "补齐路径先看有效行数是否与预期一致。相等时直接传递原张量；较少时旧路径清零目标张量再复制有效行，新路径直接调用 F.pad，把缺少的尾行置零。相同的是有效区和最终输入形状；变的是表达方式。没有设备 trace 就不能据此说少发了一个 kernel 或减少了多少 HBM 流量。"
+            },
+            {
+              "type": "diagram",
+              "title": "同一补齐契约，两种实现",
+              "caption": "原创机制图，只画行数不等的分支，不代表设备 kernel 数。行数相等时，两版都直接交给投影。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "old-zero",
+                  "label": "先清零",
+                  "detail": "分配目标形状并清零",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "先清零",
+                  "tone": "compute"
+                },
+                {
+                  "id": "old-copy",
+                  "label": "回填有效行",
+                  "detail": "复制 1,022 行后送往投影",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "回填有效行",
+                  "tone": "compute"
+                },
+                {
+                  "id": "new-pad",
+                  "label": "尾部补零",
+                  "detail": "F.pad 补齐到 1,028 行",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "尾部补零",
+                  "tone": "compute"
+                },
+                {
+                  "id": "new-out",
+                  "label": "送入投影",
+                  "detail": "有效行和补齐后的形状不变",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "送入投影",
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old-zero",
+                  "to": "old-copy",
+                  "label": "复制有效行"
+                },
+                {
+                  "from": "new-pad",
+                  "to": "new-out",
+                  "label": "消费补齐输出"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "旧实现",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "old-zero",
+                      "old-copy"
+                    ]
+                  },
+                  {
+                    "title": "新实现",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "new-pad",
+                      "new-out"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2
+              ],
+              "text": "重放路径先确认当前是受支持的有界滑窗重放，再判断这是不是足够靠前的非末尾块，并协调 DP rank 的选择。满足 guard 时可跳过部分重放层，仍写入共享的 cut-layer KV；不满足就保留原路径。P/D 下还限制在验证过的生产者连接器路径。不能把 PCP1/PP1 理解成唯一开关。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定硬件、负载和分母再读数字",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "两项作者结果，彼此不可相加",
+              "columns": [
+                "比较项",
+                "观测",
+                "适用边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#26070 局部补齐",
+                    "32 头、1,022→1,028；两轮 wall time 分别减少 10.41% 和 15.65%。",
+                    "16 头的四个形状另测得 17.34%–44.24%；不混作同一组。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#26070 服务对照",
+                    "六轮的 p95 TTFT 取平均：4,292.99→4,229.64 ms（−1.48%）；平均端到端 −0.04%；输出吞吐 +0.20%。",
+                    "8×910B3，TP2+PCP4，45K 热前缀+5K 后缀，并发 6，长输出，DSpark 使用合成接受长度。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#26129 Prefill 对照",
+                    "4,096 token 调度预算下，新 Prefill token 速率 +5.25%。",
+                    "8×950DT，PCP1/PP1，128K 大部分已缓存；不是服务端到端延迟，也不是 PCP4 的结果。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "第一项服务测试的 p95 是每轮百分位的均值，不是合并 2,400 个请求重算的 p95。作者汇报这些请求成功完成；这不等于任务级质量已验证。第二项的吞吐以新 Prefill token 为计量对象，与第一项的输出吞吐不是同一分母。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：局部省时要过两道折扣",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "第一道是覆盖：不需要补齐的 batch 根本不会受益，PCP4 不会触发第二项跳过。第二道是关键路径：省下的一段如果被别的 rank、排队或交接遮住，首个可用输出可能不动。即使首 token 稍快，长 Decode 仍可能让完成耗时近乎不变。实际收益要按流量分组测，不宜直接用局部百分比乘一个固定系数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "为了验证一个 patch 改 PCP、PP 或缓存策略，会同时改变任务划分、通信行为与状态使用。那可以回答哪套配置整体更好，却不能回答这个 patch 贡献了多少。若缺少受控镜像，明确把比较标成整套版本对照。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产影响：把分支证据和灰度结果接起来",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "交付时记录实际 worker 的引擎版本或提交、镜像摘要、模型及量化、TP/PCP/PP、调度预算、图模式与 P/D 角色。确认实际路由尝试落在哪个 worker；新 Pod Ready 不能代替真实流量的版本归因。跨 P/D 时，两侧角色需要按配置分别核实，混合或未知路径单列。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先找已有日志、trace 或验收回放是否足以识别补齐、重放和回退。若不能确认，就写“路径未验证”，不要为补上一张图在线临时改组网或增加埋点。能确认触发但缺少代表性流量时，写“已触达，放量未验证”。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：同负载比较，给快路径一个负对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原创隔离实验设计，未执行",
+              "columns": [
+                "组别",
+                "固定项和变化",
+                "判断条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Pad 开与不开的请求",
+                    "每组在旧/新镜像各跑同一批请求；批量、到达时序、冷热、硬件和拓扑保持不变。",
+                    "只有实际补齐的组预期直接收益；相等行数是负对照，不按提示长度猜分支。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Replay 命中与不命中",
+                    "在已支持的 PCP1/PP1 拓扑上，以同一形状和同一 KV 状态比较有无该变更；另记录近末尾块的原路径。",
+                    "确认分支、保留 KV 写入和输出质量；不把跨硬件或 PCP4 对 PCP1 当功能 A/B。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "面向使用者的回放",
+                    "同一批到达、并发、输出限额和缓存状态；加入正常背景流量，保留冷热和长短分组。",
+                    "同时量首个可用输出、完整成功、P95/P99 与 SLO 内完成，保留每轮和样本数。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：先正确，再判断 SLO 和成本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先核对形状、补齐内容、长上下文和多轮结果；结构化请求还要核对参数和终止状态。HTTP 200 或收到一个 token 后断流，不记成完整成功。保留入口时间、有效输出时间和正常终止时间，避免引擎内部 TTFT 替代用户看到的首包。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "约定放量阈值和回退动作，按流量分组比较同一 SLO 下的完整完成数与卡时。只有局部快而业务指标无变化，就记为局部收益；完整性、尾延迟或同节点背景流量回退时，不因作者微基准较好而放宽门槛。"
+            },
+            {
+              "type": "table",
+              "caption": "放量验收记录模板",
+              "columns": [
+                "检查",
+                "通过证据",
+                "证据不足时"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "路径",
+                    "明确镜像、工作角色、请求和实际分支",
+                    "记路径未验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "符合预期的完整终止和内容；背景流量无退化",
+                    "暂停放量，按原流程回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "收益",
+                    "分组 SLO 内完整完成与卡时可比",
+                    "仅记录局部收益，不外推"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：版本、分支、流量各缺什么证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "尚未核对正式发布或任何运行中的镜像是否包含两个改动；没有验证 DeepSeek-V4.1-Flash-1214、910C、H20、SGLang 或任一生产网关，不应据此改变现有拓扑。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "待补证据包括：真实分支占比及按缓存状态和后缀长度的分布、设备 trace 对 kernel 数和读写的验证、冷流量与高并发结果、重复测量离散程度，以及同 SLO 下的合格完成和卡时。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-ascend-fused-gmm1-release-gate",
     "kind": "analysis",
     "title": "昇腾推理发版：开了融合开关，怎么证明请求真的走了融合算子？",
