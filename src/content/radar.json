@@ -1062,6 +1062,516 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-hicache-linker-pd-cross-host",
+    "kind": "analysis",
+    "title": "HiCache Linker 跨机复用：首 token 等待缩短，不等于主机内存省了",
+    "summary": "用 H200 双机同轨迹回放与 H20 Prefill 跨机案例，拆清共享前缀、P/D 两路传输和主机内存账，给出可复用的验收矩阵。",
+    "publishedAt": "2026-12-14",
+    "reviewedAt": "2026-12-18",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "PD 分离",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "LMSYS 博客公开预览 · H200 SGLang P/D Part II，§7",
+        "url": "https://staging.lmsys.org/blog/2026-12-14-deepseek-v41-flash-h200-1p1d#7-overlapping-prefill-and-kv-transfers-with-hicache-linker",
+        "review": {
+          "category": "blog",
+          "publisher": "LMSYS 公开预览 / 基准作者",
+          "status": "attributed",
+          "note": "查阅 §7、软件版本附录及性能汇总；结果来自原实验 checkout，公开移植没有重放该两机 GPU 基准。非独立复现。"
+        },
+        "publishedAt": "2026-12-14",
+        "accessedAt": "2026-12-18"
+      },
+      {
+        "title": "SGLang #47919 · Decode 通过 Linker 异步恢复",
+        "url": "https://github.com/sgl-project/sglang/pull/47919",
+        "publishedAt": "2026-11-02",
+        "accessedAt": "2026-12-18"
+      },
+      {
+        "title": "SGLang #58039 · 等待交接信息期间先算 Prefill",
+        "url": "https://github.com/sgl-project/sglang/pull/58039",
+        "publishedAt": "2026-12-14",
+        "accessedAt": "2026-12-18"
+      },
+      {
+        "title": "SGLang #57007 · Linker GET 准备流水化",
+        "url": "https://github.com/sgl-project/sglang/pull/57007",
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-18"
+      },
+      {
+        "title": "SGLang #51853 · H20 paged P/D 与跨 Prefill 恢复案例",
+        "url": "https://github.com/sgl-project/sglang/issues/51853",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub · issue 作者",
+          "status": "attributed",
+          "note": "核对 PD recipe follow-up 和后续拓扑比较；测试来自 issue 作者，角色为 Prefill 恢复，Decode Linker 关闭；不把两次不同探针混用。"
+        },
+        "publishedAt": "2026-11-20",
+        "accessedAt": "2026-12-18"
+      },
+      {
+        "title": "LMSYS #501 · 博客原稿的公开评审",
+        "url": "https://github.com/lm-sys/lm-sys.github.io/pull/501",
+        "review": {
+          "category": "community",
+          "publisher": "LMSYS GitHub · 博客作者",
+          "status": "attributed",
+          "note": "核对公开评审与预览文章主题，仅作出处，不取早期摘要替代当前 §7 结果。"
+        },
+        "accessedAt": "2026-12-18"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "预览文章作者在同一 H200 优化引擎上比较两组 P/D 协调，p95 TTFT 约降 3.2%；不是单开 Linker 的收益，也未给出可比 DRAM 节省量。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "尚未确认该双路协议在正式镜像、目标卡型、网关和真实流量中的正确性与收益。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "跨 Prefill 实例拿到的是设备可用的缓存，还是只有 Store 命中？",
+      "移除常驻 L2 后，共享池和临时缓冲一起算，单位合格请求的成本有没有降低？",
+      "任一路失败或缺块时，Decode 会等待、转向明确的回退或报错，还是拿到不完整状态？"
+    ],
+    "related": [
+      {
+        "title": "SGLang PD + HiCache 恢复状态与预算",
+        "path": "/radar/sglang-pd-hicache-restore-consensus/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-18 查阅公开预览 §7、对应开放 PR 与社区 H20 记录。文章日期为预览署期。基准是作者实验，未独立复现；只讨论缓存路径与 P/D 交接，不把单机引擎优化或其他模型、硬件的数字并入。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：交接能更快，内存是否更省要另测",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "Linker 解决的是缓存由谁复用、从哪里恢复和何时发数据。若多个 Worker 原来各留副本，共享池可能降低重复常驻量；但共享池、恢复缓冲和索引都要算，不能把某个 Worker RSS 的下降叫作全局内存节省。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开预览给出的近因是交接重叠：相同优化引擎与流量下，H200 双机 p95 TTFT 由 2,297 ms 降到 2,224 ms。比较的是先算 Prefill 和分开收前后缀的组合；没有把收益分给单个开关。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：L2/L3 是容量归属，P/D 是执行角色",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "常见 L2 指实例附近的主机缓存，L3 指多个实例可访问的后端缓存。两者不是互相替代的命名：L2 适合本地热复用，L3 能让实际接到下一轮的另一实例查同一份可共享状态。查到键、取得读权限、把 KV 放到消费方可读的位置，是三件不同的事。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不要把‘跨机共享’自动翻译成‘Decode 从 L3 取’，也不要把‘不走常驻 L2’翻译成‘完全没有主机缓冲’。路径要跟着具体的 Worker 角色、缓存布局、传输协议和支持组合查。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：先算、并发写，最后检查两路是否到齐",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两条 KV 数据线，各有一个完成条件",
+              "caption": "原创机制示意，非实测时间轴。基于公开预览 §7 实验协议；节点间距不表示传输耗时。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "pool",
+                  "label": "共享前缀",
+                  "detail": "D 查本地 radix，缺失但可重用的前缀可由共享池恢复。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "共享前缀",
+                  "subtitle": "Mooncake 共享池",
+                  "tone": "kv"
+                },
+                {
+                  "id": "pf",
+                  "label": "新增后缀",
+                  "detail": "P 可先算；需要收到有效目的地址和前缀边界才能发相应数据。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "新增后缀",
+                  "subtitle": "Prefill 计算",
+                  "tone": "compute"
+                },
+                {
+                  "id": "prefix",
+                  "label": "前缀到位",
+                  "detail": "实验中使用独立网口将缺失前缀写入 D 的已预留位置。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "前缀到位",
+                  "subtitle": "共享池到 D",
+                  "tone": "communication"
+                },
+                {
+                  "id": "suffix",
+                  "label": "后缀到位",
+                  "detail": "P 发送剩余 KV 和所需滑窗状态，实验中走另一网口。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "后缀到位",
+                  "subtitle": "Prefill 到 D",
+                  "tone": "communication"
+                },
+                {
+                  "id": "decode",
+                  "label": "允许解码",
+                  "detail": "相同请求的两路数据都可消费后，D 才开始读取。地址发布不等于数据可用。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "允许解码",
+                  "subtitle": "两路均已就绪",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "pool",
+                  "to": "prefix",
+                  "label": "异步恢复到 D"
+                },
+                {
+                  "from": "pf",
+                  "to": "suffix",
+                  "label": "发送后缀及滑窗状态"
+                },
+                {
+                  "from": "prefix",
+                  "to": "decode",
+                  "label": "前缀就绪"
+                },
+                {
+                  "from": "suffix",
+                  "to": "decode",
+                  "label": "后缀及滑窗就绪"
+                }
+              ],
+              "presentation": {
+                "kind": "cache-routing",
+                "panels": [
+                  {
+                    "title": "不同数据来源",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "pool",
+                      "pf"
+                    ]
+                  },
+                  {
+                    "title": "并行接收 · 分别就绪",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "prefix",
+                      "suffix"
+                    ]
+                  },
+                  {
+                    "title": "Decode · 双路汇合",
+                    "tone": "control",
+                    "nodeIds": [
+                      "decode"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "原实验的改动分两层。第一层把 P 的计算与控制握手重叠：P 可以准备后缀，但没有收到 D 的可用位置和可跳过的前缀范围，仍不能发。第二层把本来要等前缀恢复确认后才发尾部的过程改成两条并行数据线。D 再把前缀、后缀及相关滑窗状态的完成合并成读门槛。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3
+              ],
+              "text": "还有一种较小的重叠发生在 Linker 内部：上一个 GET 还在 I/O，CPU 已准备下一次请求的参数。这不是等价于给两个数据源各自分配网口，也不是两次 GET 都同时完成。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学近似：在相同起点与相似带宽下，串行接收的等待接近前缀恢复加后缀发送，并行接收接近两者中的较慢者，再加协调开销。若争抢同一网卡或 PCIe 路径，两个耗时自己也可能变长，不能把单请求或分段分位数直接相加来预测 p95。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：双机实验、公开实现与 H20 社区记录分开读",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "相互独立的证据项，不合成一个加速数字",
+              "columns": [
+                "项目",
+                "实测或已核对内容",
+                "不能推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "H200 回放",
+                    "两台各 4 卡，DeepSeek-V4.1-Flash-1017；WEKA Full 轨迹 C96，等请求等发送时刻，每组统计 12,000 请求。",
+                    "不是 1214 权重、H20 或昇腾实测。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同优化引擎对照",
+                    "TTFT p50 336.02 → 304.56 ms；p95 2,297 → 2,224 ms；平均 TPOT 11.00 → 10.95 ms/token。",
+                    "不是单开 Linker 收益，也不证明内存省了。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "公开移植与上游",
+                    "作者称公开移植仅过隔离 CPU 检查，未重跑双机；相关三个 PR 核验时仍开放。",
+                    "不能据此说正式镜像有同一条 GPU 路径。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20 社区路径",
+                    "不同 Prefill 在设备零命中时从 Store 恢复前缀，再向 D 交接；固定检索答案正确。",
+                    "当时 D 侧 radix/Linker 关闭，非 Decode 恢复。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：主机内存账要同时看存量和峰值",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学例：三个 Worker 各留一份同样的前缀，总共占三份常驻空间。集中到 Store 后，如果后端确实只留一份，且 Worker 不再各留完整副本，重复常驻量才可能下降。但峰值仍取决于同一时刻多少个请求在拿数据、每次分配多少临时空间、注册内存是否与统计项重叠。三份对一份只是示意，不是 H200 或 H20 的报告值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "用同一观测窗口，把各 Worker 与 Store 的实际驻留物理内存相加，并说明是否有页缓存、共享映射或注册缓冲被重复计入。常驻稳态、压力峰值和取消后复归分开报；另列 GPU KV 页与占用时间，不混在主机 DRAM 账里。H200 作者使用了专用 1 TiB RDMA 池和分开的网口，不能按同等资源已存在来估算费用。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "排查：先问命中到哪一层，再问谁让首 token 等住",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把同一尝试串起来：路由选了哪个 P/D、目标 Worker 是否真正恢复了前缀设备页、是否少算了输入 token、两路之间哪一路暴露出等待、客户端是否按时收到首个可用 token 并完整结束。Store 命中不等于恢复成功；请求完成也可能来自安全回退，两者分别统计。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果慢只出现在换副本的续轮，先排查共享键、命名空间与实际恢复；如果恢复成功但尾延迟变差，再看地址确认、传输排队及带宽争用。多主机内部耗时仅在可对齐时拼接，客户端 TTFT 和终态优先用同一时钟量。未观测到恢复埋点不要用猜测填充。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离实验：先证归属，再分离协议与资源",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "以下均为待执行的非生产实验。同权重、引擎、拓扑和输入到达节奏，锁定 D，对照交替运行。先清楚 L1/L2 是否真的冷；为每组留下错误、取消、回退和完整终态，不只留成功请求。"
+            },
+            {
+              "type": "table",
+              "caption": "最小验证矩阵",
+              "columns": [
+                "要回答的问题",
+                "成对对照",
+                "看什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "是否真的跨实例复用",
+                    "冷请求、同 P 热请求、A 种前缀后强制走 B；保留同一个 D。",
+                    "Worker/Store 证据、实际复用/新算 token、输出正确性。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "能否归因重叠",
+                    "在同缓存预算下分别切早算 Prefill 和双路接收；不能独立切时仅报组合。",
+                    "首个可用 token、重叠窗口与完整合格请求数。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "有没有净内存收益",
+                    "对比本地常驻与共享池；加入并发恢复和淘汰失配。",
+                    "Worker+Store 总 DRAM、峰值、恢复队列和合格吞吐。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "两路完成门是否可靠",
+                    "非生产测试无共享命中、后缀变长和单路慢或失败。",
+                    "不能提前消费；记录终态、明确回退和资源复归。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：一张表决定能不能进灰度",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "候选门槛，不是通用 SLO",
+              "columns": [
+                "门槛",
+                "应具备的证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "路径身份",
+                    "固定镜像 digest、权重 revision、角色和布局；用可归因的冷/热点对照证明真实缓存层与方向。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性与故障",
+                    "长短前缀、取消和重试通过预定义终态和质量检查；安全回退单列。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务收益",
+                    "固定到达率，重复比较 TTFT、TPOT、完整合格请求每秒和错误率；变化落在波动内则不下结论。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "成本与回滚",
+                    "测 Worker 与 Store 稳态和峰值，以及每万合格请求资源账；保留旧镜像与配置并验证回切。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：课题成立，不代表可以打开某个开关",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "未看到本实验的内存拆账、可复现的逐项消融或可直接运行在其他卡型上的同协议证据。公开移植和标签产物要各自验证。H20 社区记录给的是跨 Prefill 恢复的候选起点，不是 Decode 恢复的许可。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "值得优先验证的是：同一批真实形状的续轮换了 Prefill 实例后，是否少算输入、完整按时返回，以及这个结果花掉多少总 DRAM。不能回答这三点时，不把 Linker 设为下线常驻 L2 的依据。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-ascend-deepseek-prefill-branch-verification",
     "kind": "analysis",
     "title": "vLLM Ascend 两项 DeepSeek V4.1 Prefill 优化：先确认请求走了哪条路径",
