@@ -1,6 +1,503 @@
 [
   {
     "schemaVersion": 1,
+    "id": "evoserve-h20-restart-slo-rsi",
+    "kind": "analysis",
+    "title": "推理 RSI｜EvoServe：H20 饱和吞吐涨 19.2%，为什么还不能放量？",
+    "summary": "读四卡 SGLang 的两组负载：较轻负载与饱和跑分不能混报；扩容 Decode KV 后的重启单次复测又失守。把同负载、完整输出和重启验证拆成明确的晋级门。",
+    "publishedAt": "2026-12-16",
+    "reviewedAt": "2026-12-19",
+    "topics": [
+      "SGLang",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "EvoServe: Evolving LLM Inference Serving Systems through Recursive Self-Improvement（预印本 v1）",
+        "url": "https://arxiv.org/html/2612.27311v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Hua 等（arXiv）",
+          "status": "attributed",
+          "note": "已读第 3–4 节与附录 A、C.2、F、G；数据均归原作者，未独立运行或复现。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-19"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "28 与 44 req/s 是两个发压点，首 token 降幅和饱和吞吐增幅不能视为同负载下的联合收益。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "重启后的边界回放仅一次，不能把差值归因于 Decode KV 扩容，也不能证明生产 p95 安全。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "同一发压下，候选重启后仍满足 p95 首 token 与完整响应目标吗？",
+      "候选失败后，下一轮能找回参照、输入和否决理由吗？"
+    ],
+    "related": [
+      {
+        "title": "Armil：提案与独立验收",
+        "path": "/radar/armil-independent-verification-serving-rsi/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-19 核对 arXiv v1，重点看表 2、附录 A 与表 9。下文区分作者报告、原创推导和计划实验；未对线上环境或镜像运行复现。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：饱和吞吐不是可放量容量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者在 4 张 H20 上把完成吞吐从 28.81 提到 34.34 QPS；这是每秒发 44 条请求时的结果。平均首 token 下降 22.6% 是每秒发 28 条时测的。两组都用同一类合成工作负载，但回答的是不同问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议移植的不是某个 KV 配置，而是一个做上线决定的习惯：分开记录轻载延迟、饱和吞吐和达标容量。即使最后一组跑分快了，只要新产物在重启后没有重过边界，就不把它算成可放量容量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "实验到底测了谁",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "H20 对象是基于 Qwen3.6-35B-A3B 的内部检查点，SGLang 三个 Prefill Worker 和一个 Decode Worker，各占一张卡。每轮发 2,560 条；设置为 1,000 token 公共前缀、3,000 token 问题、150 token 输出。起点是作者团队已有的人工调优配置，不是开箱默认值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "短而相对整齐的输出能观察 Prefill 和转交的变化，但不会自然覆盖长输出、工具调用续轮或短冷请求与长热请求混跑。用它验证一条路径是否值得深入，比直接拿来定线上卡数更合适。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "为什么叫递归改进，不只是扫一轮参数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文里的 Agent 读取当前已获批准的配置、profiling 和历轮记录，提出一个候选，按需做质量验证；研究人员可以改变目标并审阅部署提议。候选未晋级也能留下数据和理由，供后续重试。"
+            },
+            {
+              "type": "diagram",
+              "title": "从实验候选到可复用的上线决策",
+              "caption": "原创双分支示意。受控对照与独立放量复核是不同证据层；独立重启门是本文建议，不是作者已有生产能力。通过后的基线由下一轮重新读取，图不代表实测耗时。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "base",
+                  "label": "已批准配置",
+                  "detail": "记录可回退的产物与参数；这是最终晋级的比较起点。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "已批准配置",
+                  "subtitle": "固定版本与负载",
+                  "tone": "control"
+                },
+                {
+                  "id": "trial",
+                  "label": "假设与候选",
+                  "detail": "Agent 从该配置和历史证据中选择瓶颈，先写清只改变哪条路径。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "假设与候选",
+                  "subtitle": "定位后小步改",
+                  "tone": "compute"
+                },
+                {
+                  "id": "pair",
+                  "label": "受控对照",
+                  "detail": "轮内对照可为隔离变量而改变参照设置；不仅看候选对旧版本。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "受控对照",
+                  "subtitle": "区分局部与整包",
+                  "tone": "communication"
+                },
+                {
+                  "id": "review",
+                  "label": "独立复核",
+                  "detail": "建议由独立回放验收有效输出、延迟与恢复；未通过不晋级。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "独立复核",
+                  "subtitle": "重启与代表负载",
+                  "tone": "control"
+                },
+                {
+                  "id": "record",
+                  "label": "保留决策",
+                  "detail": "好坏候选都保留测试条件；改变的是服务基线和下一轮搜索，不是基座模型。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "保留决策",
+                  "subtitle": "通过才更新基线",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "base",
+                  "to": "trial",
+                  "label": "给出起点"
+                },
+                {
+                  "from": "trial",
+                  "to": "pair",
+                  "label": "隔离变量"
+                },
+                {
+                  "from": "trial",
+                  "to": "review",
+                  "label": "送审候选"
+                },
+                {
+                  "from": "pair",
+                  "to": "record",
+                  "label": "保留实验"
+                },
+                {
+                  "from": "review",
+                  "to": "record",
+                  "label": "记录结论"
+                }
+              ],
+              "presentation": {
+                "kind": "cache-routing",
+                "panels": [
+                  {
+                    "title": "优化起点",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "base",
+                      "trial"
+                    ]
+                  },
+                  {
+                    "title": "两类证据",
+                    "tone": "control",
+                    "nodeIds": [
+                      "pair",
+                      "review"
+                    ]
+                  },
+                  {
+                    "title": "带回下一轮",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "record"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把轮内参照和放量参照分开：前者回答『这个开关值不值得』，后者回答『整个新部署值不值得』。只保留最后一份配置，会丢掉为什么没选更快候选的信息。最省事的落地是每轮补一行决策记录，不必购置新的调度平台。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "拆开看吞吐、延迟和重启结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 H20 结果：表 2、§4.3 与表 9；不同发压不得合并",
+              "columns": [
+                "入流",
+                "对照",
+                "指标变化",
+                "证据界限"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "44 req/s",
+                    "H01 → H37",
+                    "28.81 → 34.34 完成 QPS",
+                    "累计配置变化；饱和测试"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "28 req/s",
+                    "H01 → H37",
+                    "670.14 → 518.90 ms 平均 TTFT",
+                    "非 p95；两组完成 QPS 都约 27"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "29.75 req/s",
+                    "扩容前 → 扩容并清理重启后",
+                    "658.44 → 914.72 ms 平均 TTFT",
+                    "前三次均值对后一次；不能归因单因素"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "30 req/s",
+                    "扩容前边界",
+                    "平均 TTFT 684.62 ms",
+                    "三次均超 670 ms 目标"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "在 44 req/s，H37 的平均 TTFT 约 8.68 秒；扩容后在另一轮饱和压测里达到 34.41 QPS。这不是在平均首 token 670 毫秒的要求下吞吐达到 34 QPS。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "为什么快一点不一定选，退一点也不一定弃",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "固定 Decode 容量与 MoE 设置时，16K 缩为 8K 让低档平均 TTFT 从约 986 降到 637 ms，但饱和完成吞吐从 31.43 降到 30.44 QPS。作者仍因延迟收益选了 8K，随后再探索按队列调整分块。另有只开 Decode MTP 的后续试验没有提升吞吐。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这才是过程最值得抄的地方：不是给套件抄一个最优参数，而是说明哪项指标为哪组请求退让。把 MTP 结果解释为『这轮配置没通过』，不是『H20 上 MTP 无效』；把后续重试绑定到负载、后端或分块变化后实际测到的路径。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "重启复测失守，应查什么",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先看请求落到哪一个 Prefill Worker，分开画每个 Worker 的入流、实际排队、开始计算与首个有用输出；再查 Decode 的接手时间、已用与预留 KV、实际生成步和客户端终态。请求在 Prefill 端等太久而 Decode 不满，与 Decode 侧先耗尽可用 KV，是两个不同诊断。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者只把某一台 Prefill Worker 短时积压列为可能解释。扩容、代码清理和重启同时发生，没有一个独立对照能把退化归给其中一项。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "值班时把镜像、权重、启动配置、预热状态及实际路由保存下来，再对照运行轮次。先停在『候选这一次跑不过边界』，不把猜测写成事故根因。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "下次不改线上配置，怎么做最小验证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议离线或测试集群验证，不是本文已运行的数据",
+              "columns": [
+                "组",
+                "对照",
+                "要排除什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A/A",
+                    "同镜像同配置，交叉回放并至少一次全新启动",
+                    "压测漂移、首轮预热、单 Worker 不均"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "A/B",
+                    "保持模型、精度、采样、请求到达与发压窗口，仅改 KV 预算",
+                    "排除因调度或代码同时变更造成的混淆"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "重启交叉",
+                    "A 暖态/A 新进程，B 暖态/B 新进程；每格重复；重启后用同一套真推理 warmup",
+                    "分开配置效果和启动路径，不用健康探活当 warmup"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "负载交叉",
+                    "常态、SLO 拐点、饱和分开；加入长热前缀突发后的一组短冷请求及长输出",
+                    "防止均值或总体缓存命中掩盖尾延迟和流中断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "用同一客户端时钟记录首个有用输出与终态。重复时交替 A/B 顺序，对分组保留每轮样本数和分散程度；有过期未完成请求，明确统计窗口与请求归属，不能只报成功请求的延迟。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "一页验收单：什么证据才够放量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "阈值按真实服务 SLO 预先填写，不照搬论文的均值阈值",
+              "columns": [
+                "门槛",
+                "通过证据",
+                "不通过怎么办"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "产物可归因",
+                    "请求落到候选，验证实际开关与运行路径",
+                    "不把 Ready 或 HTTP 200 算成验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义与完成",
+                    "完整有效终态，必要时按业务样本验证输出；有意截断单列",
+                    "遇到新破损流或异常终止先停，保留旧版"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "延迟与容量",
+                    "代表负载下分组 p95 首 token、生成延迟与完整达标请求/s 不越线；重启后复过",
+                    "饱和吞吐提升不能抵消 SLO 拐点失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "成本与回退",
+                    "从实际卡时和达标完成数计算单位成本；已验证原镜像与配置可回退",
+                    "没有完成数或可比卡时，不报成本收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "决策记录最小字段：基线身份、候选改动、对照条件、分组结果、启用或否决理由、回滚入口、下次何时值得重试。让读者一眼知道可以放、先别放，还是证据不足。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "仍未验证的事项",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0
+              ],
+              "text": "未独立取得作者同一内部权重、镜像与日志，不能复现或确认实际代码版本；没有独立的生产 p95、完整度、真实请求组合或 NPU 数据。在实际网关、模型和 H20/昇腾环境的适用性需要单独做回放。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "扩容前 29.75 req/s 的重复结果与扩容后一次复测不对称。本文只把它当新人发布门禁的反例，不据此估算故障概率或扩容的因果效果。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-l3-prefetch-window-prefill-admission",
     "kind": "analysis",
     "title": "SGLang L3 预取窗口：远端命中 96 次，为什么 Prefill 只复用 1 次？",
