@@ -1,6 +1,493 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-l3-prefetch-window-prefill-admission",
+    "kind": "analysis",
+    "title": "SGLang L3 预取窗口：远端命中 96 次，为什么 Prefill 只复用 1 次？",
+    "summary": "同一 Direct Linker 路径的开关实验显示，读取时机和 KV 页保护影响有效复用。拆开查找、读准入、读完成、Prefill 消费和短请求等待，再判断是否值得用于生产。",
+    "publishedAt": "2026-12-16",
+    "reviewedAt": "2026-12-19",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #58682 · L3 预取窗口提案及三组对照",
+        "url": "https://github.com/sgl-project/sglang/pull/58682",
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-19"
+      },
+      {
+        "title": "SGLang #58682 · 调度、超时与文档差异",
+        "url": "https://github.com/sgl-project/sglang/pull/58682/files",
+        "accessedAt": "2026-12-19"
+      },
+      {
+        "title": "SGLang v1.0.0 · 正式发布",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
+        "publishedAt": "2026-12-04",
+        "accessedAt": "2026-12-19"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "#58682 是开放 PR，拟新增默认关闭的读取窗口；不属于已发布的 v1.0.0。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "混合业务、跨机 P/D 和物理主机内存收益尚不可由该作者实验确定。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "找到的远端 KV 有多少进入 Prefill 计算？",
+      "长缓存命中流量后面的短请求是否变慢？",
+      "同样的合格完成量下，主机内存是否真的减少？"
+    ],
+    "related": [
+      {
+        "title": "HiCache Linker 跨机复用与内存核算",
+        "path": "/radar/sglang-hicache-linker-pd-cross-host/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-19 核对开放 PR #58682、提案 diff 与 v1.0.0 正式发行。数据均为作者单机 H20-3e 测试；本站未独立跑卡，不作为 H20、昇腾、网关或生产 P/D 部署结论。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先分清命中与实际复用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者在关闭窗口的 Direct Linker 路径找到 96 个远端前缀，85 次读取提交被拒绝，11 条发布到可消费路径的前缀里只有 1 条被 Prefill 复用。远端目录命中不等于后续读到、保住和用到。不同阶段的分母不能混算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "近 4 倍请求吞吐是同一条路径开关预取窗口的比较，不是 Linker 相对 HiCache 的收益；窗口在其他两种缓存模式也改善了该压力条件下的结果。选型前先固定读策略，再比较真正完成并达标的请求和物理内存。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：共享池扩大了可找范围，没扩大当前 GPU 预算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "远端池回答的是有没有同一前缀，而 Prefill 要在某一轮把前缀页和新增 token 同时放进可以执行的批次。若有许多请求抢着提前读，读到的数据可能等不到自己的调度轮次；如果入口只看远端命中，实际 Prefill 可能还是重复计算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "PR 明确要求 UnifiedRadixCache、PP=1、标准自回归调度和启动时已配置存储。Direct Linker 的 layer_wise 不走这项新逻辑；有跨机流水线或逐层读取时不能套用这次结果。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：把读取挪到预算许可时，再保护到消费",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "查到、读到、用到是不同事件",
+              "caption": "原创示意，非实测时间轴。调度准入基于本轮预算；读完成和进入 Prefill 之间还有页面保护。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "lookup",
+                  "label": "L3 元数据命中",
+                  "detail": "请求入队先查共享池，得到可复用长度，不在此时为本次读预留 KV。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "budget",
+                  "label": "Prefill 预算",
+                  "detail": "调度器结合请求数、token、运行 Decode 和 KV 页容量判断能否启动读。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "fetch",
+                  "label": "发起存储读取",
+                  "detail": "只有获准的候选启动读，读计时通常从这里开始。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "pin",
+                  "label": "保护设备页",
+                  "detail": "重检并短暂保护设备页，避免读后到调度前被其他请求淘汰。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "consume",
+                  "label": "Prefill 实际复用",
+                  "detail": "请求的正式锁接管后，再用 Prefill 观察到的 token 计数确认。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "lookup",
+                  "to": "fetch",
+                  "label": "记录期望命中长度"
+                },
+                {
+                  "from": "budget",
+                  "to": "pin",
+                  "label": "容量允许才推进"
+                },
+                {
+                  "from": "fetch",
+                  "to": "consume",
+                  "label": "数据可用是前提"
+                },
+                {
+                  "from": "pin",
+                  "to": "consume",
+                  "label": "正式请求锁接管"
+                }
+              ],
+              "presentation": {
+                "kind": "cache-routing",
+                "panels": [
+                  {
+                    "title": "可读性与调度预算",
+                    "tone": "control",
+                    "nodeIds": [
+                      "lookup",
+                      "budget"
+                    ]
+                  },
+                  {
+                    "title": "数据读取与页面保护",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "fetch",
+                      "pin"
+                    ]
+                  },
+                  {
+                    "title": "核实有效复用",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "consume"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "提案把入队查元数据与读数据拆开。调度器检查当前可容纳的请求数、新 token 和 KV 容量，HiCache 另检查主机侧容量。通过后才读和保护前缀页，直到正式请求锁接管。没有空间就停止这轮扫描，必要时让队尾预取释放占用后重试。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "读耗时的时钟通常从允许读才开始。若预计额外等 50 ms 才能提交，即使 I/O 自己更快，那 50 ms 仍进入客户端等待。只看 I/O 超时下降，不能证明首 token 更早。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：三条路径各自做开关对照",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者配置为 8× H20-3e、GLM-5.3-NVFP4、同主机 Mooncake RDMA。三遍相同 32 提示、并发 24，每遍清理本地缓存；GPU KV 池 24,576 token，只有三个完整前缀的容量。全命中是实际复用 8,192 个可缓存 token，而非元数据存在。"
+            },
+            {
+              "type": "table",
+              "caption": "窗口关闭 → 打开。吞吐与 p95 TTFT 为三次运行的指标均值。",
+              "columns": [
+                "数据路径",
+                "全命中",
+                "req/s",
+                "p95 TTFT"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "HiCache cache",
+                    "3/96 → 96/96",
+                    "0.3108 → 1.2089",
+                    "77.51 → 18.31 s"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "HiCache buffer_only",
+                    "45/96 → 96/96",
+                    "0.4693 → 1.2119",
+                    "60.16 → 18.24 s"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Direct Linker prefetch",
+                    "1/96 → 96/96",
+                    "0.3052 → 1.2114",
+                    "77.62 → 18.28 s"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "优化后三条路径的指标很接近，但没有独立控制读取时机和页面保护，也没有证据判定三个后端统计等效。并发回放结果不能直接搬到固定到达速率的服务。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：保住长前缀，不等于短请求不排队",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "方案沿既有调度顺序判断，提案明确说短请求不能绕过等待存储的队头。因而省下重算与让短请求按时出结果是两个不同目标。测试中没有给出短已知未命中请求的独立分位数，不能把队头风险说成已测到的线上回退。"
+            },
+            {
+              "type": "table",
+              "caption": "原创合成例：不是 PR 实测。",
+              "columns": [
+                "情形",
+                "读前等待",
+                "I/O",
+                "读后到首输出",
+                "客户端 TTFT"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "早发读",
+                    "0 ms",
+                    "60 ms",
+                    "40 ms",
+                    "100 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "后发读",
+                    "50 ms",
+                    "20 ms",
+                    "40 ms",
+                    "110 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产影响：把读准入和成本归因拆开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若当前值班只见远端命中和 TTFT，应先找同一请求的读提交、结果和 Worker 复用证据；不要在没有事件链时宣称原因是 RDMA 慢或缓存容量不足。记录出错时的请求到达、角色、实例及实际后端。若只看到其中一段，其余阶段标为未知。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "问主机 RAM 能不能省，须把 Worker 内存、传输临时缓冲与共享池都算上，在相同持续达标完成量下比较，而非看单 Pod 常驻下降；同时保留短请求和既有流式 Decode 的体验。内容只建议非生产回放，不要求换现网引擎。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验矩阵：先做现有镜像的只读回放",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定模型、权重、镜像、存储预算、到达序列、最大输出与完成协议；每组独立记录。",
+              "columns": [
+                "场景",
+                "如何做",
+                "结果回答什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "长前缀正控",
+                    "确认前缀在共享池，目标设备无该前缀，固定流量偏移与 Worker",
+                    "查到后实际读入、保住并复用多少"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "短未命中负控",
+                    "每次按同一偏移把短未命中请求放在长命中突发之后；另跑不含突发对照",
+                    "短请求的等待与完成有没有被长请求拖累"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "并行 Decode 背景",
+                    "固定已经开始的流与观测窗口，记录首个可用 chunk、后续最长间隔和合法终止",
+                    "新增预取是否挤占已服务的请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "未来候选开关",
+                    "只有镜像确认包含变更且明确走 PP=1 prefetch，才同一后端进行窗口 off/on 对照",
+                    "先分离调度策略影响，再评估后端互换"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：让同一个请求从入口跟到完成",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "先定义阈值再跑，缺证据不算通过。",
+              "columns": [
+                "检查点",
+                "分母与判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "查、读、发布、复用",
+                    "按请求和尝试关联，复用按 Prefill 实际消费的 token；读提交被拒与读后未消费分别计算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "短请求和背景流",
+                    "分群比较客户端 p95 TTFT 和完整达标率；排除心跳 chunk，统计有内容输出间隔"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "读前与 I/O",
+                    "请求/排队起点、读入窗口、完成、首有效输出分开记录；避免从不同机器时钟直接相减"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "成本和回滚",
+                    "相当的 SLO goodput 下对比主机物理占用；保留同版本关闭开关的对照和原镜像配置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：开放 PR 不等同于正式镜像",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "尚未独立确认合并后的产物、跨主机 P/D、H20 非 H20-3e、vLLM-Ascend/910、真实负载公平性或主机内存下降。若以后发布，先核对镜像 digest、实际 backend、有效开关和 rank/实例角色，不能凭参数名宣布启用。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-allreduce-rank-wait-diagnosis",
     "kind": "analysis",
     "title": "All-Reduce 看起来很慢，先查谁迟到：vLLM 推理 Trace 的归因方法",
