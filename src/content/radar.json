@@ -498,6 +498,447 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-decode-host-affinity-zero-median",
+    "kind": "analysis",
+    "title": "SGLang Decode 扩容后为什么没流量？同机亲和的零中位数陷阱",
+    "summary": "Decode 扩容后副本 Ready 不等于接到流量。读 SGLang #58592 的同机亲和与流量倾斜修复：在四张 H20 上，分派从 20/0/0 变成 11/5/4，但没有证明延迟收益。按候选、分派、完整交付三层定位。",
+    "publishedAt": "2026-12-16",
+    "reviewedAt": "2026-12-20",
+    "topics": [
+      "SGLang",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #58592 · 同机亲和修复及作者实验",
+        "url": "https://github.com/sgl-project/sglang/pull/58592",
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-20"
+      },
+      {
+        "title": "SGLang · 12 月 19 日合入 main 的差异",
+        "url": "https://github.com/sgl-project/sglang/commit/3891794",
+        "publishedAt": "2026-12-19",
+        "accessedAt": "2026-12-20"
+      },
+      {
+        "title": "SGLang · v1.0.0 策略实现",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.0/sgl-router/src/policies/registry.rs",
+        "accessedAt": "2026-12-20"
+      },
+      {
+        "title": "SGLang · 正式发布清单",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.0",
+        "accessedAt": "2026-12-20"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "#58592 已合入 main；v1.0.0 标签仍保留零门槛时绕过负载判断的条件。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "公开实验只有分派证据，实际多机 P/D 交接、延迟尾部和合格完成量仍待测。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "新增 Decode 是否进入同一个模型的实际候选池？",
+      "固定发压时，相同请求能否追踪到分派、实到和合法终态？"
+    ],
+    "related": [
+      {
+        "title": "SGLang L3 预取窗口与 Prefill 准入",
+        "path": "/radar/sglang-l3-prefetch-window-prefill-admission/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-20 核对上游 PR、合入差异与 v1.0.0 标签。作者四卡试验仅用来证明规定路径中的分派行为；本文没有独立运行 GPU 回归，不映射任何生产网关。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先确认新卡在哪一关没接到活",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "扩容后旧 Decode 忙、新 Decode 闲，不应先认定是卡没容量、P/D 网络慢或新副本没挂上。先问三个问题：新副本进了候选没有？进了有没有被选择？选中了有没有收到并完成请求？#58592 只修第二步的一个判定。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "这次修改已合入主线；v1.0.0 标签中的旧谓词仍在。运行镜像、Router 二进制以及生效策略各自都要核对，不能从引擎标签推理 Router 行为。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：同机优先是偏好，不是流量保留",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "P/D 分离后，Prefill 处理输入，Decode 消费交接状态。选同一主机可能减少跨主机传输，不过旧机器忙时如果仍然只派给它，新增卡并不能缓解排队。这里的同主机比较依据 Worker URL 的 host，不是 K8s 节点标识；Router 在途计数也不是 GPU 在跑的序列数或利用率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "因此至少保留三套观察：发现和准入层的实际候选快照，选路层的每次目标决定，和 Worker 与客户端对同一请求的处理结果。同一个 Ready 数字不能代替其中任何一个。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：零仍然是要比较的门槛",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "在 Rust Router 的 legacy chat 和 legacy_host_affinity Decode 路径，先过滤得到断路器允许的候选。将它们的 Router 在途请求数排序，位置为长度除以二取整的元素是此处中位值，偶数取上中位；乘容忍系数后向上取整。旧条件遇到零直接略过负载校验，修复后仍比较在途数是否小于等于门槛。找不到合格同 host 节点时，从健康候选走最小在途回退；所有候选断路器打开的最后兜底不由这次变更改写。"
+            },
+            {
+              "type": "diagram",
+              "title": "Decode 选择：同一批候选，两条分派路径",
+              "caption": "原创教学示意，三节点数值仅用于推演，不代表现场测量；最后的请求完成仍须另取证。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "oldload",
+                  "label": "旧路径：一忙两闲",
+                  "detail": "对三个允许参与的 Decode，示例在途数为 1、0、0。",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "oldgate",
+                  "label": "零时绕过检查",
+                  "detail": "即使同 host 节点已有工作也通过。",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "oldpick",
+                  "label": "旧节点继续收流量",
+                  "detail": "空闲节点可能继续没被用到。",
+                  "column": 2,
+                  "row": 0
+                },
+                {
+                  "id": "newload",
+                  "label": "新路径：同一快照",
+                  "detail": "候选与在途数一致，隔离判断差异。",
+                  "column": 0,
+                  "row": 1
+                },
+                {
+                  "id": "newgate",
+                  "label": "零时依然比较",
+                  "detail": "只有在途也是零的同 host 节点符合。",
+                  "column": 1,
+                  "row": 1
+                },
+                {
+                  "id": "newpick",
+                  "label": "忙则让给空闲候选",
+                  "detail": "没有合格同 host 节点时走最小在途逻辑。",
+                  "column": 2,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "oldload",
+                  "to": "oldgate",
+                  "label": "门槛为零"
+                },
+                {
+                  "from": "oldgate",
+                  "to": "oldpick",
+                  "label": "旧判断通过"
+                },
+                {
+                  "from": "newload",
+                  "to": "newgate",
+                  "label": "门槛为零"
+                },
+                {
+                  "from": "newgate",
+                  "to": "newpick",
+                  "label": "同 host 忙"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：看到分派变化，没有看到 SLO 曲线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者用四张 96 GB H20，运行 Qwen2.5-0.5B-Instruct，1P3D、TP1/PP1，Mooncake 强制 TCP，相关角色关闭图捕获；固定 Worker 和配置，只切换 Router 二进制。不同 URL host 由同机 loopback 地址模拟，不能当作实际跨机链路测试。"
+            },
+            {
+              "type": "table",
+              "caption": "作者报告及源码核对",
+              "columns": [
+                "证据",
+                "修复前",
+                "修复后",
+                "结论边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "全闲，第一请求",
+                    "d1",
+                    "d1",
+                    "局部性保留"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "在途 1/0/0，下一请求",
+                    "d1",
+                    "d2",
+                    "触发忙同 host 的逃逸"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "20 并发流的各 Decode 分派",
+                    "20/0/0",
+                    "11/5/4",
+                    "不是完整结果数，也不是延迟下降"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.0.0 标签 vs main",
+                    "零值绕过",
+                    "始终比较",
+                    "发布证据与源码证据分开"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：派得开不等于更快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "保持同机有数据传输上的潜在好处；逃逸到空闲实例也可能消掉排队。实际是否值得取决于 KV 足迹、链路和排队在端到端中的暴露时间。同机 TCP 实验不能判定一套真实跨机拓扑的两者净收益。分流比例也不宜机械追求平均：10 个短请求和 10 个长请求不会产生同样工作量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "零门槛修复不是新的调度算法；非零门槛还是原有取舍。要比较机房结果，应对齐并行度、链路、Prefix 热度和发压窗口，把新触达中的正常完成量与用户侧延迟同时展示。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产判断：用同一个请求串起三次证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "新 Worker 不在候选池，先查服务发现、模型与版本分组及健康治理；在池但没有选择，看实际生效策略、同 host 匹配与选择前负载快照；选择后没有完整输出，查 Prefill 到 Decode 交接、Worker 到达和客户端终态。不要拿单次静态 Worker 列表解释另一个时刻的一批流量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "把同一请求 ID 和 attempt ID 贯穿入口→Router 选择→Decode 接收→客户端完成。一个请求两次分派不是两个有效完成；只有支持重试语义且最终符合协议的结果才算完成。扩容头几分钟与稳态分开，避免厚尾请求跨窗口令计数难解释。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "验证矩阵：只换 Router 产物，再验真实拓扑",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "拟议的隔离验证，尚未执行",
+              "columns": [
+                "组别",
+                "固定什么",
+                "必须看到什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A/A 与全闲",
+                    "同 Worker、模型、请求计划、预热",
+                    "基线可重复；首次同 host 仍可接请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "一忙两闲",
+                    "先以一个可追踪长流确定旧实例有在途；两个空闲候选确已参与",
+                    "下一有效请求从忙同 host 逃逸并完成，旧长流不被错误中断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "非零中位",
+                    "至少准备一组同 host 低于门槛、一组超过门槛",
+                    "保留原有两类分支，不把任何远端分派都当正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "多机与混合流量",
+                    "同流量、同卡数、同 warmup，分层记录长短请求",
+                    "分别验证交接等待、短请求尾部与完整 SLO 完成量，不能用同机结果替代"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：分派、实到和完成不能互相抵账",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "先确定窗口及分母",
+              "columns": [
+                "检查项",
+                "可接受依据",
+                "不合格或证据不足"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "可选",
+                    "同 attempt 的候选与断路器状态",
+                    "仅 Pod Ready"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "分派与实到",
+                    "同 attempt 可归属的目标与 Decode 接收",
+                    "只有响应 header，缺 Worker 证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "完整结束",
+                    "首个有用输出、TPOT 或明显停顿、合法终态和合格完成量",
+                    "HTTP 200、错误后结束或流中途断开均不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "跨机取舍",
+                    "固定负载下独立比较实到率、交接等待与客户端 SLO",
+                    "分派更均匀但完成率或尾延迟下降，不能直接放量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：上游分派回归不是产物准入",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "真实跨机 RDMA、显式配置和默认策略组合、正式后续标签收录、AIGW 或其他网关的同类分支、生产流量下 p95 和 SLO goodput 均未在这些公开数据中验证。没有路径或终态证据，应标为未验证，而不是记成没有问题。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-l3-prefetch-window-prefill-admission",
     "kind": "analysis",
     "title": "SGLang L3 预取窗口：远端命中 96 次，为什么 Prefill 只复用 1 次？",
