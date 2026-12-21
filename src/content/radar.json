@@ -1,6 +1,744 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-ling-dspark-cold-first-response",
+    "kind": "analysis",
+    "title": "Ling-3.2-flash 投机解码：先验冷副本，再看暖态吞吐",
+    "summary": "同一 Ling target 能用内置 MTP（NEXTN）或独立 DSpark draft。官方 Cookbook 的空 JIT 缓存实验里，DSpark 首请求卡在编译并被 watchdog 停掉；暖态性能表不能证明冷副本能接流量。",
+    "publishedAt": "2026-12-21",
+    "reviewedAt": "2026-12-21",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "推理编译",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang Ling-3.2-flash Cookbook（12 月 21 日查阅）",
+        "url": "https://docs.sglang.io/cookbook/autoregressive/InclusionAI/Ling-3.2-flash",
+        "review": {
+          "category": "blog",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "日期为本文核验日，官方文档原始发布日期未标注。"
+        },
+        "publishedAt": "2026-12-21",
+        "accessedAt": "2026-12-21"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Cookbook 的暖态 DSpark 数据不能替代空缓存新副本的首条实际响应验收。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20-3e 配方未运行；普通 H20、昇腾 910 和实际网关路径没有对应测量。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "实际运行时加载的是 target 自带的 MTP 还是外部草稿权重？",
+      "新副本是在什么编译缓存状态下首次返回合规、完整结果的？",
+      "暖态收益是否改善完整请求的 SLO，而不是只有每 token 更快？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "基于 SGLang 官方 Cookbook 的公开实验；硬件、镜像与网关边界不能外推。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先验冷副本能答，再评估投机收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "同一 Ling target 能用内置 MTP（NEXTN）或独立 DSpark draft。官方 Cookbook 的空 JIT 缓存实验里，DSpark 首请求卡在编译并被 watchdog 停掉；暖态性能表不能证明冷副本能接流量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "内置 MTP 与算法选择不是一个字段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "标准解码不加载 draft；NEXTN 用 target checkpoint 自带 MTP 层，不另填 draft 路径；DSpark 要配套独立 draft。权重里有什么，与引擎选择怎么验证 draft，是两件事。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "同一 target 的三个执行分支",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一 target checkpoint",
+              "caption": "左侧是 target；三种解码路径对草稿权重的要求不同。",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "同一 target",
+                  "detail": "固定 target 版本",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "n1",
+                  "label": "标准 OFF",
+                  "detail": "不启用投机",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "n2",
+                  "label": "内置 NEXTN",
+                  "detail": "读取 checkpoint 内置 MTP 层",
+                  "column": 2,
+                  "row": 0
+                },
+                {
+                  "id": "n3",
+                  "label": "独立 DSpark",
+                  "detail": "另加载配套外部 draft",
+                  "column": 0,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "标准"
+                },
+                {
+                  "from": "n0",
+                  "to": "n2",
+                  "label": "内置"
+                },
+                {
+                  "from": "n0",
+                  "to": "n3",
+                  "label": "单独权重"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "暖态也要分开看首 token 和后续速度",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 4×GB300 TP4、并发 1；预热后的 ShareGPT，不是冷启动",
+              "columns": [
+                "模式",
+                "输出 tok/s",
+                "p50 TTFT",
+                "p50 TPOT"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "OFF",
+                    "145.5",
+                    "66 ms",
+                    "6.74 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "NEXTN",
+                    "210.5",
+                    "154 ms",
+                    "4.56 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DSpark",
+                    "230.8",
+                    "70 ms",
+                    "4.24 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "4×GB300 TP4、并发 1，标准／NEXTN／DSpark 的输出吞吐依次是 145.5／210.5／230.8 tok/s，p50 TTFT 是 66／154／70 ms，p50 TPOT 是 6.74／4.56／4.24 ms。每行仅 32 条 ShareGPT 请求，预热后固定输出 512 tokens、忽略 EOS；标准与投机模式的显存比例及请求上限也不一样。数字既不是短输出收益，也不是算法的隔离因果。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "空编译缓存下，服务起了也可能答不出来",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者实测 FlashInfer 的 top-k 内核在 DSpark 首请求触发 JIT：GB300 约 9 分钟、H200 约 9.5 分钟，都超过 300 秒 watchdog，服务未返回。公开 DSpark 性能表则提前编译了该内核。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "确认服务进程实际看到的文件和缓存",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "区分引擎镜像随带的 JIT 工件、挂载后的目录和依赖版本；记录实际生效的 target/draft，不把预热过的旧容器当成冷新副本。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离复现冷暖两个路径",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "不清生产缓存，不改生产 watchdog",
+              "columns": [
+                "场景",
+                "对照"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "冷副本",
+                    "记录空缓存或已预编译工件分别能否产生首个有效且完整的结果"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "暖副本",
+                    "同模型和到达计划分别跑 OFF、内置和外部 draft；预算不同要单列"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "把冷验收放在暖压测前面",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "记录可回滚的 go/no-go 证据",
+              "columns": [
+                "层次",
+                "证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "冷门槛",
+                    "固定期限内返回有效首段并合法结束"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "暖收益",
+                    "TTFT、TPOT、合格完成及 Worker 实际验证和接收的 draft"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "未过门槛",
+                    "保留已验证镜像/参数，不依据暖态平均值放量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "固定镜像、target 和 draft 版本。先在隔离的新副本记录实际可见的 JIT 缓存状态，发真实生成请求，检查首个有效内容和合法结束；再在固定到达负载下对比暖态 TTFT、TPOT、达标完成与 Worker 实测 draft 验证/接受。健康检查和已配 draft 宽度都不能代替实际结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开重测来自早期 PR 源码安装；Cookbook 镜像本身只做了 import/版本检查，H20-3e 食谱未实际跑。不要据此修改生产 watchdog 或清理现用缓存。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "硬件、镜像与链路边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0
+              ],
+              "text": "普通 H20、昇腾 910、网关和 PD 路径没有公开对应结果；H20-3e 配方也没有实跑。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "xavier-tool-wait-prefix-retention",
+    "kind": "analysis",
+    "title": "Agent 等工具时，KV 前缀要保留多久？Xinference Xavier 的三组对照",
+    "summary": "作者在 KV 紧张的 2×3090 Ti 合成负载上，按预计返回时间保护前缀，续轮首个非空内容中位数 45.82→24.13 ms；估反时小样本反向退化。把命中收益和错估代价一起纳入验收。",
+    "publishedAt": "2026-12-20",
+    "reviewedAt": "2026-12-21",
+    "topics": [
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Xinference v5.1.0 正式发布",
+        "url": "https://github.com/xorbitsai/inference/releases/tag/v5.1.0",
+        "review": {
+          "category": "blog",
+          "publisher": "Xorbits / Xinference",
+          "status": "attributed",
+          "note": "确认版本及 #6498 纳入发行说明。"
+        },
+        "publishedAt": "2026-12-20",
+        "accessedAt": "2026-12-21"
+      },
+      {
+        "title": "Xavier 工具等待时间提示与前缀保留 #6498",
+        "url": "https://github.com/xorbitsai/inference/pull/6498",
+        "review": {
+          "category": "community",
+          "publisher": "Xorbits / Xinference",
+          "status": "attributed",
+          "note": "作者受控对照，未独立复现。"
+        },
+        "accessedAt": "2026-12-21"
+      },
+      {
+        "title": "多组 KV 的直接 P/D 交接 #6448",
+        "url": "https://github.com/xorbitsai/inference/pull/6448",
+        "review": {
+          "category": "community",
+          "publisher": "Xorbits / Xinference",
+          "status": "attributed",
+          "note": "公开的单机 H200 条件，不指认为 1214。"
+        },
+        "accessedAt": "2026-12-21"
+      },
+      {
+        "title": "DeepSeek-V4.1-Flash-1214 模型登记 #6499",
+        "url": "https://github.com/xorbitsai/inference/pull/6499",
+        "review": {
+          "category": "community",
+          "publisher": "Xorbits / Xinference",
+          "status": "attributed",
+          "note": "明确未验证该权重实际 GPU 加载或端到端生成。"
+        },
+        "accessedAt": "2026-12-21"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "工具返回时机能预测且 KV 紧张，才值得验证定时软保留；不能从一组中位数推导生产收益。",
+        "sourceIndices": [
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、昇腾、真实网关续轮、生产混合流量和跨机部署未验证。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "估错时，晚返会话和短请求的完整达标是否下降？",
+      "怎样分别证明 GPU KV 留住、Host 层预取与真实跨机复用？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "读 Xinference v5.1.0 发行说明与对应 PR；结果来自作者，本文未独立复现。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "先说结论：优化的是工具返回后的首个有效内容",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "Xavier 接收可选的预计工具等待时间。作者在 KV 刻意受限的一组回放中，续轮首个非空内容中位数从 45.82 ms 降为 24.13 ms；在另一个只有 4 对的估反对照里，中位数反从 44.86 ms 升为 66.99 ms。两组负载不同，不能合并或拿来算线上收益。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "请求结束不代表会话不再复用前缀",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "工具执行时没有活跃生成；下一轮回来时，如果该前缀已被淘汰，Worker 要重新做一段 Prefill。机制能改变何时优先淘汰，不能凭空增加 KV 容量。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "不是给 KV 上锁，而是改变淘汰倾向",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "不估时走已有的全等待期软优先；有估时把软优先集中在预计返回前 500 ms 到后 1 秒。晚返可能错过窗口；vLLM 在窗口内没有新请求准入，也可能没赶上刷新。这个提示不增加 GPU 容量，也不改路由键、租约或 P/D 准入。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "GPU 前缀留存与 LMCache 主机分层预取是两条证据链。前者用 Worker 实际复用 token 观察，后者用实际读取层级与字节量观察。它能说明什么时候值得留，不回答全局 KV 共用多少内存，也不是任何 Linker 的生产部署证据。"
+            },
+            {
+              "type": "diagram",
+              "title": "从工具等待到回访",
+              "caption": "预估用于短时间保护前缀，不锁定 GPU 块，也不选择新副本。",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "工具等待",
+                  "detail": "应用报告等待状态",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "n1",
+                  "label": "预计返回",
+                  "detail": "可选预计等待时长；可能缺失或错误",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "n2",
+                  "label": "空闲块淘汰",
+                  "detail": "在 KV 压力下按软优先级选择",
+                  "column": 2,
+                  "row": 0
+                },
+                {
+                  "id": "n3",
+                  "label": "真实回访",
+                  "detail": "实际 Worker 命中决定需重算的输入",
+                  "column": 0,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "可附估计"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "改变排序"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "保留或重算"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者数据：KV 压力、估时质量与样本量都要看",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同一行才是配对比较；延迟是客户端收到首个非空内容，不是完整响应。数据来自 #6498。",
+              "columns": [
+                "作者负载",
+                "配对数",
+                "只报等待状态",
+                "另报预计等待"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "KV 紧张、并发背景流",
+                    "100",
+                    "45.82 ms",
+                    "24.13 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "KV 充足",
+                    "4",
+                    "22.91 ms",
+                    "23.63 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "预计返回次序反转",
+                    "4",
+                    "44.86 ms",
+                    "66.99 ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "主对照为单副本 2×RTX 3090 Ti、Qwen3-0.6B FP16、vLLM 0.34.0 TP2、本进程流式 HTTP、无公网或真实网关。续轮平均复用输入 2,558→4,128 token；无关短请求 p99 为 95.12→95.19 ms。小规模控制组没有复现主实验完整的并发背景。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "猜错、容量宽裕，都可能没有收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "估时错误组和宽裕容量组都只有 4 对；不能据此估算成功概率。背景短流 P99 基本持平仅为主实验结果，不证明生产隔离。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "主机预取减少的是需求读取，不等于直接在 GPU 保留同一前缀。不要把两组延迟叠加。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "发布验收先找会话续轮，不只看在途",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先在隔离副本复现长前缀、工具等待和短流背景，记录计划与实际到达及真实 Worker 命中。未确认续轮到达或 Worker 身份之前，不主张扩大保留。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "上线前：先对照无估计、估准和晚返",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "三组在同负载下比较",
+              "columns": [
+                "组别",
+                "变动项"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "无估计",
+                    "只报告等待"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "估准",
+                    "按真实顺序提供时长"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "误估或晚返",
+                    "反转顺序或越过窗口"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定模型、模板、同一到达计划、前缀长度与短请求背景流。三组分别是不报估计、估计命中、实际晚返或次序反转。按会话记录 Worker 实际复用 token、客户端首个有效内容 p95、正常结束且在 SLO 内的请求数；独立看背景短请求。续轮样本不足就标「续轮未验证」。若收益靠挤压背景流或错估后尾延迟明显失守，回退到不报估计。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "不要混用两个 DeepSeek 证据：#6448 是未注明 1214 的 V4.1 Flash 单机 8×H200、1P TP4 + 1D TP4 多组 KV 交接；#6499 登记了 1214 并验证模板处理，但明确没有验证该 checkpoint 的 GPU 加载与端到端生成。都不能替代 H20、昇腾或真实网关路径的验收。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "收益要落到回复与背景隔离",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "不以命中率替代用户结果",
+              "columns": [
+                "证据",
+                "门槛"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Worker 复用",
+                    "续轮实际 reused tokens 可归因"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "用户侧",
+                    "首个有效输出与完整达标完成同时检查"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "背景短流",
+                    "固定到达率和混合负载，单看短流尾延迟与完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "验证边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "2×3090 Ti 的单副本作者实验，不能外推 H20、910、真实网关或跨机共享缓存。样本不足时标为续轮未验证。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "evoserve-h20-restart-slo-rsi",
     "kind": "analysis",
     "title": "推理 RSI｜EvoServe：H20 饱和吞吐涨 19.2%，为什么还不能放量？",
