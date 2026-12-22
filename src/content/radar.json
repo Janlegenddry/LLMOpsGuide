@@ -1,6 +1,499 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-v1-0-1-release",
+    "kind": "release",
+    "title": "SGLang v1.0.1：默认值变了，P/D 传输真的会换网卡吗？",
+    "summary": "正式版升级到 CUDA 13.4/PyTorch 2.15；TENT 最近网卡策略与构建依赖存在版本边界，Hopper AllReduce Fusion 和路由重试默认值也变化。拆解实际运行路径与验收。",
+    "publishedAt": "2026-12-22",
+    "reviewedAt": "2026-12-22",
+    "topics": [
+      "SGLang",
+      "GPU 通信",
+      "PD 分离",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang v1.0.1 正式发布",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "v1.0.1 TENT Transfer Engine 适配器",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/distributed/device_communicators/tent_transfer_engine.py",
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "v1.0.1 NVIDIA Dockerfile",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.1/docker/Dockerfile",
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "PR #52946 TENT 最近网卡策略",
+        "url": "https://github.com/sgl-project/sglang/pull/52946",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 贡献者",
+          "status": "attributed",
+          "note": "已读配置变更、单机 H20 微基准及 P/D 服务对照；作者测试，不代表独立验证。"
+        },
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "PR #51146 Hopper AllReduce Fusion",
+        "url": "https://github.com/sgl-project/sglang/pull/51146",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 贡献者",
+          "status": "attributed",
+          "note": "已核对作者的 H200 MoE serving 对照与开关变更；非 H20 实测。"
+        },
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "PR #55696 sgl-router 默认重试",
+        "url": "https://github.com/sgl-project/sglang/pull/55696",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 贡献者",
+          "status": "attributed",
+          "note": "已核对作者对重试条件、目标选择及 deadline 约束的说明；不代表其他网关。"
+        },
+        "accessedAt": "2026-12-22"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "GitHub 在北京时间 12 月 22 日 13:08 发布 v1.0.1，构建配方更新 CUDA 与 PyTorch。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "若制品采用标签默认 Mooncake 0.3.14 且加载对应旧 TENT，新的最近网卡配置字段不会改变选路。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "实际镜像 digest、加载库、跨节点端口选择、H20 业务 SLO 未独立验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "实际生效的是 TENT RDMA、经典 Mooncake TE，还是其他后端？",
+      "在相同支持库和拓扑上只改变策略，物理端口、PFC 与交接时延是否一致变化？",
+      "升级后的流式完成率、每原始请求尝试次数和冷副本行为是否达标？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "核对 2026-12-22 GitHub 正式发布、v1.0.1 固定标签源码与 PR 作者报告。只做公开资料分析，没有拉取完整镜像或在任何 GPU、生产环境执行实验。不把源码配方当已验证的仓库制品，也不以 H200、单节点 H20 结果外推其他拓扑。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：确认运行时，不要只确认版本号",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "SGLang v1.0.1 正式发布页对应提交 48602b7。相对 v1.0.0，NVIDIA 安装依赖、部分通信默认值和路由默认行为均发生变化，另有新增模型与缓存、投机解码支持。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最值得先辨清的不是哪个 PR 带来多少性能收益，而是配置字段有没有被实际加载的库解释。TENT 最近 NIC 策略是一个清晰的例子：默认 Dockerfile 的 Mooncake 版本与新字段的支持边界不一致，因此采用该配方的制品可能出现日志中配置为真、实际选路不变的情况。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么 P/D 的网卡选择与集体通信不是同一问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "P 将请求的 KV 状态传给 D，数据走哪个传输后端和网卡影响交接等待。TP 内 AllReduce 或 PP 阶段的激活传输是另外的路径。排查 TTFT 变长时，先把 P 计算、传输等待、D 排队和首个有效输出分开；不能因为同一台机器看到网络告警，就把全部延迟归因于同一条链路。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "标签中的 TENT 配置默认限制 RDMA 候选到最近层级，允许以显式配置覆盖；这项改变仅属于 TENT，未启用此后端的部署并不受该字段控制。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "从配置产生到实际物理端口的两条路径",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一开关的两条证据链",
+              "caption": "原创机制示意，非实测。对同一 opt-in TENT RDMA 路径，配置层出现新字段，不代表实际加载库已经支持。未启用 TENT 的服务不走这两条路径。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "cfg-old",
+                  "label": "v1.0.1 配置",
+                  "detail": "生成最近 NIC 层策略字段；开关为真。",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "old-lib",
+                  "label": "旧 TENT 读取",
+                  "detail": "如果实际加载的是不识别该字段的版本，字段不改变选卡逻辑。",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "cfg-new",
+                  "label": "相同配置",
+                  "detail": "仍以同一个策略字段为输入。",
+                  "column": 0,
+                  "row": 1
+                },
+                {
+                  "id": "new-lib",
+                  "label": "新版 TENT 读取",
+                  "detail": "具备支持的版本可缩小候选 NIC 范围；实际端口与链路还需观测。",
+                  "column": 1,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "cfg-old",
+                  "to": "old-lib",
+                  "label": "字段存在但库不支持"
+                },
+                {
+                  "from": "cfg-new",
+                  "to": "new-lib",
+                  "label": "字段被解释后再选路"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "旧库：配置未必产生行为",
+                    "tone": "control",
+                    "nodeIds": [
+                      "cfg-old",
+                      "old-lib"
+                    ]
+                  },
+                  {
+                    "title": "新库：仍要观察物理路径",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "cfg-new",
+                      "new-lib"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "固定标签适配器在 RDMA 路径写入 closest_tier_only；导入逻辑可能选择独立 TENT 模块或 Mooncake 包内绑定。构建文件默认安装 CUDA 13 对应的 Mooncake 0.3.14。代码注释明确旧构建会忽略该字段；因此不能凭 JSON、环境变量或 Python 包版本一个证据，直接宣布已经改变 RDMA 选路。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "SRE 需要三层证据：制品实际包含什么、进程解析并加载什么、传输双方最终绑定哪个设备与 rail。第一层可由 digest 和构建清单证明，第二层由进程模块路径及版本证明，第三层需用同一次传输的端点与计数对齐。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "新默认项与作者数据各自回答什么问题",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "发布证据与实验数据",
+              "columns": [
+                "公开证据",
+                "已确认或作者观测",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正式版本",
+                    "PyTorch 2.15 / CUDA 13.4；新镜像仓库布局",
+                    "不能以本地老镜像标签代替新制品"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "固定标签依赖",
+                    "Dockerfile 默认 CUDA 13.4.1 与 Mooncake 0.3.14",
+                    "构建参数可覆盖；未验证实际 registry 镜像"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20 单节点 3:1 RDMA 写入；round-robin",
+                    "策略关→开：PFC 161667→0；总带宽 52.4→48.7 GB/s；P99 范围 258–2913→546–553 μs",
+                    "8×H20、四张 400G CX7 RoCE、Mooncake main；不是旧库的成绩"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "同节点 4P4D Qwen3-32B",
+                    "c8 TTFT 中位 9020→9034 ms；PFC 均为 0",
+                    "已有近端网卡配对，禁用 NVLink；无跨节点结果"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "Hopper Fusion",
+                    "H200 DeepSeek-V3.1 TP8 c64：Fusion 开/关分别 2466.5 / 2686.1 tok/s",
+                    "不同模型、卡与负载不能直接外推"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "sgl-router 默认重试",
+                    "总尝试数默认变为 2（首尝试加一次重试）",
+                    "尚未向客户端发出响应才具备重试条件；不是断流恢复"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "更均衡不代表总带宽与服务延迟都改善",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "单节点 round-robin 微基准中，最慢的 initiator 明显改善但原先最快的 initiator 变慢，总带宽也下降。故可解释为尾部与公平性的取舍，而非无条件提速。实际 P/D 配对本来走近端 NIC 时，微基准的改善可能不会在 TTFT 体现。铁路式多机网络还要考虑发送与接收 NIC 是否跨 rail；作者未测多节点，保留原有策略的对照很重要。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "Hopper Fusion 默认关闭不是要求所有 H20 工作负载立即禁用融合。要固定模型、并行切分、采样与实际到达率，再在同版制品上对比实际 collective 路径。路由多一次尝试的取舍是可屏蔽首响应前的部分错误，却可能拉高下游工作量；已开始输出的流不是该重试功能可以续跑的对象。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "升级排查：先明确到底影响了哪一层",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果升级后发现 P/D 交接指标不变，第一步确认是否实际走 TENT RDMA，以及支持字段的绑定是否加载，而不是直接判定优化没有效果。若 NIC 映射不变但 TTFT 劣化，排查 CUDA/编译产物、冷副本真实首请求、缓存状态和调度分布，避免在不同版本之间只改一个表面开关却同时改变编译栈。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                5
+              ],
+              "text": "若使用 sgl-router，重新检查网关外层重试预算。PR 作者说明，允许重试的失败发生于客户端尚未收到响应之前，重试使用未尝试的 Worker 并继承原始截止时间。对照原始客户端请求 ID 与 Worker attempt ID，不能以客户端成功率上升就宣布后端稳定性改善。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "发布笔记还列出 PD 后端/控制面版本协商、元数据布局不匹配拒绝、取消通知及迟到 abort 处理等变化。这里仅将它们列为滚动升级及故障窗口验证项，不声称各功能可覆盖所有后端或证明混部升级安全。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离环境验证矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待执行；固定目标模型、TP/PP、P/D 配对、流量到达分布和卡型",
+              "columns": [
+                "试验对象",
+                "对照设计",
+                "必需证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "制品身份",
+                    "旧版与新版逐个冷副本",
+                    "image digest、SGLang commit、依赖锁、实际加载 TENT/通信库、第一条有效完整响应"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "策略负对照",
+                    "不支持字段的旧 TENT；同设置开/关",
+                    "字段变化不等于路径变化；不得将不支持的组算作算法失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "策略正对照",
+                    "同一支持库，切同一字段；单机与多机分组",
+                    "P/D 发送和接收 NIC/rail、PFC/CNP、聚合与每发起端带宽、KV 交接尾延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Hopper 融合",
+                    "同制品默认与显式融合；其他设置保持一致",
+                    "实际 collective backend、p95 TPOT、合格吞吐、数值和终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "路由重试",
+                    "模拟首响应前失败与流中故障，分别与单尝试对照",
+                    "原始请求/attempt、deadline、健康流量完成和旧流终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收标准：配置、传输、业务各自有证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "指标与判据（事先定义目标；非实测）",
+              "columns": [
+                "指标",
+                "统计范围",
+                "决策"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实后端与 NIC",
+                    "同一端到端请求的每次传输端点",
+                    "无法观测或不是 TENT RDMA：不把结果归于最近网卡策略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "PFC/CNP 与 KV 等待",
+                    "故障和峰值窗口逐端口、逐 P/D 分组",
+                    "改善拥塞仍要验证有效吞吐和交接尾延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "冷副本与终态",
+                    "真实请求到首个有效输出、完整合法终态",
+                    "Ready 不替代端到端判定；超时和未发送分开记"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "完成 SLO 和重试放大",
+                    "原始请求计成功分母，Worker attempts 单独计数",
+                    "合格完成率不退化、健康组不过载；必要时保留旧制品回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "还不能下什么结论",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "官方镜像 digest 与所装/所载入的 TENT 仍需核对，跨节点及 rail-only 环境未有本文匹配的独立结果。H20 的升级效果、其他国产卡的支持以及自研网关实际是否使用同一重试路径均未验证。不能据本文直接上线新配置；若核验无法确定有效后端或业务结果，保留旧制品并继续验证。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-ling-dspark-cold-first-response",
     "kind": "analysis",
     "title": "Ling-3.2-flash 投机解码：先验冷副本，再看暖态吞吐",
