@@ -2164,6 +2164,372 @@
   },
   {
     "schemaVersion": 1,
+    "id": "vllm-ascend-pd-colocation-fallback",
+    "kind": "analysis",
+    "title": "P/D 分离坏了一半，剩下的一半能否独立服务？",
+    "summary": "拆解 vLLM Ascend 的 2027 Q2 P/D 同置降级草案：新请求可用、旧流保护、容量与回切需要不同证据。",
+    "publishedAt": "2026-12-16",
+    "reviewedAt": "2026-12-22",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "PD 分离",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM Ascend 路线图草案 #26546",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/26546",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend GitHub 社区",
+          "status": "attributed",
+          "note": "核对路线图草案 PD 与 RAS 小节；Q1 条目与 Q2 降级展望不同，未验证实现。"
+        },
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "vLLM Ascend · 官方发布清单",
+        "url": "https://github.com/vllm-project/vllm-ascend/releases",
+        "accessedAt": "2026-12-22"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "据路线图作者，同置降级列在路线图草案的 Q2 展望，并非 Q1 已交付功能。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "具体版本、硬件、在途请求保护、切换和回切时限均待证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "P 丢失与 D 丢失时，各有什么资源约束？",
+      "故障前已首发的流是否完整结束？",
+      "降级是否拖慢本来健康的请求？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-22 核对公开路线图和发布页。本文是推理服务机制分析与待执行的隔离验收设计，不是功能交付记录或生产回归。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：把恢复新请求和保护已开始的流分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "vLLM Ascend 把 P 或 D 故障后由存活侧承担两个阶段列入 2027 Q2 展望。Q1 列出的通信稳定性改进和 A5 镜像恢复是另外的工作。不要按 Q1 已交付能力排上线。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这项设计真正有价值的场景是：半边仍有算力，但现有路径无法完整生成。规划时以故障窗口里按时合法完成的新请求为第一指标，旧流是否保住另行验收。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么存活一半不代表服务可用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "分离部署把生成首 token 前的计算和后续逐 token 解码分给不同实例。P 侧无可用实例时，新的长 prompt 无人处理；D 侧无可用实例时，已算出的 KV 也不等于有地方完成生成。对照固定同置池可以区分『剩余算力利用』和『本来就留了另一套服务』。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "正常跨池交接，降级则让同一侧完整处理",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "正常路径与拟议降级路径",
+              "caption": "原创机制示意，非实测、不表示已实现。下路只画新请求；故障前已开始的流没有画成可迁移。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "P 池",
+                  "detail": "处理 prompt，生成供 D 使用的 KV。",
+                  "column": 0,
+                  "row": 0
+                },
+                {
+                  "id": "d",
+                  "label": "D 池",
+                  "detail": "接收 KV 后解码；P 与 D 的容量分别配置。",
+                  "column": 1,
+                  "row": 0
+                },
+                {
+                  "id": "detect",
+                  "label": "识别一侧异常",
+                  "detail": "拟议入口排除故障路径；判定条件与控制组件尚未在草案中给出。",
+                  "column": 0,
+                  "row": 1
+                },
+                {
+                  "id": "survive",
+                  "label": "存活侧执行 P+D",
+                  "detail": "拟议将新请求引到能完成两个阶段的存活侧。是否复用旧 KV、是否重新初始化均待验证。",
+                  "column": 1,
+                  "row": 1
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "d",
+                  "label": "跨池交接 KV"
+                },
+                {
+                  "from": "detect",
+                  "to": "survive",
+                  "label": "新请求改路"
+                }
+              ],
+              "presentation": {
+                "kind": "paths",
+                "panels": [
+                  {
+                    "title": "正常分离",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "p",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "拟议降级",
+                    "tone": "control",
+                    "nodeIds": [
+                      "detect",
+                      "survive"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "P 存活与 D 存活不对称。让 D 去算长输入，会与原有 Decode 竞争；让 P 接管 Decode，则要验证显存余量、序列容量和逐 token 时延。草案没有给出切换实现、状态转移或进行中的流如何恢复，图中也不假设这些能力。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "哪些是公开计划，哪些还不是证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "路线图证据与边界",
+              "columns": [
+                "事项",
+                "能确认",
+                "不能据此确认"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Q1 通信与恢复",
+                    "列出通信稳定性改进和 A5 镜像恢复",
+                    "这两者具备 P/D 同置降级语义"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Q2 RAS 展望",
+                    "提议在一侧故障或过载时由另一侧同置分担",
+                    "开关、支持矩阵、故障与恢复时限"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "正式交付",
+                    "应逐标签核对制品与说明",
+                    "路线图条目不能代替目标卡实测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "降级不是无限接管",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "切换快但无接入预算，会把失败从一个池转移到另一个池。降级路由可先保护核心流量，再比较拒绝一部分流量和排队至超时哪种损失更小。过载与失联不能共用一个恢复结论：前者还能分担，后者缺失的状态可能无法找回。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "按三个群体记录故障影响",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "同一时间窗口拆看旧流、故障后新进请求，以及本应不受影响的旁路流量。旧流记录是否已输出可见内容、是否合法结束和客户端是否重试；新流记录入口所选路径、首内容与终态。对已经向外部工具确认执行的请求，不把重试当成通用续跑方案。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小隔离验证矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待执行：同模型、相同实际到达率及输入输出分布",
+              "columns": [
+                "场景",
+                "对照",
+                "主要证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P 不可用",
+                    "不切换、拟议切换、已有固定同置池",
+                    "新请求能否完成；D 原有流是否被长输入挤压"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D 不可用",
+                    "保持同样到达率，单独演练",
+                    "新请求是否由 P 完整执行；旧流是否可恢复单列"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "一侧持续饱和",
+                    "基线与同置；保持旁路负载",
+                    "降级队列、拒绝率、旁路请求按时完成率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "原池恢复",
+                    "保持同置与分批回切",
+                    "冷启动抖动、反复切换、旧流是否排空"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收以客户端和恢复窗口为准",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收前先写清分母和门槛",
+              "columns": [
+                "指标",
+                "口径",
+                "判定原则"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "新请求按时完成率",
+                    "合法终态且在时限内 / 故障窗口全部原始新请求",
+                    "限流和超时不从分母消失；重试不重复计成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "旧流中断率",
+                    "没有合法终态的旧流 / 故障时在途流",
+                    "不能用后续请求成功掩盖旧流中断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "旁路影响",
+                    "健康群体完成率与 p95 首段有效内容时间",
+                    "与同负载对照；越界先止损"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "恢复与回切",
+                    "从故障开始到连续达标；从回切到基线稳定",
+                    "单次 HTTP 200 或首 token 不算恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "还缺哪些证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "等待实现、固定发行制品、支持的昇腾代际、共置角色权重/KV 前提和独立实验。没有在途状态契约时，只能验证新请求路径；没有等负载对照时，不把 TTFT 或故障窗口变化归因给降级本身。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-allreduce-rank-wait-diagnosis",
     "kind": "analysis",
     "title": "All-Reduce 看起来很慢，先查谁迟到：vLLM 推理 Trace 的归因方法",
