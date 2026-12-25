@@ -47,6 +47,7 @@ for (const record of records) {
   assert.equal((html.match(/data-report-figure="(?:diagram|bars)"/g) || []).length, expectedFigures, `${record.id} figure count mismatch`);
   assert.equal((html.match(/data-mechanism-replay(?:\s|>)/g)||[]).length,expectedPlayers,`${record.id} missing mechanism player`);
   assert.equal((html.match(/data-relation(?:\s|>)/g)||[]).length,expectedRelations,`${record.id} lost original graph relations`);
+  assert.equal((html.match(/data-flow-edge="\d+"/g)||[]).length,expectedRelations,`${record.id} missing animation graph edge`);
   relationPlayers+=expectedPlayers;relations+=expectedRelations;
   const experiment=record.report.sections.find(s=>s.id==='experiments')?.blocks.find(b=>b.type==='table');
   if(experiment){assert.ok(html.includes('data-experiment-picker'),`${record.id} missing experiment selection`);assert.equal((html.match(/data-experiment-row="\d+"/g)||[]).length, experiment.rows.length);experimentPickers++;}

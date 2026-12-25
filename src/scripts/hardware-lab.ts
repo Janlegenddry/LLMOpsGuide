@@ -21,6 +21,8 @@ export function initHardwareLabs() {
     let engine: HardwareScene | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let visible = false;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    playing = !reduced.matches;
     function stop() { playing = false; clearTimeout(timer); if (engine) engine.playing = false; }
     function showPart(id: string, pause = true) {
       const part = parts.find(p => p.id === id);
@@ -60,8 +62,8 @@ export function initHardwareLabs() {
     }
     function schedule() {
       clearTimeout(timer);
-      if (!playing) return;
-      timer = setTimeout(() => { index++; if (index >= steps.length - 1) { index = steps.length - 1; stop(); } render(); schedule(); }, 7000 / Number(speed.value));
+      if (!playing || !visible || document.hidden) return;
+      timer = setTimeout(() => { index = index < steps.length-1 ? index+1 : 0; render(); schedule(); }, (index === steps.length-1 ? 2200 : 2200) / Number(speed.value));
     }
     function seek(next: number) { stop(); index = Math.max(0, Math.min(steps.length - 1, next)); render(); }
     async function start() {
@@ -73,7 +75,7 @@ export function initHardwareLabs() {
         engine = new HardwareScene(el("canvas"), mode, id => showPart(id));
         if (isCard) engine.buildCard(card); else engine.buildRFork();
         engine.visible = visible; engine.showLabels(el<HTMLInputElement>("labels").checked);
-        el("load").hidden = true; root.dataset.webgl = "ready"; render();
+        el("load").hidden = true; root.dataset.webgl = "ready"; render(); schedule();
       } catch (error) {
         engine?.dispose(); engine = undefined;
         root.dataset.webgl = "unavailable"; text("start", "重试 3D");
@@ -117,10 +119,12 @@ export function initHardwareLabs() {
     const observer = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
       if (engine) engine.visible = visible;
-      if (visible) void start(); else { stop(); updatePlayback(); }
+      if (engine) engine.playing = playing && visible && !document.hidden;
+      if (visible && !reduced.matches) void start(); schedule();
     }, { threshold: 0 });
-    observer.observe(root);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); updatePlayback(); } });
+    observer.observe(root.querySelector(".hardware-visual") || root);
+    document.addEventListener("visibilitychange", () => { if(engine)engine.playing=playing && visible && !document.hidden; schedule(); });
+    reduced.addEventListener("change",()=>{if(reduced.matches){stop();updatePlayback();}schedule();});
     window.addEventListener("pagehide", event => {
       stop(); updatePlayback();
       if (!event.persisted) { disposed = true; observer.disconnect(); engine?.dispose(); }

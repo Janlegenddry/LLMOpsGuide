@@ -1,0 +1,22 @@
+---
+import type { ReportBars } from '../radar';
+const {chart}=Astro.props as {chart:ReportBars};
+const ratio=chart.layout==='token-cost';
+const rank=chart.layout==='rank-timeline';
+const series=chart.series.map(s=>({label:s.label,value:ratio?s.segments[0].value/s.deliveredTokens!:s.segments.reduce((a,b)=>a+b.value,0),segments:s.segments,rankTimes:s.rankTimes,deliveredTokens:s.deliveredTokens}));
+const max=Math.max(...series.map(s=>s.value));
+const number=(n:number)=>Number(n.toPrecision(5)).toString();
+---
+<div class="chart-motion" data-chart-motion data-chart-kind={rank?'rank':ratio?'cost':'comparison'} data-chart-max={max} data-chart-unit={chart.unit}>
+  <header><strong>{rank?'随时间游标观察各 rank 的计算、等待与通信':ratio?'逐轮提交数变化，单位有效 token 成本怎样变化？':'依次呈现原文测量值，比较同一尺度'}</strong><span>{rank?'教学时间尺；原算例非 GPU 实测':ratio?'完整轮次 / 已提交 token；教学数值非实测':'按原数据动效呈现，不把比较顺序当时间'}</span></header>
+  <div class="chart-motion-controls" data-chart-controls hidden><button data-chart-play type="button">暂停</button><button data-chart-reset type="button">重播</button><label>回放进度<input type="range" min="0" max="1000" value="0" data-chart-seek aria-label="回放数据图进度"/></label><output data-chart-time></output></div>
+  <div class="chart-motion-body" data-chart-body>
+    {rank?series.map((s,i)=><section class="chart-rank-group" data-chart-series={i} data-calc={s.segments[0].value} data-comm={s.segments[1].value}>
+      <div class="chart-rank-title"><b>{s.label}</b><span>总关键路径 <b data-chart-total>{number(s.value)}</b> {chart.unit}</span></div>
+      {s.rankTimes!.map((v,j)=><div class="chart-rank-row" data-chart-rank-time={v}><span>r{j}</span><div class="chart-rank-track"><i class="chart-compute" data-chart-rank-fill="calc" style={`width:${v/max*100}%`}/><i class="chart-wait" data-chart-rank-fill="wait" style={`left:${v/max*100}%;width:${(s.segments[0].value-v)/max*100}%`}/><i class="chart-comm" data-chart-rank-fill="comm" style={`left:${s.segments[0].value/max*100}%;width:${s.segments[1].value/max*100}%`}/><i class="chart-cursor" data-chart-cursor style="left:100%"/></div><span data-chart-rank-state>计算 {v}{chart.unit} / 等待 {s.segments[0].value-v}{chart.unit}</span></div>)}
+    </section>):series.map((s,i)=><div class="chart-motion-row" data-chart-series={i} data-chart-value={s.value} data-chart-label={s.label} data-chart-tokens={s.deliveredTokens||0} data-chart-wall={s.segments[0].value}><span>{s.label}</span><div class="chart-motion-track"><i data-chart-bar style={`width:${s.value/max*100}%`}/></div><strong data-chart-value-text>{number(s.value)} {chart.unit}{ratio?'/token':''}</strong>{ratio&&<div class="chart-motion-tokens" data-chart-token-strip>{Array.from({length:s.deliveredTokens!},(_,j)=><i data-chart-token={j}>token {j+1}</i>)}<span>{s.segments[0].value} {chart.unit} ÷ {s.deliveredTokens} token</span></div>}</div>)}
+  </div><p class="chart-motion-status" data-chart-status>{rank?'固定原算例：同步由最慢 rank 决定，通信在其后开始；不含重叠。':'原作者数据或教学算例的终值，下方保留原完整图。'}</p>
+</div>
+<script>
+import {mountChartMotion} from '../scripts/chart-motion';document.querySelectorAll<HTMLElement>('[data-chart-motion]').forEach(mountChartMotion);
+</script>

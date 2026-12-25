@@ -18,6 +18,8 @@ export function initAdvancedInferenceLab() {
   let playing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  playing = !reduced.matches;
+  let visible = false;
   function stop() { playing = false; clearTimeout(timer); }
   function render() {
     const frame = frames[index];
@@ -59,8 +61,8 @@ export function initAdvancedInferenceLab() {
   }
   function schedule() {
     clearTimeout(timer);
-    if (!playing) return;
-    timer = setTimeout(() => { if (index < frames.length - 1) index++; if (index === frames.length - 1) stop(); render(); schedule(); }, 6000 / Number(speed.value));
+    if (!playing || !visible || document.hidden) return;
+    timer = setTimeout(() => { index = index < frames.length - 1 ? index + 1 : 0; render(); schedule(); }, (index === frames.length - 1 ? 2200 : 2100) / Number(speed.value));
   }
   function seek(next: number) { stop(); index = Math.max(0, Math.min(frames.length - 1, next)); render(); }
   function rebuild() { frames = buildAdvancedTrace(mode, scenario.value, prompt); seek(0); }
@@ -78,7 +80,10 @@ export function initAdvancedInferenceLab() {
   progress.addEventListener("input", () => seek(Number(progress.value)));
   speed.addEventListener("change", schedule);
   document.addEventListener("inference-prompt-loaded", event => { prompt = (event as CustomEvent<string>).detail; rebuild(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); render(); } });
+  const observer = new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;schedule();},{threshold:.16});
+  observer.observe(root.querySelector(".advanced-workbench") || root);
+  document.addEventListener("visibilitychange", schedule);
+  reduced.addEventListener("change",()=>{if(reduced.matches){stop();render();}schedule();});
   window.addEventListener("pagehide", stop);
   render();
 }

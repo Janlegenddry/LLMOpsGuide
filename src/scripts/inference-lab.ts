@@ -15,6 +15,8 @@ export function initInferenceLab() {
   let playing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  playing = !reduced.matches;
+  let visible = false;
   const wide = matchMedia("(min-width: 40rem)");
   const map = root.querySelector<HTMLDetailsElement>(".lab-map")!;
   map.open = wide.matches;
@@ -171,12 +173,11 @@ export function initInferenceLab() {
   function stop() { clearTimeout(timer); playing = false; }
   function schedule() {
     clearTimeout(timer);
-    if (!playing) return;
+    if (!playing || !visible || document.hidden) return;
     timer = setTimeout(() => {
-      if (index < frames.length - 1) index++;
-      if (index === frames.length - 1) stop();
+      index = index < frames.length - 1 ? index + 1 : 0;
       render(); schedule();
-    }, 4500 / Number(speed.value));
+    }, (index === frames.length - 1 ? 2200 : 1750) / Number(speed.value));
   }
   function seek(next: number) { stop(); index = Math.max(0, Math.min(next, frames.length - 1)); render(); }
   play.addEventListener("click", () => {
@@ -211,7 +212,10 @@ export function initInferenceLab() {
       if (!wide.matches) map.open = false;
     }
   }));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); render(); } });
+  const observer = new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;schedule();},{threshold:.16});
+  observer.observe(root.querySelector(".lab-workbench") || root);
+  document.addEventListener("visibilitychange", schedule);
+  reduced.addEventListener("change",()=>{if(reduced.matches){stop();render();}schedule();});
   window.addEventListener("pagehide", stop);
   render();
 }

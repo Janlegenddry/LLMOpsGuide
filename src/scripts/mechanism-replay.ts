@@ -1,38 +1,35 @@
-// A relationship reader, not an inferred execution trace. Each edge is independent.
-export function mountMechanismReplay(root: HTMLElement) {
-  if (root.dataset.ready) return;
-  const entries = Array.from(root.querySelectorAll<HTMLElement>('[data-relation]')).map(el => el.dataset);
-  if (!entries.length) return;
-  const select = root.querySelector<HTMLSelectElement>('[data-replay-select]')!;
-  const toggle = root.querySelector<HTMLButtonElement>('[data-replay-toggle]')!;
-  const reset = root.querySelector<HTMLButtonElement>('[data-replay-reset]')!;
-  const target = root.querySelector<HTMLElement>('[data-replay-target]')!;
-  const packet = root.querySelector<HTMLElement>('[data-replay-packet]')!;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let index=0, phase=0, playing=!reduced.matches, visible=false, last=0, frame=0, displayed=-1;
-  const cycle = root.querySelector<HTMLInputElement>('[data-replay-cycle]')!;
-  const put=(name: string, value: string | undefined)=>{root.querySelector<HTMLElement>(`[data-replay-${name}]`)!.textContent=value||'';};
-  function render() {
-    const e=entries[index];
-    if(displayed!==index){
-      put('from',e.from); put('from-detail',e.fromDetail); put('to',e.to); put('to-detail',e.toDetail); put('label',e.label);
-      put('count',`${index+1} / ${entries.length} 条关系`);displayed=index;
-    }
-    put('phase',phase>=.8?'关系已呈现':'沿图示关系阅读');
-    target.dataset.arrived=String(phase>=.8); packet.style.left=`${Math.min(phase/.8,1)*100}%`;
-    select.value=String(index); toggle.textContent=playing?'暂停':'继续播放'; toggle.setAttribute('aria-pressed',String(!playing));
-  }
-  function stopFrame(){if(frame) cancelAnimationFrame(frame);frame=0;last=0;}
-  function tick(now:number){frame=0;if(!playing||!visible||document.hidden){last=0;return;} if(last)phase+=(now-last)/2600;last=now;if(phase>=1){if(cycle.checked)index=(index+1)%entries.length;phase=0;}render();frame=requestAnimationFrame(tick);}
-  function sync(){stopFrame();if(playing&&visible&&!document.hidden)frame=requestAnimationFrame(tick);}
-  toggle.addEventListener('click',()=>{playing=!playing;render();sync();});
-  reset.addEventListener('click',()=>{phase=0;playing=true;render();sync();});
-  select.addEventListener('change',()=>{index=Number(select.value);phase=1;playing=false;render();sync();});
-  const observer = new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;sync();},{threshold:.12});
-  observer.observe(root.querySelector('[data-replay-live]')!);
-  document.addEventListener('visibilitychange',sync);
-  reduced.addEventListener('change',()=>{playing=!reduced.matches;if(!playing)phase=1;render();sync();});
-  if(reduced.matches)phase=1;
-  root.dataset.ready='true';root.querySelector<HTMLElement>('[data-replay-live]')!.hidden=false;
-  root.querySelector<HTMLDetailsElement>('[data-replay-static]')!.open=false;render();
+import { semanticKind } from '../lib/mechanism-animation';
+export function mountMechanismReplay(root:HTMLElement){
+ if(root.dataset.ready)return;
+ const q=<T extends Element=HTMLElement>(s:string)=>root.querySelector<T>(s)!;
+ const entries=Array.from(root.querySelectorAll<HTMLElement>('[data-relation]')).map(e=>e.dataset);
+ const scenes=Array.from(root.querySelectorAll<HTMLElement>('[data-flow-scene]')).map(e=>({edges:JSON.parse(e.dataset.sceneEdges!) as number[],description:e.dataset.sceneDescription!}));
+ if(!entries.length||!scenes.length)return;
+ const nodes=Array.from(root.querySelectorAll<SVGGElement>('[data-flow-node]')), edges=Array.from(root.querySelectorAll<SVGGElement>('[data-flow-edge]'));
+ const paths=edges.map(g=>g.querySelector<SVGPathElement>('[data-flow-progress]')!);
+ const packet=q<SVGGElement>('[data-flow-packet]'),select=q<HTMLSelectElement>('[data-replay-select]'),seek=q<HTMLInputElement>('[data-replay-seek]'),toggle=q<HTMLButtonElement>('[data-replay-toggle]');
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ let scene=0,position=0,hold=0,playing=!reduced.matches,visible=false,last=0,frame=0,current=-1,activeScene=-1;
+ const put=(name:string,value:string)=>{const el=q(`[data-replay-${name}]`);if(el.textContent!==value)el.textContent=value;};
+ function render(){const selected=scenes[scene],duration=selected.edges.length,step=Math.min(duration-1,Math.floor(position)),phase=position>=duration?1:position-step,edgeIndex=selected.edges[step],e=entries[edgeIndex],complete=position>=duration;const visited=new Set<string>();for(const i of selected.edges.slice(0,step)){visited.add(entries[i].sourceKey!);visited.add(entries[i].targetKey!);}if(phase>=.7)visited.add(e.targetKey!);
+  const inScene=new Set<string>(selected.edges.flatMap(i=>[entries[i].sourceKey!,entries[i].targetKey!]));
+  for(const n of nodes){const id=n.dataset.flowNode!;const state=(id===e.sourceKey&&phase<.72)||(id===e.targetKey&&phase>=.72)?'active':visited.has(id)?'seen':inScene.has(id)?'queued':'outside';if(n.dataset.state!==state){n.dataset.state=state;const t=n.querySelector('[data-flow-node-state]')!;t.textContent=state==='active'?'当前':state==='seen'?'已讲解':state==='outside'?'未选路径':'';}}
+  for(let i=0;i<edges.length;i++){const stepIndex=selected.edges.indexOf(i),status=stepIndex<0?'outside':stepIndex<step?'seen':stepIndex===step?'active':'queued';if(edges[i].dataset.state!==status)edges[i].dataset.state=status;const p=paths[i];const len=p.getTotalLength();p.setAttribute('stroke-dasharray',`${len} ${len}`);p.setAttribute('stroke-dashoffset',String(status==='seen'?0:status==='active'?len*(1-Math.min(1,phase/.72)):len));}
+  const path=paths[edgeIndex],l=path.getTotalLength(),p=path.getPointAtLength(l*Math.min(1,phase/.72));packet.setAttribute('transform',`translate(${p.x} ${p.y})`);packet.setAttribute('visibility',phase<.72?'visible':'hidden');const kind=semanticKind(e.label||'');packet.dataset.kind=kind==='kv'?'kv':kind==='control'?'control':kind==='token'?'token':'other';
+  if(current!==edgeIndex||activeScene!==scene){put('transfer',`${e.from} → ${e.to} · ${e.label}`);put('scenario',selected.description);select.value=String(scene);current=edgeIndex;activeScene=scene;}
+  put('detail',phase<.72?e.fromDetail||'':e.toDetail||'');put('step',complete?'本场景讲解结束':phase<.72?'数据 / 关系推进':'目标状态说明');put('count',`${step+1} / ${duration} 段`);put('mode',playing?'自动循环讲解':'已暂停');put('progress',`${Math.round(position/duration*100)}%`);seek.value=String(Math.round(position/duration*1000));toggle.textContent=playing?'暂停':'继续播放';toggle.setAttribute('aria-pressed',String(!playing));root.dataset.scene=String(scene);root.dataset.step=String(step);root.dataset.phase=phase<.72?'transit':'arrived';root.dataset.playing=String(playing);
+ }
+ function stopFrame(){if(frame)cancelAnimationFrame(frame);frame=0;last=0;}
+ function tick(now:number){frame=0;if(!playing||!visible||document.hidden){last=0;return;}if(last){const dt=Math.min(150,now-last),duration=scenes[scene].edges.length;if(position>=duration){hold+=dt;if(hold>=1500){position=0;hold=0;}}else position=Math.min(duration,position+dt/1550);}last=now;render();frame=requestAnimationFrame(tick);}
+ function sync(){stopFrame();if(playing&&visible&&!document.hidden)frame=requestAnimationFrame(tick);}
+ function jump(p:number){playing=false;hold=0;position=Math.max(0,Math.min(scenes[scene].edges.length,p));render();sync();}
+ select.addEventListener('change',()=>{scene=Number(select.value);hold=0;position=0;playing=false;render();sync();});
+ toggle.addEventListener('click',()=>{if(!playing&&position>=scenes[scene].edges.length){position=0;hold=0;}playing=!playing;render();sync();});
+ q('[data-replay-reset]').addEventListener('click',()=>{position=0;hold=0;playing=true;render();sync();});
+ q('[data-replay-prev]').addEventListener('click',()=>jump(Math.max(0,Math.ceil(position)-1)));
+ q('[data-replay-next]').addEventListener('click',()=>jump(Math.min(scenes[scene].edges.length,Math.floor(position)+1)));
+ seek.addEventListener('input',()=>jump(Number(seek.value)/1000*scenes[scene].edges.length));
+ root.dataset.ready='true';q('[data-replay-live]').removeAttribute('hidden');q('[data-replay-narration]').removeAttribute('hidden');q<HTMLDetailsElement>('[data-replay-static]').open=false;
+ if(reduced.matches)position=scenes[scene].edges.length;render();
+ const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting;sync();},{threshold:.18});io.observe(q('.animation-viewport'));document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',()=>{if(reduced.matches){playing=false;position=scenes[scene].edges.length;}render();sync();});
 }
