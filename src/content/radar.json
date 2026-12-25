@@ -1,6 +1,710 @@
 [
   {
     "schemaVersion": 1,
+    "id": "cloudflare-tepd-cache-first-serving",
+    "kind": "analysis",
+    "title": "TEPD 解耦的关键不是四个池：视觉计算前先确定 KV 是否可复用",
+    "summary": "Cloudflare 将文本渲染、视觉编码、Prefill 与 Decode 独立调度。本文从图像占位、缓存预测、GPU 数据交接与未调度请求的资源释放出发，建立判定收益和隔离故障的验证方法。",
+    "publishedAt": "2026-12-23",
+    "reviewedAt": "2026-12-25",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Cloudflare TEPD 生产案例",
+        "url": "https://blog.cloudflare.com/tepd-disaggregation",
+        "review": {
+          "category": "blog",
+          "publisher": "Cloudflare 工程团队",
+          "status": "attributed",
+          "note": "核对架构、缓存预测、EC buffer、分词与视觉实验、生产切换前后口径；作者报告，未独立复现。"
+        },
+        "publishedAt": "2026-12-23",
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "vLLM #62802：DeepSeek-V4.1 图像元数据路径",
+        "url": "https://github.com/vllm-project/vllm/pull/62802",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM PR 作者",
+          "status": "attributed",
+          "note": "核对合入状态、网格占位公式、GB200 对照和准确率口径；独立于 Cloudflare 全链路改造。"
+        },
+        "publishedAt": "2026-11-03",
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "vLLM #72012：未调度请求的 EC 接收槽释放",
+        "url": "https://github.com/vllm-project/vllm/pull/72012",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM PR 作者",
+          "status": "attributed",
+          "note": "核对作者故障现象、关联引用和传输 ID、CPU 回归测试及 12 月 17 日合入 main；不等于稳定标签已包含。"
+        },
+        "publishedAt": "2026-12-17",
+        "accessedAt": "2026-12-25"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "案例中的精确前缀路由与整图跳过编码解决的是不同工作量，缓存命中并不自动证明图像编码被跳过。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "#72012 作者修复的是已收到但尚未调度的 embedding 的所有权退场，并以传输标识区分迟到回报。",
+        "sourceIndices": [
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "SGLang 正式版本、H20/Ascend、冷图像长输出以及故障期完成率均需另验。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "缓存前缀可用性如何在实际 P 调度时确认？",
+      "E、P、D 三处取消是否在原始期限内正确回收资源？",
+      "新池的额外卡和 CPU 与真实有效完成数相比是否划算？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-25 查阅 Cloudflare 12 月 23 日工程博客及 vLLM #62802、#72012。下列数字仅为作者数据，机制图、成本式和故障矩阵为原创教学推导，未部署或复现。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "一、从分配算力到决定哪些工作不必执行",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "服务架构的价值不在角色数量，而在减少重复工作。对带长图片历史的请求，要先确定可复用的序列前缀，再决定是否使用视觉卡；否则即使语言模型没有重复 Prefill，视觉侧仍可能重新处理相同的内容。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对线上维护者，拆分还带来一个更深的要求：请求在逻辑上结束时，所有曾经为它预留的计算、缓存、接收缓冲和远端传输状态必须能够有证据地收敛。把优化成功定义为用户按时得到有效完整结果，而不是某个阶段变快。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "二、先区分三种对象，再讨论缓存",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "文字经模板和 tokenizer 得到离散 ID；视觉内容先预处理，再经视觉模型投影为语言模型可以消费的向量。KV 是语言模型在上下文上运行注意力后得到的逐层状态，不等于视觉向量。图像元数据、视觉 embedding 与 KV 因此各有独立有效性与寿命。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一个用户对同一图表连续提问时，公共前缀包含最初的图像及历史；如果其视觉区间已被完整覆盖，后续计算只需要新后缀。若变更模板、位置、图像哈希或者模型 revision，则表面相同的消息不必然具有相同缓存身份。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Cloudflare 的 P 侧原来也能通过共享 KV 复用前缀，但本地视觉缓存不保证落在同一实例。TEPD 的变更将精确路由所需信息移到调用视觉卡之前。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "三、把决策链和张量传输链分开",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "前缀资格判断与视觉任务分支",
+              "caption": "原创示意。控制信息与张量分开，缓存预测需在 P 端确认；不是拓扑等比例图或 RDMA 实测。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "router",
+                  "label": "入口协调",
+                  "detail": "解析请求、图片哈希与尺寸，选择目标时保留原始请求身份",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "render",
+                  "label": "CPU Render",
+                  "detail": "模板、token IDs、图像占位区间",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "lookup",
+                  "label": "KV Lookup",
+                  "detail": "本地与共享前缀预测，结合调度成本选择 P",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "encoder",
+                  "label": "Encoder",
+                  "detail": "仅对未被完整覆盖的图像计算 embedding",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "prefill",
+                  "label": "Prefill",
+                  "detail": "校验真实缓存与 embedding 交接，生成新 KV，交给 Decode",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "router",
+                  "to": "render",
+                  "label": "元数据与文本"
+                },
+                {
+                  "from": "render",
+                  "to": "lookup",
+                  "label": "精确序列及图像区间"
+                },
+                {
+                  "from": "lookup",
+                  "to": "prefill",
+                  "label": "可复用前缀与目标"
+                },
+                {
+                  "from": "lookup",
+                  "to": "encoder",
+                  "label": "未覆盖图像"
+                },
+                {
+                  "from": "encoder",
+                  "to": "prefill",
+                  "label": "EC / RDMA embedding"
+                }
+              ],
+              "presentation": {
+                "kind": "cache-routing",
+                "panels": [
+                  {
+                    "title": "构造身份",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "router",
+                      "render"
+                    ]
+                  },
+                  {
+                    "title": "按需工作",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "lookup",
+                      "encoder"
+                    ]
+                  },
+                  {
+                    "title": "计算边界",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "prefill"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "本例模型的视觉位置数可由网格决定。#62802 给出的计数式 n=h×(w+1)+2；代入 h=19、w=25 得 496。它的意义是无需先完成视觉计算才知道该区间长度，而非仅凭分辨率推断图像内容。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若预测前缀为 k 个 token，图像区间为 [a,b)（b 是末端后一位置），只有 b≤k 且缓存身份及实物确认有效时，才满足整图跳过条件。这是简化教学判断；页粒度、位置编码、模型架构、实际命中状态还要遵循引擎实现。对于同像素大小不同内容的图，绝不能共享仅以尺寸为键的缓存。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "EC 的大数据从 E 传 P，P/D 再交接 KV；路由器负责描述位置、分配目的地和追踪 transfer ID。缓存事件索引不是强一致锁，选择 P 时命中的前缀可能已被淘汰，因此要以 P 的实际命中作为最终证据。"
+            },
+            {
+              "type": "diagram",
+              "title": "未调度请求：接收完成不等于消费完成",
+              "caption": "原创生命周期示意，依据 #72012 设计。取消与迟到确认是分支；仍被其他请求使用的向量不可被提前释放。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "receive",
+                  "label": "收到 embedding",
+                  "detail": "E 发来的数据进入 P 接收缓冲",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "refs",
+                  "label": "登记引用",
+                  "detail": "追踪活请求对图像的需要",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "schedule",
+                  "label": "调度消费",
+                  "detail": "已调度项沿引擎常规释放链路",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cancel",
+                  "label": "未调度退出",
+                  "detail": "取消、断开或等其他图片超时",
+                  "column": 0,
+                  "row": 3,
+                  "tone": "danger"
+                },
+                {
+                  "id": "check",
+                  "label": "所有权判定",
+                  "detail": "没有其他活请求且引擎未分配该项",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "retire",
+                  "label": "释放接收槽",
+                  "detail": "Worker 检查对应 resident tensor 后退休",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "late",
+                  "label": "迟到消息",
+                  "detail": "按旧 transfer ID 处理",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "keep",
+                  "label": "保留共享项",
+                  "detail": "仍有活引用则留存",
+                  "column": 1,
+                  "row": 3,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "receive",
+                  "to": "refs",
+                  "label": "登记"
+                },
+                {
+                  "from": "refs",
+                  "to": "schedule",
+                  "label": "正常分支"
+                },
+                {
+                  "from": "refs",
+                  "to": "cancel",
+                  "label": "退出分支"
+                },
+                {
+                  "from": "cancel",
+                  "to": "check",
+                  "label": "解除本请求需求"
+                },
+                {
+                  "from": "check",
+                  "to": "retire",
+                  "label": "无其他拥有者"
+                },
+                {
+                  "from": "check",
+                  "to": "keep",
+                  "label": "仍被需要"
+                },
+                {
+                  "from": "late",
+                  "to": "check",
+                  "label": "不可把旧回报当新会话成功"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "请求与缓冲",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "receive",
+                      "refs",
+                      "schedule",
+                      "cancel"
+                    ]
+                  },
+                  {
+                    "title": "修复后的所有权判断",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "check",
+                      "retire",
+                      "late",
+                      "keep"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "四、把数据放回各自的实验里",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "可核对的作者结果；横跨不同测试不得组合乘算",
+              "columns": [
+                "证据",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Cloudflare 暖缓存 C32",
+                    "P90 TTFT 3.16→0.49 秒；单 GPU 请求吞吐 3.1×",
+                    "H200 P4/D8，额外 E4，短输出 8 tokens，非冷图像"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Cloudflare 生产切换",
+                    "P95 TTFT 10.31→4.96 秒；输入 tok/s +24.2%",
+                    "前后流量与资源规模变化，非严格归因实验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62802 元数据对照",
+                    "总 token/s 17645→19618；准确样本 318→317/512",
+                    "GB200、2E + TP2 PD，单次配对，不能证明质量等价"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "#72012 故障",
+                    "约 1.9 GB 保留超过 50 分钟",
+                    "作者复现；修复合入 main，CPU 模拟传输测试 43 通过、1 未选"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "统计口径尤其重要：作者短输出实验的基线和候选共享相近的 KV 命中水平，减少的工作在视觉编码等环节；不能把全链路吞吐收益解释成某个单算子的加速。生产对照也没有提供按原始请求期限统计的完整率和匹配的成本曲线。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "五、每次切出一个阶段都要算净收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "设计一个成本模型：每条请求在同一有效负载下的净节省 = 省去视觉编码的期望代价 + 更少前缀重算与排队的期望代价 − 新的跨服务序列化、查找、队列和传输代价。只有在同一请求分布、实际完成目标和资源总量下测量，才适合决定是否切分。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "文字短而且图像少时，T/E 单独部署可能让 CPU 网络和序列化开销相对突出；图像大且历史重复时则更有机会得到收益。长提示中远程 tokenizer 自身的 JSON 序列化可能支配延迟；因此不能只拿独立分词吞吐预测完整 API。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "L3 缓存的真实成本除了网络传输还有连接器触发、目标页分配、调度等待和完成通知。测一个 RDMA 带宽数值，只能约束其中一项。即使 L1 与 L3 都能避免重算，它们对请求关键路径的影响也可能不同。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "六、排查时先区分任务失败和资源未退场",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原创问题定位表：不是其他平台已发生的事故",
+              "columns": [
+                "现象",
+                "先检查",
+                "排除误判"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "图像请求逐渐超时但文本正常",
+                    "E/P 槽预留、已到 embedding、活引用、未调度终止",
+                    "GPU 总显存平稳不能证明缓冲区有空闲槽"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "路由预测命中但 P 需要重算或失败",
+                    "分块哈希、实际命中、淘汰时刻、重新请求 E",
+                    "查询结果不是页面所有权"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "L3 命中上升且 TTFT 变差",
+                    "调度步、等待加载、RDMA完成与 P 启动分开",
+                    "不能只看共享池耗时或命中率"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "重试成功率变高同时正常请求超时",
+                    "原始请求及 attempt 链，剩余期限，E/P/D 队列",
+                    "单次尝试成功不能代表准时完成"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "面对不同租户使用相同视觉资源，既要防泄漏又要防提前回收：前者消耗容量，后者可能让另一请求读取无效或错误的 embedding。建议以活引用和唯一传输标识追踪每个状态转移，不以请求个数倒推接收槽数量。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "七、从最小负载逐步建立因果关系",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "未执行的受控验证矩阵",
+              "columns": [
+                "组别",
+                "唯一变化与负对照",
+                "回读证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "纯文本",
+                    "同模型 PD 与 T 拆分；固定到达率和实际请求长度",
+                    "CPU 分词/序列化、每段等待、有效输出和总资源"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "热图像",
+                    "重复图+后续问题，固定 token IDs；增加一张新图",
+                    "真实连续 prefix 覆盖区间、实际编码数、正确图像回答"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "缓存过期",
+                    "查询完成后有意淘汰目标页；未淘汰对照",
+                    "是否补做 E，原始期限、尝试数和 P 重算量"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "取消/多图超时",
+                    "一张已推送另一张阻塞，调度前退出；共图活请求对照",
+                    "接收槽足够新请求使用、共享项正确、迟到报告不污染下一 attempt"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "压力与成本",
+                    "同等硬件档次固定可用卡预算与流量混合；冷暖分别重复",
+                    "完整率、总 GPU 秒、CPU 秒、各池容量、网络及 P99 延迟"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "需要在沙箱或测试集群进行，不在生产随机取消用户请求。单元测试可以证明引用状态机的部分性质，但需要实际 GPU / 传输后端测试验证 DMA 及缓冲区生命周期，再用代表性并发证明用户级影响。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "八、不要用某个组件的成功代表用户成功",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收账本（阈值由业务事先定义）",
+              "columns": [
+                "维度",
+                "记录口径",
+                "通过条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "完整与时限",
+                    "所有已计划逻辑请求、首次发送与终态时间，按原始 deadline",
+                    "返回合法有效结果，不把重试重复计数或 HTTP 200 当成功"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "前缀与视觉",
+                    "Worker 实际使用 token，图像区间覆盖，E 执行和跳过",
+                    "无错误跨图复用；仅实际覆盖的图跳过"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源回收",
+                    "每个 transfer ID、活引用、待回收、占用槽/容量及后续可分配性",
+                    "退出后的释放满足预算，仍被需要的对象保留"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "效率",
+                    "总 E/P/D 卡时、CPU 与网络费用；SLO 内完整请求",
+                    "成本/有效请求在匹配负载下下降，健康流量无明显劣化"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "用分池占用率定位瓶颈，用端到端完成率决定业务是否受益。两者不能互换。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "九、已知边界及后续核验",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "Cloudflare 博客确认其 vLLM 方案，并表示正在与 SGLang 团队协作推进；不能将其当作 SGLang 正式版本特性。#62802 与 #72012 记录的是各自已经合入的改动，安装镜像的提交包含性仍需确认。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "尚未在 H20、昇腾、复杂工具调用或长输出负载验证。同一架构的不同视觉处理器不一定能由图像头计算位置数；是否支持精确 metadata 路径应逐模型验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "有价值的后续研究不是再构造一层服务名字，而是在可复现的失败注入中确认缓存资格、跨组件传输、归还资源与用户结果四条证据链能否闭合。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "glm-5-4-loop-kv-ascend-admission",
     "kind": "analysis",
     "title": "GLM-5.4 Day-0：78 层权重、106 次层执行与双 KV Bank，如何判断部署可行",
@@ -112,46 +816,46 @@
       {
         "title": "官方 Block-128 FP8 文件树",
         "url": "https://huggingface.co/zai-org/GLM-5.4-FP8/tree/main",
-        "accessedAt": "2026-12-24",
         "review": {
           "category": "community",
           "publisher": "Z.ai 官方仓库",
           "status": "attributed",
           "note": "12 月 24 日 12:05 文件树可见，随后匿名 API 返回非 gated 且公开，142 个编号分片。"
-        }
+        },
+        "accessedAt": "2026-12-24"
       },
       {
         "title": "官方 FP8 配置",
         "url": "https://huggingface.co/zai-org/GLM-5.4-FP8/blob/main/config.json",
-        "accessedAt": "2026-12-24",
         "review": {
           "category": "community",
           "publisher": "Z.ai 官方仓库",
           "status": "attributed",
           "note": "实际下载配置，核对 FP8 E4M3、动态 activation、128×128 权重块；未运行。"
-        }
+        },
+        "accessedAt": "2026-12-24"
       },
       {
         "title": "官方 FP8 完整张量索引",
         "url": "https://huggingface.co/zai-org/GLM-5.4-FP8/resolve/main/model.safetensors.index.json",
-        "accessedAt": "2026-12-24",
         "review": {
           "category": "community",
           "publisher": "Z.ai 官方仓库",
           "status": "attributed",
           "note": "实际下载匿名公开索引，142 个分片、756928980676 字节；未下载实际权重。"
-        }
+        },
+        "accessedAt": "2026-12-24"
       },
       {
         "title": "三版同一许可：FP8 LICENSE",
         "url": "https://huggingface.co/zai-org/GLM-5.4-FP8/blob/main/LICENSE",
-        "accessedAt": "2026-12-24",
         "review": {
           "category": "community",
           "publisher": "Z.ai 官方仓库",
           "status": "attributed",
           "note": "下载三个仓库 LICENSE 并核对 SHA-256 完全一致；条款为 USD 1 billion 非 USD 10 billion。"
-        }
+        },
+        "accessedAt": "2026-12-24"
       }
     ],
     "claims": [
@@ -719,6 +1423,636 @@
                 "本次静态读取了配置和索引，没有读权重分片头部、运行硬件、验证任何现网配置；具体每卡 KV bytes/token 和最大上下文容量未知。",
                 "严禁把 A2 清盘配置直接运行到已有存储。"
               ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "hy41-flash-engram-dfly-state-gates",
+    "kind": "analysis",
+    "title": "Hy4.1 Flash：Engram 权重、DFly2.1 和续算状态要分开算",
+    "summary": "核对腾讯两份冻结权重索引和 SGLang Day-0 基准：一锚七候选不是七个成功提交，无独立草稿 KV 也不等于无需状态验证。",
+    "publishedAt": "2026-12-23",
+    "reviewedAt": "2026-12-25",
+    "topics": [
+      "SGLang",
+      "vLLM",
+      "KV Cache",
+      "PD 分离",
+      "投机解码"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang：Hy4.1 Flash Day-0 机制与测试",
+        "url": "https://www.sglang.io/blog/hy4.1-flash-day0-support",
+        "review": {
+          "category": "blog",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "核对作者报告的预览构建、不同测试分母、量化、恢复与同机 P/D；未复现。"
+        },
+        "publishedAt": "2026-12-23",
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "腾讯 Hy4.1 Flash 公开架构与部署说明",
+        "url": "https://github.com/Tencent-Hunyuan/Hy4.1-flash",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "审核第一方模型结构、DFly 共享、P/D 和 vLLM 专用镜像配方。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "腾讯 BF16 固定配置",
+        "url": "https://huggingface.co/tencent/Hy4.1-flash/blob/0db369642c550cab91645d0c4a6bc1739da2ac0c/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "静态核对打包的 DFly 位置、层数和 lm_head 标志。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "腾讯 INT4 固定配置",
+        "url": "https://huggingface.co/tencent/Hy4.1-flash-INT4/blob/2e1120e7a523a05f1092f066e565e0b55c6e887b/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "静态核对量化配置和 DFly 标志，不推断运行时内存。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "腾讯 BF16 固定权重索引",
+        "url": "https://huggingface.co/tencent/Hy4.1-flash/blob/0db369642c550cab91645d0c4a6bc1739da2ac0c/model.safetensors.index.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "只读 JSON 索引，核对分片、总 tensor 字节、Engram 键名，不下载权重。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "腾讯 INT4 固定权重索引",
+        "url": "https://huggingface.co/tencent/Hy4.1-flash-INT4/blob/2e1120e7a523a05f1092f066e565e0b55c6e887b/model.safetensors.index.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "只读 JSON 索引，核对分片、总 tensor 字节、Engram 键名，不下载权重。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "Tencent Hy License 1.0 固定原文",
+        "url": "https://huggingface.co/tencent/Hy4.1-flash/blob/0db369642c550cab91645d0c4a6bc1739da2ac0c/LICENSE",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent Hunyuan",
+          "status": "attributed",
+          "note": "核对模型文件许可名称与第10节，不提供法律建议。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "RadixArk 社区 NVFP4 变体",
+        "url": "https://huggingface.co/RadixArk/Hy4.1-flash-NVFP4",
+        "review": {
+          "category": "community",
+          "publisher": "RadixArk",
+          "status": "attributed",
+          "note": "区分模型作者的 INT4 与 SGLang 文章选用的社区 NVFP4 变体。"
+        },
+        "accessedAt": "2026-12-25"
+      },
+      {
+        "title": "vLLM 正式版 v0.35.0 更新记录",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.35.0",
+        "accessedAt": "2026-12-25"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "主动参数、权重索引总量及运行时按卡驻留是三套不同的分母。",
+        "sourceIndices": [
+          0,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、昇腾、跨机 P/D 及本地流量效果未复验。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "同一 prefix 恢复后交给 DFly 的目标状态如何验证？",
+      "为什么内存降了却未必提高完成量？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "核对 12 月 23 日官方 SGLang Day-0 文章、腾讯模型卡和两份冻结 metadata；基准为作者报告，图与验收为原创，无执行或模型加载。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "一、结论：这不是把 220B 塞进“12B 显存”",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "腾讯 Hy4.1 Flash 将约 63.5B Engram 表参数与 155.5B 主干分开，又用 DFly2.1 复用目标稀疏 KV 与索引。约 11.3B 文本激活量描述每步选中的路径，不是权重容量，也不等于完整续算状态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "部署决策先问三个问题：实际加载的内存账是否闭合、缓存恢复后输出是否一致、DFly 在目标流量和合法请求中能否节省每个已提交 token 的时间。不要从 Blackwell 跑分推导 H20 或昇腾容量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "二、背景：模型配置与镜像不能互相替代",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "腾讯公开 BF16 与 INT4 权重，模型卡列 42 层（1 dense/41 MoE），12 层 sparse 与 30 层 SWA，局部窗口 512，稀疏至多选 2,048，长上下文上限 1,048,576。16/512 路由专家另加共享专家；视觉编码和五层约 0.85B drafter 都另有权重。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                7,
+                8
+              ],
+              "text": "SGLang 的发布配方是专门 Day-0 多架构标签；vLLM 的腾讯原文给出 vllm/vllm-openai:hy41-flash，INT4 TP8 并启用 EP、7 个 speculative tokens。不能把其配方等同于 v0.35.0 正式发布对上代 Hy4/Hy4 Flash 的说明，或视作 SGLang v1.0.1 全功能证据。另有 RadixArk 社区 NVFP4 变体用于文章 Blackwell 跑分。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "三、机制：固定表、短历史和注意力缓存是三回事",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从固定 Engram 表到跨阶段恢复：权重、请求状态、草稿分账",
+              "caption": "原创教学示意，非实测时序或拓扑。箭头表示语义依赖，不表示所有内容是同一缓存、位于同一设备或走同一个传输消息。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "tokens",
+                  "label": "前缀 token",
+                  "detail": "规范化后的 token 序列，以及处理多模态时需维持的位置身份。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "engram",
+                  "label": "静态 Engram 查表",
+                  "detail": "短 n-gram 经多头 hash 取学习表项；表本身是权重，不依该请求生成。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "backbone",
+                  "label": "目标主干",
+                  "detail": "融合 Engram 门控的状态，构建目标 KV、稀疏索引以及续算上下文。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "resume",
+                  "label": "恢复与交接状态",
+                  "detail": "继续推理还需索引尾块、近期 token 历史、图像位置等；P/D 另核对末层隐状态。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "anchor",
+                  "label": "已知锚点与掩码",
+                  "detail": "一次 drafter 输入为一个 anchor 加六个 mask。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "draft",
+                  "label": "DFly 草稿",
+                  "detail": "五层 drafter 复用对应目标稀疏 KV 与选择结果，给出七个候选。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "verify",
+                  "label": "目标批次校验",
+                  "detail": "一起验证一个锚点和七个候选；草稿长度不是实际接受量。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "commit",
+                  "label": "提交连续合法前缀",
+                  "detail": "从第一个不匹配位置开始拒绝剩余草稿，用目标输出继续。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "tokens",
+                  "to": "engram",
+                  "label": "近期 n-gram 查表"
+                },
+                {
+                  "from": "tokens",
+                  "to": "backbone",
+                  "label": "目标 prefill"
+                },
+                {
+                  "from": "engram",
+                  "to": "backbone",
+                  "label": "门控融合"
+                },
+                {
+                  "from": "backbone",
+                  "to": "resume",
+                  "label": "保留续算所需状态"
+                },
+                {
+                  "from": "backbone",
+                  "to": "draft",
+                  "label": "目标稀疏 KV 与索引共享"
+                },
+                {
+                  "from": "resume",
+                  "to": "draft",
+                  "label": "恢复后须确认同一状态身份"
+                },
+                {
+                  "from": "anchor",
+                  "to": "draft",
+                  "label": "一次草拟"
+                },
+                {
+                  "from": "draft",
+                  "to": "verify",
+                  "label": "提交七个候选给目标"
+                },
+                {
+                  "from": "verify",
+                  "to": "commit",
+                  "label": "仅提交有效结果"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "固定权重与请求状态",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "tokens",
+                      "engram",
+                      "backbone",
+                      "resume"
+                    ]
+                  },
+                  {
+                    "title": "草稿、验证与提交",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "anchor",
+                      "draft",
+                      "verify",
+                      "commit"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                5
+              ],
+              "text": "Engram 在主干第 1/11/21/31 层布置。用最近 token 的二元/三元组查找训练得到的表示，再门控融合到主干。表是跨请求复用的固定参数；按请求变化的 token 历史、注意力 KV、稀疏索引与视觉位置是续算状态。表可能采取不同驻留策略，但索引文件不是 HBM/Host 驻留测量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "两种腾讯配置均声明 dfly_block_size=8、五层 draft，目标 KV 和 index 层数组均为 [25,29,33,37,41]。SGLang 解释其输入是一锚六掩码，目标验证一锚七候选，接受连续匹配的草稿并在第一个分歧用目标结果继续。BF16 不设私有 draft lm_head；INT4 设为 true，不宜将两者视为同一计算路径。无独立 drafter KV 不表示没有草稿权重、激活、验证 buffer 或计算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "腾讯说明 drafter 不参与 prefill，P→D 相对基础目标状态还传末层隐状态。这是一项额外状态，不表示仅传该张量便可完成 P/D；SGLang 另指出层次缓存恢复还要保留 DSA 未完成块、Engram 近期历史及图像位置。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "四、证据：先按实验分母读数字",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开索引与作者测试各自的适用范围",
+              "columns": [
+                "项目",
+                "核对结果",
+                "不要外推"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "腾讯固定索引",
+                    "BF16 440,533,691,524 B ≈410.28 GiB；INT4 215,391,551,556 B ≈200.60 GiB；各132个分片",
+                    "索引列张量 payload，不等于机器可用 HBM。两版四个 Engram 键仍在；未读取张量分片内容"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "B300 DFly 开关",
+                    "4×B300，C1 八个技术提示，NVFP4 decode 173.09→261.57 tok/s；BF16 165.40→247.11；INT4 91.55→97.00",
+                    "是作者短答 decode 隔离对照，不等于同机 C64 或业务 goodput"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Blackwell NVFP4 C64",
+                    "4×B300 6,113、4×GB300 6,038 output tok/s；2K/1K；预览构建的服务配置组合",
+                    "是所有卡合计输出，不能称 DFly 单因素增益；另一个同 GB300 48→64 的并发上限实验两臂都开 DFly"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "H200 INT4",
+                    "8卡权重占用 53.84→27.98 GB/卡；C64 输出 3,079.77→3,055.60 tok/s，两臂 DFly、最多48请求运行；BF16 TP8，INT4 TP8+EP2",
+                    "不是整机内存或同布局 dtype 的孤立贡献；两臂 TTFT P50 3,159.66→3,327.22ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同机 P/D 取舍",
+                    "4×GB300、NVFP4+DFly、C32 2K/1K，TP4→TP2+TP2；TPOT P99 9.48→8.49ms，TTFT P50 704.98→1,399.21ms；输出 3,901.64→3,644.36 tok/s",
+                    "单机 NVLink + Mooncake，非跨机 RDMA，也非共享 L3 验证"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "回载验证",
+                    "4×B300 NVFP4+DFly 七个 passkey 恢复；四路约8K前缀冷 571→热回载294ms 中位 TTFT；首次回载含编译 2.42s",
+                    "短合成回归不证明全流正确、百万上下文或 H20；另一个四 GB300 1P1D+P侧 HiCache 验证为120条独立实验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "H200 首 200 GSM8K 题：DFly 开时 BF16/INT4 皆 187/200、平均接受长度 3.57/3.52；关时为 191/200 与 188/200。有限样本不能推广成无质量损失，也不能把七个候选等同于每步接受七个。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "五、取舍：优化激活、驻留和持续吞吐，不是同一个问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若只将 routed expert 换成 4 bit，尚有 Engram、attention、vision、drafter 等其余张量与运行时池预算。64 路请求的总吞吐、低并发 decode 速度和流式尾部可能分别受不同瓶颈支配。进入低利用率和近饱和各档都要量首包、持续 token 和完整合格请求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "SGLang Day-0 明确 DFly 验证走 greedy，采样与严格 tool schema / grammar 使用关闭 DFly 的路线。不同引擎及特定预览镜像的参数默认、回退与前置校验不能相互代替。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "六、诊断：表查到不等于状态恢复成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若首个请求慢而随后快，分别观察镜像权重加载、编译/图捕获、首个 HiCache 回载和实际首个正文，避免把“ready”或先发空段当服务已预热。若只在热、逐出重载或 P/D 时输出分歧，按 attempt 比较 tokenizer/图像位置、最后近期序列、索引尾块、目标 KV 与末层隐状态；固定后端与 greedy 逐步比。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若 DFly 提速不足，记录 proposed、accepted、最终交付 token 和验证时间，而不是只看 block size；若启用后 schema 错误比例上升，应按功能合同切回明确支持的非投机路径，不默认把任意 4xx 静默重试。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "七、实验：先拆开三类变化再联调",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "拟议隔离环境矩阵，未执行",
+              "columns": [
+                "问题",
+                "对照与固定项",
+                "检查"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "静态表如何分布",
+                    "同一镜像和 BF16/INT4 各冻结一套实际布局；设备权重与 host 分开",
+                    "初始化后与长上下文压力下各 rank HBM、RSS/PSS、KV 池和供分配余量，记录被测产物"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "投机是否节省验证成本",
+                    "同 checkpoint、同 topology、同 prompt；greedy DFly 开关；C1 与接近饱和分别多轮",
+                    "保留接受长度口径、实际 token、TTFT/TPOT/ITL、完成 SLO 和失败分桶"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回载和交接是否等价",
+                    "冷/热/强制逐出回载，文本、跨稀疏分组边界和图像；混部与 P/D 单独实验",
+                    "比首个正文、token 和终态；定位近期历史、索引尾块和 P→D 隐状态身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "功能回退是否真实",
+                    "采样、普通 tool 及严格 schema 单独跑候选支持路径与 DFly 关闭对照",
+                    "确认有效参数、完整可解析终态和错误语义，不把 HTTP200 当质量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "八、验收：就绪、正确性和收益分别过关",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "拟议上线门槛，数值依服务基线预先冻结",
+              "columns": [
+                "门槛",
+                "分母/记录",
+                "不通过时"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "产物和资源",
+                    "固定模型 revision、镜像 digest、启动 flags、拓扑；记录真实 HBM/Host 峰值",
+                    "来源或驻留不明不据索引估可用卡数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "状态与功能",
+                    "含完整 response 的逻辑请求，冷起、回载、P/D、严格 schema 按桶",
+                    "发现错页/索引错位、积压或不合约，停止晋级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实负载低风险收益",
+                    "用同期相同外生到达及既定预算，看完整 SLO 达标请求、卡时和保护桶",
+                    "只缩短 median 或增总 token 但尾部/功能失败不放量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "九、待验证：配方可读，不等于平台已经验证",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                6
+              ],
+              "text": "腾讯模型适用 Tencent Hy License 1.0；公开可获取不等于 Apache/MIT。模型服务使用应核对许可第10节（含适用门槛及内部使用边界），以原文和合规核查为准。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                5,
+                8
+              ],
+              "text": "未下载大权重、未复验分片张量头，不能承诺 Engram 精确 dtype、host/HBM 驻留或每卡复制比例，也无法由索引证明公式外的实际内存。未核对 H20、Ascend、跨机 Mooncake 或独立 vLLM 正式镜像的功能/性能。未运行任何服务或更改生产。"
             }
           ]
         }
