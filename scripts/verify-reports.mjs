@@ -13,7 +13,7 @@ const plain = html => html.replace(/<[^>]*>/g, '').replace(/&(?:amp|lt|gt|quot|a
   const values = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&#39;': "'", '&#x27;': "'" };
   return values[entity] ?? String.fromCodePoint(parseInt(entity.slice(2, -1).replace(/^x/, ''), entity.startsWith('&#x') ? 16 : 10));
 });
-let reports = 0, figures = 0, textChecks = 0;
+let reports = 0, figures = 0, textChecks = 0, relationPlayers = 0, relations = 0;
 for (const record of records) {
   const html = await readFile(join(root, `dist/radar/${record.id}/index.html`), 'utf8');
   if (!record.report) {
@@ -27,7 +27,7 @@ for (const record of records) {
   const text = compact(plain(html));
   const contains = value => { assert.ok(text.includes(compact(inlineText(value))), `${record.id} missing rendered text: ${value.slice(0, 50)}`); textChecks++; };
   contains(record.report.scope);
-  let expectedFigures = 0;
+  let expectedFigures = 0, expectedPlayers = 0, expectedRelations = 0;
   for (const section of record.report.sections) {
     assert.ok(html.includes(`id="report-${section.id}"`), `${record.id} missing section ${section.id}`);
     contains(section.title);
@@ -40,11 +40,14 @@ for (const record of records) {
       if (block.caption) contains(block.caption);
       if (block.items) block.items.forEach(contains);
       if (block.type === 'table') { block.columns.forEach(contains); block.rows.forEach(row => row.cells.forEach(contains)); }
-      if (block.type === 'diagram') { expectedFigures++; block.nodes.forEach(n => { contains(n.label); contains(n.detail); }); block.edges.forEach(e => contains(e.label)); }
+      if (block.type === 'diagram') { expectedFigures++; if(block.edges.length)expectedPlayers++;expectedRelations+=block.edges.length; block.nodes.forEach(n => { contains(n.label); contains(n.detail); }); block.edges.forEach(e => contains(e.label)); }
       if (block.type === 'bars') { expectedFigures++; block.series.forEach(series => contains(series.label)); }
     }
   }
   assert.equal((html.match(/data-report-figure="(?:diagram|bars)"/g) || []).length, expectedFigures, `${record.id} figure count mismatch`);
+  assert.equal((html.match(/data-mechanism-replay(?:\s|>)/g)||[]).length,expectedPlayers,`${record.id} missing mechanism player`);
+  assert.equal((html.match(/data-relation(?:\s|>)/g)||[]).length,expectedRelations,`${record.id} lost original graph relations`);
+  relationPlayers+=expectedPlayers;relations+=expectedRelations;
   const renderedFigures = html.match(/<figure\b[^>]*data-report-figure="(?:diagram|bars)"[^>]*>[\s\S]*?<\/figure>/g) || [];
   assert.equal(renderedFigures.length, expectedFigures);
   renderedFigures.forEach(figure => assert.ok(figure.includes('<svg') && figure.includes('role="img"') && figure.includes('<title') && figure.includes('<desc'), `${record.id} missing accessible SVG`));
@@ -52,4 +55,4 @@ for (const record of records) {
   assert.equal(new Set(elementIDs).size, elementIDs.length, `${record.id} duplicate element or SVG IDs`);
   figures += expectedFigures;
 }
-console.log(JSON.stringify({ reports, figures, textChecks, api: 'complete', undigested: records.length - reports }));
+console.log(JSON.stringify({ reports, figures, relationPlayers, relations, textChecks, api: 'complete', undigested: records.length - reports }));

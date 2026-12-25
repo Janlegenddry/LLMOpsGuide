@@ -66,6 +66,7 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  { title: "KV 已经传完，为什么 Decode 还没接管？", description: "回放 P/D 交接，同一请求的四组 KV、控制信息、等待区间和模拟 Trace；可编辑反例。", href: "/handbooks/pd-handoff/", section: "推理服务", status: "已发布", updated: "2026-12-25", topics: ["推理服务", "PD 分离", "KV Cache", "可观测性"], keywords: ["交互手册", "Trace", "接管", "TTFT"] },
   {
     title: "加速卡与 R-Fork：硬件 3D 实验室",
     description: "旋转、拆解 8 个卡型 / 概念视图，跟随 GPU、HBM、HCA 与 PCIe 上的跨机权重传输。",

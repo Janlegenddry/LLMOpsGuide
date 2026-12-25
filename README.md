@@ -19,6 +19,8 @@
 - 在线阅读：<https://janlegenddry.github.io/LLMOpsGuide/>
 - 维护说明：[CONTRIBUTING.md](./CONTRIBUTING.md)
 
+- 手册化编写与评测：[docs/handbook-workflow.md](./docs/handbook-workflow.md)。
+
 ## 本地开发
 
 ```bash

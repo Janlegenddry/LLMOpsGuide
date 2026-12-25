@@ -24,12 +24,18 @@ function inspect(folder) {
     else if(entry.name.endsWith('.html')) {
       pages++; const html = readFileSync(path,'utf8');
       assert.ok(/<title>[^<]*Guanzhi Library<\/title>/.test(html),'old brand in page title');
+      const standalone = path === join(dist,'handbooks/pd-handoff/index.html');
+      if (standalone) {
+        assert.ok(html.includes('id="timeline"') && html.includes('id="diagnosis"') && html.includes('id="handbook-ui"'),'Standalone handbook missing trace or player');
+        assert.ok(html.includes('https://janlegenddry.github.io/LLMOpsGuide/'));
+      } else {
       const marks = [...html.matchAll(/<img\b[^>]*src="\/LLMOpsGuide\/brand\/guanzhi-library-mark\.png"[^>]*>/g)];
       assert.equal(marks.length,2,`Missing sidebar or mobile brand: ${path}`);
       for (const mark of marks) assert.ok(/\balt=""/.test(mark[0]),'Brand image must be decorative alongside accessible text');
       assert.equal((html.match(/aria-label="Guanzhi Library 首页"/g)||[]).length,2);
       for (const filename of ['favicon.ico','favicon-32.png','favicon-48.png','apple-touch-icon.png']) {
         assert.ok(html.includes(`href="/LLMOpsGuide/${filename}"`),`Missing brand icon: ${path}`);
+      }
       }
       const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,`duplicate ID: ${path}`);
       for(const match of html.matchAll(/(?:href|src|action)="(\/[^"]*)"/g)) {

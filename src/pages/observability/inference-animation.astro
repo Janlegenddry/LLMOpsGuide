@@ -71,6 +71,7 @@ Decode(上一 token)  → 选出 EOS → 结束并回收</code></pre>
 末位置 logits → 选择 y1 → 普通 Decode</code></pre>
       <p>动画以 4 token 为一个教学块，保留完整块，并至少留下末位置所在块重算，以获得新的末位置 logits；这是清晰展示数据路径的选择，不是所有缓存实现的固定块大小或全命中处理策略。命中 H 个位置，意味着这些位置不再做完整前向，但后缀仍需读取它们的 K/V。</p>
       <p>请求结束后，解除活动引用与淘汰缓存是两件事。可复用块可以留在缓存池，内存压力下再被回收。“曾经处理过”并不保证下一次命中。除了 TTFT，要区分命中请求占比、命中 token 占比、缓存容量和淘汰率；大量只命中短前缀的请求未必节省很多计算。</p>
+      <aside class="handbook-field-question"><span>交接诊断手册</span><a href={withBase("/handbooks/pd-handoff/")}>改条件回放四组 KV 与控制消息的到达、等待及 Trace ↗</a></aside>
       <h2 id="pd-disaggregation">Prefill/Decode 分离：把上下文交给另一组实例</h2>
       <p>P/D 分离把输入处理和增量生成放到不同实例池，让两类负载分别调度、配置与扩缩容。它不是 Transformer 按层切分的流水线并行：P 和 D 都执行完整的模型逻辑，实例内部仍可各自采用多 GPU 并行。分离可减少 Prefill 对 Decode 的干扰，但新增 KV 传输、资源协调与失败恢复开销，不应假定吞吐必然提升。参见 <a href="https://docs.vllm.ai/en/latest/features/disagg_prefill/" target="_blank" rel="noopener">vLLM · Disaggregated Prefilling</a>；该文档仍标注为实验性能力。</p>
       <p>本页固定一种交接协议：P 完成 Prefill 并返回 y1；D 等待所有层 KV 与关联元数据完整到达，再确认接管。D 下一步输入 y1，追加它的 K/V，然后产生 y2。动画的传输失败分支会清空 D 的半成品、保留 P 的源 KV 并重试，确保不会重复发送 y1。其他实现可能重算、终止请求，或重叠逐层传输与计算，需以所用连接器与版本为准。</p>

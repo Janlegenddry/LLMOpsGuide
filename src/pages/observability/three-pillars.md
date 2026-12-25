@@ -64,3 +64,7 @@ trace_id → gateway span → scheduler span → model execution → detokenizer
 面板适合回答趋势与相关性，但 Hang、死锁、忙等和通信停滞通常需要线程栈、GPU kernel、网络连接及多次采样。可观测系统应该支持从异常曲线快速跳到具体实例和请求，而不是把所有细节永久塞进指标标签。
 
 好的可观测性不是“数据很多”，而是能以较低成本从异常现象走到可证伪的机制判断。
+
+## 从相同请求回放两个时刻
+
+在[交接诊断手册](/LLMOpsGuide/handbooks/pd-handoff/)停在 80 ms 和 120 ms。前者四组 KV 齐但控制未到；后者两项齐备。这里是明确标记的教学 Trace，不是生产指标。真正的现场还需要验证同一 attempt、时钟、实际接管和客户端终态。
