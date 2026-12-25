@@ -3,6 +3,9 @@ export type AnimationEdge={from:string;to:string;label:string;shortLabel?:string
 export type AnimationScene={label:string;description:string;edges:number[]};
 // Explicit scene selections from the already published diagrams. None is a measured trace.
 const curated: Record<string,{label:string;description:string;nodes:string[]}[]>={
+ 'q=4：一次拒绝与全部接受如何改变有效 KV（原稿 §4.2 + 教学反例，非实测）':[
+ {label:'原稿算例：拒绝 d3，输出 3 / KV +3',description:'target 验证四行；d1、d2 接受，d3 被拒绝并补采样 x。有效历史包含 g、d1、d2；x 尚无 KV。',nodes:['n0','n1','n2','n3','n4']},
+ {label:'对照反例：全部接受，输出 4 / KV +4',description:'相同 q=4；三个草稿皆通过，target 再采样 bonus y。有效历史包含 g、d1、d2、d3；y 尚无 KV。无 EOS 或长度提前停止。',nodes:['n0','n1','n5','n6','n4']}],
  '前缀资格判断与视觉任务分支':[
  {label:'图像前缀未覆盖：需要 Encoder',description:'先构造 token 与图像区间，再核对连续前缀资格；未覆盖的图像进入 Encoder，embedding 送到 Prefill。',nodes:['router','render','lookup','encoder','prefill']},
  {label:'完整前缀确实可复用：跳过 Encoder',description:'只有 P 实际复用连续 KV、覆盖完整图像区间时才走此路径；预测命中不等于实际命中。',nodes:['router','render','lookup','prefill']}],
