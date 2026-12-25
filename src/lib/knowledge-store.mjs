@@ -14,8 +14,9 @@ const text = (value, name, max = 160) => {
 };
 const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value && value <= new Date().toISOString().slice(0,10);
 
-export function knowledgeURL(raw, { local = false } = {}) {
+export function knowledgeURL(raw, { local = false, handbook = false } = {}) {
   const value = text(raw, '链接', 1000);
+  if (handbook && /^\/knowledge\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/.test(value)) return value;
   if (local && /^\/knowledge-files\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9._-]*\.pdf$/i.test(value) && !value.includes('..')) return value;
   let url; try { url = new URL(value); } catch { fail('链接须为 HTTPS 公开来源或 /knowledge-files/ 下的文件'); }
   const host = url.hostname;
@@ -49,10 +50,12 @@ export function validateKnowledge(raw, { publicRoot } = {}) {
     keys(item.source, ['title', 'url'], `${name} 来源`);
     const source = { title: text(item.source.title, '来源名称'), url: knowledgeURL(item.source.url) };
     if (sources.has(source.url)) fail(`${name} 来源已在目录中，更新原 ID 即可`); sources.add(source.url);
-    const readUrl = knowledgeURL(item.readUrl, { local: true });
+    const readUrl = knowledgeURL(item.readUrl, { local: true, handbook: true });
+    const generatedReader = readUrl === `/knowledge/${item.id}/`;
+    if (readUrl.startsWith('/knowledge/') && (!generatedReader || item.format !== 'HTML' || item.distribution !== 'redistributable')) fail(`${name} 站内手册必须是已授权的 HTML 且路径与 ID 一致`);
     const downloadUrl = item.downloadUrl === undefined ? undefined : knowledgeURL(item.downloadUrl, { local: true });
     for (const link of [readUrl, downloadUrl].filter(Boolean)) {
-      if (!link.startsWith('/')) continue;
+      if (!link.startsWith('/') || (generatedReader && link === readUrl)) continue;
       if (item.distribution !== 'redistributable') fail(`${name} 仅链接材料不得托管本地文件`);
       if (publicRoot) {
         let file, root;
@@ -65,7 +68,7 @@ export function validateKnowledge(raw, { publicRoot } = {}) {
         hosted.add(file);
       }
     }
-    if (readUrl.startsWith('/') && extname(readUrl).toLowerCase() !== `.${item.format.toLowerCase()}`) fail(`${name} 本地阅读文件后缀与格式不一致`);
+    if (readUrl.startsWith('/') && !generatedReader && extname(readUrl).toLowerCase() !== `.${item.format.toLowerCase()}`) fail(`${name} 本地阅读文件后缀与格式不一致`);
     const record = { schemaVersion: 1, id: item.id, title: text(item.title, '标题'), summary: text(item.summary, '摘要', 1000), institution: text(item.institution, '机构'), publishedAt: item.publishedAt, addedAt: item.addedAt, domain: item.domain, topics: [...new Set(item.topics.map(t => text(t, '主题', 40)))], keywords: [...new Set(item.keywords.map(k => text(k, '关键词', 60)))], format: item.format, source, readUrl, publicationApproved: true, containsPrivateData: false, distribution: item.distribution };
     if (downloadUrl !== undefined) record.downloadUrl = downloadUrl;
     return record;

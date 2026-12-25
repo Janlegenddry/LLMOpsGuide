@@ -1,0 +1,35 @@
+// Source manuscripts are data. Never execute their scripts or transfer their original HTML shell.
+import {parseFragment} from 'parse5';
+import {readFileSync,existsSync,realpathSync,lstatSync,statSync,readdirSync} from 'node:fs';
+import {resolve,sep,extname} from 'node:path';
+const SAFE_TAGS=new Set('p div section article h2 h3 h4 h5 h6 span strong b em i u s del mark small sub sup kbd samp code pre blockquote ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col figure figcaption img a details summary hr br wbr'.split(' '));
+const VOID=new Set(['img','hr','br','wbr','col']);
+const DROP=new Set(['script','style','iframe','object','embed','link','meta','form','input','textarea','button','select','video','audio','source','canvas','svg','math','template','base','noscript']);
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const safeKey=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(value);
+const publicLink=(url)=>{try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||u.port||!u.hostname.includes('.')||/(?:^|\.)(?:local|localhost|internal|intranet|lan|home|test|invalid|example|onion|antfin\.com|alipay\.com)$/i.test(u.hostname)||/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname))return null;if([...u.searchParams.keys()].some(k=>/token|auth|sig|key|credential|session|secret|password|redirect/i.test(k)))return null;return u.href;}catch{return null;}};
+const localAsset=(url,id)=>{const re=new RegExp(`^(?:/LLMOpsGuide)?/knowledge-assets/${id}/(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9._-]*\\.(?:png|jpg|jpeg|webp|svg)$`,'i');return re.test(url)&&!url.includes('..')?'/LLMOpsGuide'+url.replace(/^\/LLMOpsGuide/,''):null;};
+const publicPath=url=>/^\/LLMOpsGuide\/(?:knowledge\/[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)?\/|library\/|radar\/[a-z0-9-]+\/|handbooks\/[a-z0-9-]+\/)$/i.test(url)?url:null;
+export function sanitizeWhitepaperHTML(html,id,{publicRoot}={}){
+ if(typeof html!=='string'||!safeKey(id))throw Error('白皮书正文格式错误');
+ const tree=parseFragment(html); const ids=new Map(),used=new Set(),assets=new Set();
+ const collect=n=>{if(n.tagName&&DROP.has(n.tagName))return;const a=n.attrs?.find(x=>x.name==='id');if(a&&/^[\p{L}\p{N}_.:-]+$/u.test(a.value)){let base='wp-'+a.value.replaceAll(':','-'),key=base,i=2;while(used.has(key))key=base+'-'+i++;used.add(key);if(!ids.has(a.value))ids.set(a.value,key);n._safeId=key;}n.childNodes?.forEach(collect);};collect(tree);
+ const rec=n=>{if(n.nodeName==='#text')return esc(n.value);if(n.nodeName==='#comment'||DROP.has(n.tagName))return '';const tag=n.tagName,children=(n.childNodes||[]).map(rec).join('');if(!tag||!SAFE_TAGS.has(tag))return children;
+ const a=Object.fromEntries((n.attrs||[]).map(x=>[x.name,x.value]));const attrs=[];if(n._safeId)attrs.push(`id="${esc(n._safeId)}"`);
+ if(tag==='a'){let url;const href=a.href||'';if(href.startsWith('#')){try {const val=decodeURIComponent(href.slice(1));if(ids.has(val))url='#'+ids.get(val);}catch{} }else url=publicLink(href)||publicPath(href);if(!url)return `<span${attrs.length?' '+attrs.join(' '):''}>${children}</span>`;attrs.push(`href="${esc(url)}"`);if(url.startsWith('https:'))attrs.push('target="_blank"','rel="noopener noreferrer"');}
+ if(tag==='img'){const src=localAsset(a.src||'',id);if(!src)return '';if(publicRoot){const target=resolve(publicRoot,src.replace(/^\/LLMOpsGuide\//,''));const am=resolve(publicRoot,'knowledge-assets',id);if(!existsSync(target)||!realpathSync(target).startsWith(realpathSync(am)+sep)||!statSync(target).isFile()||lstatSync(target).isSymbolicLink())throw Error(`白皮书图示缺失或越界：${src}`);}assets.add(src);attrs.push(`src="${esc(src)}"`,`alt="${esc((a.alt||'原白皮书技术图示').slice(0,350))}"`,'loading="lazy"');}
+ if(['th','td'].includes(tag))for(const k of ['colspan','rowspan'])if(/^\d{1,2}$/.test(a[k]||''))attrs.push(`${k}="${a[k]}"`);
+ if(tag==='ol'&&/^\d{1,5}$/.test(a.start||''))attrs.push(`start="${a.start}"`);
+ if(tag==='details'&&a.open!==undefined)attrs.push('open');
+ const cl=(a.class||'').split(/\s+/).filter(x=>['note','warning','callout','diagram','figure','formula','caption','source','evidence','tip','small','table-wrap'].includes(x));if(cl.length)attrs.push(`class="${cl.map(x=>'wp-'+x).join(' ')}"`);
+ return `<${tag}${attrs.length?' '+attrs.join(' '):''}>${VOID.has(tag)?'':`${children}</${tag}>`}`;};
+ return {html:rec(tree),assets:[...assets]};
+}
+function safeDiagram(diagram){if(!diagram)return null;if(!Array.isArray(diagram.nodes)||!Array.isArray(diagram.edges)||diagram.nodes.length<2||diagram.nodes.length>20||diagram.edges.length>40)throw Error('白皮书动画节点与关系不合法');const keys=new Set();for(const n of diagram.nodes){if(!safeKey(n.id)||keys.has(n.id)||typeof n.label!=='string'||typeof n.detail!=='string'||n.label.length>160||n.detail.length>2000)throw Error('白皮书动画节点错误');keys.add(n.id);if(n.column!==undefined&&(!Number.isInteger(n.column)||n.column<0||n.column>4))throw Error('白皮书动画列超界');if(n.row!==undefined&&(!Number.isInteger(n.row)||n.row<0||n.row>5))throw Error('白皮书动画行超界');}for(const e of diagram.edges)if(!keys.has(e.from)||!keys.has(e.to)||typeof e.label!=='string'||!e.label.trim())throw Error('白皮书动画边无真实节点');return diagram;}
+export function validateWhitepaperBook(book,{publicRoot}={}){
+ if(!safeKey(book.id)||typeof book.title!=='string'||typeof book.summary!=='string'||typeof book.source?.url!=='string'||!publicLink(book.source.url)||!Array.isArray(book.chapters)||!book.chapters.length)throw Error('白皮书元数据无效');
+ if(book.publicationApproved!==true||book.containsPrivateData!==false)throw Error('白皮书未经明确公开核验');
+ const keys=new Set(),allAssets=new Set();const chapters=book.chapters.map(c=>{if(!safeKey(c.id)||keys.has(c.id)||typeof c.title!=='string'||!c.title.trim())throw Error('白皮书章节标识无效');keys.add(c.id);const cleaned=sanitizeWhitepaperHTML(c.html,book.id,{publicRoot});if(!cleaned.html.trim())throw Error('白皮书章节正文为空');for(const a of cleaned.assets)allAssets.add(a);return {...c,html:cleaned.html,diagram:safeDiagram(c.diagram)};});
+ return {...book,chapters,diagram:safeDiagram(book.diagram),assets:[...allAssets]};
+}
+export function verifyWhitepaperAsset(f){const ext=extname(f).toLowerCase();const b=readFileSync(f);if(b.length>12*1024*1024)throw Error('单个白皮书图片过大');if(ext==='.png'&&!b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw Error('PNG 图片头不合法');if(['.jpg','.jpeg'].includes(ext)&&!(b[0]===255&&b[1]===216))throw Error('JPEG 图片头不合法');if(ext==='.webp'&&!(b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP'))throw Error('WebP 图片头不合法');if(ext==='.svg'){const s=b.toString('utf8');if(!/^\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(s)||/<\s*(?:script|foreignObject|iframe|object|embed|image|a|handler|animate|set|discard)\b|\bon\w+\s*=|<!DOCTYPE|<!ENTITY|javascript:|@import|(?:href|src)\s*=\s*["'](?!#)|url\s*\(\s*['"]?(?!#)/i.test(s))throw Error(`非静态白皮书 SVG：${f}`);}if(!['.png','.jpg','.jpeg','.webp','.svg'].includes(ext))throw Error('不允许白皮书资产类型');}
