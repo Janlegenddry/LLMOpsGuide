@@ -1,0 +1,547 @@
+{
+  "kind": "model-study",
+  "id": "study-glm-53-flash",
+  "title": "GLM-5.3-Flash 源码深读",
+  "summary": "KDA、DSA、mHC、稀疏 MoE、原生多模态、NEXTN 和公开引擎适配。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT）",
+    "url": "https://huggingface.co/zai-org/GLM-5.3-Flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "GLM / 智谱",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "glm-53-flash",
+    "GLM / 智谱",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://huggingface.co/zai-org/GLM-5.3-Flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-03",
+      "title": "模型定位：Flash 到底改了什么",
+      "html": "<p>官方把 GLM-5.3-Flash 描述为 GLM-5 系列第一个原生多模态模型，并称基础模型使用新的 <strong>30T token 多模态预训练语料</strong>。从本地文件看，它的模型类型是 <code>glm5_next</code>，主类为 <code>Glm5NextForConditionalGeneration</code>，并非在纯文本模型外接一个可选视觉适配器。图像和视频经过 24 层视觉编码器后，被投影到 4,096 维，与文本 embedding 一起进入统一语言主干。</p>\n\n\n<p>需要避免一个命名误区：GLM-5.3-Flash 与标准版 GLM-5.3 不是“同一 754B 基座的不同量化”。Flash 的本地配置是 45 层、320B/18B、KDA+DSA 混合注意力；其官方发布页也明确称其为重新训练的基础模型。两者可以共享后训练方法或产品能力，但结构与权重并不相同。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-001.svg\" alt=\"GLM-5.3-Flash 端到端架构\"></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>模块</strong></th>\n<th><strong>本地配置</strong></th>\n<th><strong>工程含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>语言主干</td>\n<td>45 层，hidden size 4,096，vocab 154,880</td>\n<td>相比 GLM-4.5 的深层堆叠，Flash 选择更少层数配合更宽的稀疏专家容量</td>\n</tr>\n<tr>\n<td>上下文</td>\n<td><code>max_position_embeddings=1,048,576</code></td>\n<td>配置允许约 1M token；实际可服务长度还受 KV、KDA state、batch 和并行拓扑限制</td>\n</tr>\n<tr>\n<td>注意力节拍</td>\n<td>34 个 KDA 层、11 个 DSA 层，按 3:1 排列</td>\n<td>大部分层用递归状态承担顺序建模，周期性 DSA 层恢复全局内容检索</td>\n</tr>\n<tr>\n<td>DSA / MLA</td>\n<td>64 heads，Q-LoRA 1,536，KV-LoRA 512，NoPE head dim 256，RoPE head dim 0</td>\n<td>本模型走 NoPE-only MLA 变体；DSA 只聚合索引选中的位置</td>\n</tr>\n<tr>\n<td>IndexPool</td>\n<td>32 个索引头，index dim 128，KPool=4，TopK=2,048</td>\n<td>先压缩索引 key，再展开候选 token 做稀疏注意力</td>\n</tr>\n<tr>\n<td>前馈</td>\n<td>前 3 层 Dense；后 42 层 MoE</td>\n<td>稠密浅层负责早期特征变换，主要参数容量放在稀疏专家中</td>\n</tr>\n<tr>\n<td>MoE</td>\n<td>288 routed，Top-8，1 shared，expert hidden 2,048</td>\n<td>每 token 只激活 9 个专家路径，而不是计算全部 289 个专家</td>\n</tr>\n<tr>\n<td>mHC</td>\n<td>4 路残差，20 次 Sinkhorn，eps <code>1e-6</code></td>\n<td>每个 attention/FFN 子层前后进行受约束的多路信息混合</td>\n</tr>\n<tr>\n<td>NEXTN</td>\n<td>1 个预测层</td>\n<td>作为原生草稿模型参与推测解码，不需要单独下载一个小模型</td>\n</tr>\n<tr>\n<td>权重精度</td>\n<td>FP8 E4M3，128×128 block scale，动态激活量化；大量模块在 ignore list</td>\n<td>“FP8 权重”是混合格式，不代表所有张量都为 FP8</td>\n</tr>\n<tr>\n<td>视觉编码器</td>\n<td>24 层，hidden 1,024，16 heads，patch 14，temporal patch 2，merge 2</td>\n<td>同时处理图像与视频，最终投影到语言 hidden size</td>\n</tr>\n</tbody>\n</table>",
+      "diagram": {
+        "title": "GLM-5.3-Flashï¼ç«¯å°ç«¯æ¶æ（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "è¯åµå ¥",
+            "detail": "vocab=154,880；hidden=4,096",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "320B / 18B æ¿æ´»",
+            "detail": "45 å±è¯­è¨ä¸»å¹²；æ··åæ³¨æåèæï¼éå¤ 11 è½®ï¼æ«å°¾è¡¥ 1 å± KDAï¼；DSA；KDA；KDA；KDA；æ¯å± mHCï¼4 è·¯è¶ è¿æ¥æ®å·®；+ 1 shared；288 experts；Top-8；BF16 æ³¨æå/æ®å·® + FP8 ä¸å®¶æéï¼ä»¥æ¬å°é ç½®ä¸ºåï¼",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ææ¬",
+            "detail": "Tokenizer；å·¦ä¾§ padding",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "ç»ä¸ token æµ",
+            "detail": "ææ¬ token；è§è§ç¹å¾ææ§½；3D RoPE ä½ç½®",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "LM Head",
+            "detail": "154,880 logits；éæ · / å·¥å ·è°ç¨；æèå å®¹åç¦»",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "å¾å",
+            "detail": "14Ã14 patch；448 è®­ç»å°ºå¯¸",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "è§è§ç¼ç å¨",
+            "detail": "24 å± Â· hidden 1,024；16 heads Â· merge=2；æå½±å° 4,096 ç»´",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "è§é¢",
+            "detail": "2 FPS；temporal patch=2",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n8",
+            "label": "NEXTN èç¨¿å±",
+            "detail": "åç 1 å± MTP Â· èªåå½ææ¡",
+            "column": 0,
+            "row": 2,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n7",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n8",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n8",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "长上下文核心：KDA 与 DSA 各司其职",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-002.svg\" alt=\"GLM-5.3-Flash 混合注意力\"></p>\n\n\n<h3>KDA：用通道级遗忘门维护递归状态</h3>\n\n\n<p>KDA 来自 Kimi Linear 工作。它在 Gated DeltaNet 的矩阵状态更新上增加通道级遗忘门，使不同 key 通道能以不同速率保留历史。可用下面的简化式理解：</p>\n\n\n<p>$$\nS_t=(I-\\beta_t k_tk_t^T)\\operatorname{Diag}(\\alpha_t)S_{t-1}+\\beta_tk_tv_t^T,\\qquad o_t=S_t^Tq_t\n$$</p>\n\n\n<p>其中 <code>alpha_t</code> 是通道级遗忘门，<code>beta_t</code> 控制 delta 更新强度。与为每个历史 token 保存完整 KV 的注意力不同，KDA 把过去压进固定 shape 的递归状态，因此长序列上的状态存储不再随 token 数线性堆叠。</p>\n\n\n<p>本地配置与 SGLang 源码能进一步确认：</p>\n\n\n<ul>\n<li>64 个 KDA heads，head dim 128，短卷积 kernel 为 4。</li>\n<li>线性层同时生成 Q/K/V、<code>beta</code>、forget gate 和 output gate；runtime 可融合这些投影。</li>\n<li>每个请求除了 DSA KV pool，还需要独立的 KDA state pool。SGLang 手册特别指出，并发上限可能先被 state pool 卡住，而不是 KV pool。</li>\n<li><code>gate_lower_bound=-5.0</code> 是检查点的一部分，部署手册明确不建议通过 model override 覆盖。</li>\n</ul>\n\n\n<p>KDA 论文中的 KV 节省和 1M 长度吞吐来自 Kimi Linear 自身模型，不能直接当作 GLM-5.3-Flash 的实测结果。本文只借用其机制解释。</p>\n\n\n<h3>DSA：对内容相关的远距离位置做精确聚合</h3>\n\n\n<p>纯递归状态擅长压缩历史，但对“回到很久以前某个精确片段”不如显式检索。GLM-5.3-Flash 每 4 层插入 1 个 DSA 层：索引器先为当前 query 找到最多 2,048 个候选位置，再让 MLA 只在这些位置上做精确注意力聚合。</p>\n\n\n<p>本地配置里 <code>qk_rope_head_dim=0</code>、<code>mla_use_nope=true</code>，说明这条 DSA/MLA 路径不依赖传统 RoPE head，而用 NoPE 表征与索引器完成内容选择。它不是固定滑窗：远处 token 只要索引分数高，仍可被选中；同时 <code>always_select_tail=true</code> 强制保留序列尾部，避免最新上下文被检索排序挤掉。</p>\n\n\n<h3>IndexPool：压缩的是索引，不是把原始 KV 简单四合一</h3>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-003.svg\" alt=\"IndexPool / KPool 工作流\"></p>\n\n\n<p>官方材料把新模块称为 <strong>IndexPool</strong>，SGLang 类名则是 <code>IndexerKPool</code>。源码显示，<code>index_kpool=4</code> 时每 4 个 index key 经过学习式权重池化，压缩后的 key 以 FP8 配合 F32 block scale 存储，压缩页表与普通页表保持映射。查询先在池级缓存上选候选，再展开回 token 位置，并合并强制尾部位置。</p>\n\n\n<p>由 <code>index_topk=2048</code> 与 <code>kpool=4</code> 可推导，主候选路径约等价于先选 <code>2048/4</code> 个池，再展开成 2,048 个 token 位置。这里的“约”很重要：尾部块、不完整 pool、分页边界和特殊 extend 路径会改变细节，最终以 runtime plan 为准。</p>\n\n\n<p>官方发布页称，相对 GLM-5.3，Flash 的注意力计算量降低 <strong>3.0×</strong>、KV cache 缩小 <strong>4.4×</strong>。这是厂商端到端口径，不等同于 <code>KPool=4</code> 的简单数学结果，也没有在当前单分片环境中复测。实际收益还取决于上下文长度、batch、前缀缓存命中、KV dtype 和 KDA state 配额。</p>",
+      "diagram": {
+        "title": "混合主干：递推状态与显式稀疏历史不应合并记账",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "输入 token",
+            "detail": "同一请求的序列位置",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "KDA/GDN",
+            "detail": "固定大小的递推状态，随着 token 更新",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "DSA/CSA/QSA",
+            "detail": "周期性从显式历史池检索候选",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "MoE",
+            "detail": "按 token 路由少量专家",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "递推状态",
+            "detail": "保存/恢复卷积历史与矩阵状态",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "显式 KV / Index",
+            "detail": "物理占用随有效历史长度变化",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "递推层处理"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "到稀疏层时检索"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "前馈路由"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "状态更新"
+          },
+          {
+            "from": "n5",
+            "to": "n2",
+            "label": "历史位置读取"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "mHC：更宽的残差通道，也更强的稳定性约束",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-004.svg\" alt=\"mHC 四路残差\"></p>\n\n\n<p>普通 Transformer 只有一条残差流 <code>x + F(x)</code>。Hyper-Connections 把残差扩成多路，并用 <code>Hpre</code>、<code>Hres</code>、<code>Hpost</code> 控制子层读写；问题是自由的 <code>Hres</code> 多层复合后可能放大信号。mHC 的做法是对 <code>Hres</code> 做 Sinkhorn 投影，使其接近双随机矩阵：每行、每列和都为 1，从而获得非扩张性和复合闭包上的稳定约束。</p>\n\n\n<p>本地配置启用 <code>use_mhc=true</code>、<code>hc_mult=4</code>、<code>sinkhorn_iters=20</code>；SGLang decoder layer 也为 attention 和 FFN 分别创建 pre/res/post 参数并执行四路混合。这不是只写在 config 里但 runtime 未消费的“装饰字段”。</p>\n\n\n<p>mHC 原论文报告 <code>n=4</code> 时训练开销约 <strong>6.7%</strong>，但这是论文模型的结果，不能当作 Flash 的训练或推理开销。对 Flash 可以确认的是参数与执行结构，不能确认的是训练收益归因。</p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "MoE：320B 容量如何压到 18B 激活",
+      "html": "<p>42 个主干层使用稀疏 MoE。忽略不存在的 bias，仅按本地 shape 做量级估算：</p>\n\n\n<p>$$\n\\text{单个专家参数}=3\\times4096\\times2048=25,165,824\n$$</p>\n\n\n<p>三个矩阵分别对应 gate、up、down 投影。每个稀疏层包含 288 个 routed experts、1 个 shared expert 和 <code>4096×288</code> router：</p>\n\n\n<p>$$\n\\text{单层总专家容量}\\approx25,165,824\\times289+4096\\times288=7.274\\text{B}\n$$</p>\n\n\n<p>$$\n\\text{单 token 激活专家容量}\\approx25,165,824\\times(8+1)+4096\\times288=227.67\\text{M}\n$$</p>\n\n\n<p>42 层累计约 <strong>305.51B 总专家参数</strong>，但单 token 只经过约 <strong>9.56B 专家参数</strong>。再加上 3 个 Dense FFN 层约 0.453B、注意力投影、embedding、视觉编码器、mHC 与 NEXTN，便能解释官方四舍五入后的 <strong>320B 总参数 / 18B 激活参数</strong>。这是一种结构交叉校验，不是从完整权重逐元素计数得到的最终审计值。</p>\n\n\n<p>路由使用 sigmoid score、Top-8、归一化 top-k 权重、<code>noaux_tc</code> 策略和 2.5 routing scaling。SGLang loader 会把专家矩阵打包给 fused MoE runner，并支持 TP/EP 切分；这使“18B 激活”转化为真实低延迟，还依赖跨卡专家通信、负载均衡和 kernel 效率，而不是参数数字本身就保证速度。</p>"
+    },
+    {
+      "id": "chapter-07",
+      "title": "原生多模态路径",
+      "html": "<p>视觉侧不是独立生成模型，而是把图像/视频变成语言主干可消费的 token 表示：</p>\n\n\n<ol>\n<li>图像按 <code>14×14</code> patch 切分；视频额外使用 temporal patch 2，处理器默认按 <strong>2 FPS</strong> 采样。</li>\n<li>24 层视觉 Transformer 在 hidden 1,024、16 heads 下编码，再经过 spatial merge 2 和投影层映射到 4,096 维。</li>\n<li>多模态 embedding routine 将视觉特征写入图像/视频占位 token，和文本共享后续 45 层主干；SGLang 适配为视觉位置构造 3D RoPE 信息。</li>\n<li>本地 processor 配置限制单张图像为 16–8,000 visual tokens，视频上限为 <strong>240,000 visual tokens</strong>。这是视觉 token 预算，不等同于最终文本上下文还能无条件再塞满 1M token。</li>\n</ol>\n\n\n<p>SGLang 对超长视频增加了特征分片和 Encoder-Prefill-Decode（EPD）路径。官方手册的 4×GB300 Encoder 拆分拓扑处理过 <strong>238,080 visual tokens</strong> 的视频；并发长视频负载里，观测到的最大 decode gap 从 5.53 秒降到 1.79 秒。该数字来自特定硬件和负载，只说明隔离视觉工作区能减少 decode 抖动，不代表通用吞吐提升比例。</p>"
+    },
+    {
+      "id": "chapter-09",
+      "title": "权重文件取证",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-005.svg\" alt=\"本地权重取证\"></p>\n\n\n<h3>完整索引给出的事实</h3>\n\n\n<ul>\n<li><code>model.safetensors.index.json</code> 映射 <strong>76,108 个 tensor 名</strong>到 62 个分片，<code>total_size=328,326,771,576</code> bytes。</li>\n<li>语言主干层型逐项可见：0、1、2 为 KDA+Dense；从 layer 3 开始为 MoE，并按 3 KDA : 1 DSA 交替；layer 45 是 NEXTN。</li>\n<li>embedding 与 lm_head 不共享权重，二者 shape 均为 <code>[154880, 4096]</code>，每个包含 634,388,480 个 BF16 参数。</li>\n<li>量化配置是 FP8 E4M3、128×128 block scale、动态 activation scheme；ignore list 覆盖大量 KDA/DSA attention、mHC、norm、embedding、lm_head 和视觉模块。因此这是<strong>混合 BF16/FP8 检查点</strong>。</li>\n</ul>\n\n\n<h3>已下载第 1 分片给出的事实</h3>\n\n\n<p>SafeTensors 头长度为 93,512 bytes，共有 664 个 tensor；头部记录的最后一个 data offset 与文件 payload 末端精确闭合，且 tensor 名集合与 index.json 对该分片的映射完全一致，没有 missing 或 extra。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>dtype</strong></th>\n<th><strong>tensor 数</strong></th>\n<th><strong>元素数</strong></th>\n<th><strong>payload bytes</strong></th>\n<th><strong>主要内容</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>BF16</td>\n<td>6</td>\n<td>1,302,343,680</td>\n<td>2,604,687,360</td>\n<td>embedding、lm_head、NEXTN 胶合/归一化矩阵</td>\n</tr>\n<tr>\n<td>FP8 E4M3</td>\n<td>329</td>\n<td>2,759,852,032</td>\n<td>2,759,852,032</td>\n<td>layer 45 routed-expert 矩阵</td>\n</tr>\n<tr>\n<td>F32</td>\n<td>329</td>\n<td>168,448</td>\n<td>673,792</td>\n<td>与 FP8 专家矩阵对应的 block inverse scale</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>该分片主要包含 layer 45 NEXTN 的 658 个 routed-expert tensor，以及 embedding、lm_head、<code>eh_proj</code>、<code>enorm</code>、<code>hnorm</code> 和 input layer norm。专家权重通常为 <code>[4096,2048]</code> 或 <code>[2048,4096]</code> 的 FP8 矩阵，并配 <code>[32,16]</code> 或 <code>[16,32]</code> 的 F32 scale。</p>\n\n\n<p>SGLang 源码支持某些“Hybrid FP8 + NVFP4”检查点把 NEXTN 整层留为 BF16，但当前本地分片不是那种简单情况：它明确表现为 <strong>NEXTN 专家矩阵 FP8、胶合与归一化部分 BF16</strong>。判断 dtype 应以具体检查点的量化 ignore list 和 SafeTensors 头为准。</p>\n\n\n<h3>可复现指纹</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>文件</strong></th>\n<th><strong>SHA-256</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>config.json</code></td>\n<td><code>bb8f01c42cb92a52ca72e65afb4d5bd8d11aef083cd210e8de25dfb904f23e9f</code></td>\n</tr>\n<tr>\n<td><code>README.md</code></td>\n<td><code>4f46db37e6a7cbe3a494d6d7f616a96f4fffe6d1de68be361199a715c8d928fc</code></td>\n</tr>\n<tr>\n<td><code>model.safetensors.index.json</code></td>\n<td><code>3c3f40366a53c3fd7974b4eab7881a365a98c2a4329150befebab99fe7c18b05</code></td>\n</tr>\n<tr>\n<td><code>chat_template.jinja</code></td>\n<td><code>41cff9af7b3a86c96751b107a8444f245fbda0bd5320b636a5bb1f7f4ba1a5c3</code></td>\n</tr>\n<tr>\n<td>第 1 分片 header</td>\n<td><code>e18e7ff23ee5bfbd2cf7bf9c931ad99972b50e7c9184babdff42db46ccaf8ab2</code></td>\n</tr>\n</tbody>\n</table>\n\n\n<p>这里只给分片 header 的 hash，没有扫描 5 GiB payload 的完整 hash；它用于固定本文读取到的 shape/dtype 元数据，不冒充完整权重校验和。</p>",
+      "diagram": {
+        "title": "æ¬å°æéåè¯ï¼å®æ´ç´¢å¼ï¼ä½åªæ 1 / 62 åç（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "index.json",
+            "detail": "76,108 tensor æ å°；62 ä¸ªç®æ åç；total_size å æ°æ®",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "SafeTensors å¤´",
+            "detail": "664 ä¸ª tensor；header=93,512 B；shape / dtype / offsets",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ä¸è´æ§æ ¡éª",
+            "detail": "æ å°éåå®å ¨ä¸è´；payload æ«ç«¯é­å；æ missing / extra",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "å¯å¾ç»è®º",
+            "detail": "ç¬¬ 45 å± NEXTN + embedding + LM head；658 ä¸ª routed-expert tensor；ä¸å®¶ç©éµ FP8ï¼è¶å/å½ä¸åå¤ä¸º BF16",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-10",
+      "title": "SGLang 适配解读",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53-flash/figures/figure-006.svg\" alt=\"SGLang 适配与服务路径\"></p>\n\n\n<p>PR #36507 不是只增加一个模型注册名。核心改动跨越模型定义、混合注意力后端、DSA indexer、KPool plan、内存池、多模态 processor、NEXTN worker 和并行测试。关键源码入口包括：</p>\n\n\n<ul>\n<li><a href=\"https://github.com/sgl-project/sglang/blob/0b9c38484e78a43bca6419416f170aafb70180bb/python/sglang/srt/models/glm5_next.py\">模型定义 glm5_next.py</a>：模型结构、KDA/DSA 分派、mHC、MoE、视觉 embedding 与权重加载。</li>\n<li><a href=\"https://github.com/sgl-project/sglang/blob/0b9c38484e78a43bca6419416f170aafb70180bb/python/sglang/srt/configs/glm5_next.py\">配置适配 glm5_next.py</a>：层型、cache state shape、IndexPool 与 NEXTN 配置解释。</li>\n<li><a href=\"https://github.com/sgl-project/sglang/blob/0b9c38484e78a43bca6419416f170aafb70180bb/python/sglang/srt/layers/attention/dsa/dsa_indexer_kpool.py\">KPool 索引器 dsa_indexer_kpool.py</a>：KPool key 写入、FP8 scale、池级检索与 token 展开。</li>\n<li><a href=\"https://github.com/sgl-project/sglang/blob/0b9c38484e78a43bca6419416f170aafb70180bb/python/sglang/srt/models/glm5_next_nextn.py\">草稿层 glm5_next_nextn.py</a>：原生草稿层装载与执行。</li>\n</ul>\n\n\n<h3>内存不是一个池，而是两套状态</h3>\n\n\n<p>DSA 层使用 paged KV pool，KDA 层使用 recurrent state pool。即使 DSA KV 还有空间，KDA state 也可能因为 <code>max_running_requests</code> 耗尽。SGLang 部署时需要同时观察两者，并用 <code>mamba-full-memory-ratio</code>、<code>max-mamba-cache-size</code> 与请求并发做联合调参。</p>\n\n\n<p>默认验证组合是 BF16 KV + TileLang DSA；Blackwell 上可选 FP8 KV + TRT-LLM DSA。手册明确指出 dtype 与 DSA backend 必须成对切换，TileLang DSA + FP8 KV 不是有效 CUDA 组合，H100/H200 也禁用该 FP8/TRT-LLM 选项。</p>\n\n\n<h3>TP/EP 与硬件状态</h3>\n\n\n<p>PR 提交说明提到 4×GB300 TP4/EP4 和 8×H100 TP8/EP8 的适配验证，但当前部署手册的最终权重“Verified”配方集中在 <strong>4×GB300 TP4/EP4</strong>；H100/H200 等面板项仍可能显示 Not Verified。二者不必然矛盾：前者可以是模型/kernels 的开发验证，后者要求固定镜像、最终权重和完整工作负载门禁。生产选型应以部署手册中对应组合的 badge 为准。</p>\n\n\n<p>内部 ThetaOps v4 进一步给出了实际运行基线：<strong>每 replica 8 张 H20-3e、TP8/EP8</strong>，当前两套服务合计 3 个 Ready replicas。TP 与 EP 是同一组 8 个 rank 上的两种切分维度，并不意味着每副本需要 16 张 GPU。由于公开手册没有给出这套 H20-3e 组合的性能门禁结果，GB300 的吞吐、显存余量和延迟不能直接外推到该策略。</p>\n\n\n<p>完整索引载荷已经达到 305.78 GiB，权重驻留之外还要预留 KV、KDA state、CUDA graph、通信 buffer 和视觉 workspace。因此“4×80GB 刚好装下权重”不构成可服务配置；实际最小卡数不能只拿文件大小除单卡显存。</p>\n\n\n<h3>EPD 已有实权重数据，PD 仍是预览</h3>\n\n\n<p>Encoder disaggregation 已在 4×GB300、最终权重上形成验证拓扑。Prefill-Decode（PD）拆分则只用 dummy weights 机械验证了启动、bootstrap、state transfer 与请求流；尚未做实权重负载或准确率测试，而且当前 cut 下 PD 与 speculative decoding 不能同时启动。PD 传输还必须同时搬运 paged DSA KV 与 KDA recurrent state，异构 TP size 的数值正确性也未验证。</p>\n\n\n<p>这说明混合注意力模型的解耦服务比纯 KV 模型更复杂：状态迁移协议不只是一张 paged KV 表。</p>",
+      "diagram": {
+        "title": "SGLang ééä¸æå¡è·¯å¾（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "è°åº¦ä¸ç¼å­",
+            "detail": "Radix prefix cache；chunked prefill；paged token slots；KDA state slots",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "45 å±è§£ç ",
+            "detail": "KDA / DSA åç«¯；mHC + MoE；TP / EP éä¿¡；CUDA graph",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "è¯·æ±",
+            "detail": "ææ¬；å¾å / è§é¢；å·¥å ·ä¸ä¸æ",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "å¤çå¨",
+            "detail": "chat template；è§è§ token é¢ç®；2 FPS è§é¢éæ ·",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "è§è§ç¼ç ï¼å¯éï¼",
+            "detail": "24 å± encoder；feature sharding；ç»ä¸åµå ¥",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "NEXTN",
+            "detail": "ä½å»¶è¿é æ¹ï¼adaptive 5/1/6；é«ååé æ¹ï¼é»è®¤å ³é­；èç¨¿å±ä¸ç®æ æ¨¡ååæéå",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "public-nextn",
+      "title": "NEXTN 与投机验证：从候选到有效输出",
+      "html": "<p>Flash 与旗舰并非同一模型的量化版；原稿的公开架构研读指出主干有 KDA、DSA 与原生多模态路径，模型内置 NEXTN 草稿层。候选长度、验证宽度、实际接受长度必须分别统计。</p>\n\n<p>部署时要核对模型卡、引擎公开实现及对应镜像。不能因开启 NEXTN 就把候选数当作产出；应与同一权重不启用投机的基线对照有效输出、首包与 TPOT。<a href=\"https://huggingface.co/zai-org/GLM-5.3-Flash\">官方模型卡</a>。</p>",
+      "diagram": {
+        "title": "NEXTN 候选不是已提交的 token",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "当前主模型状态",
+            "detail": "已确认的输入与缓存",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "NEXTN",
+            "detail": "生成候选",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "目标验证",
+            "detail": "识别连续接受前缀",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "输出 / 更新状态",
+            "detail": "拒绝后的尾部不能当已提交",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "草稿输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "候选"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "有效提交"
+          }
+        ]
+      }
+    }
+  ],
+  "diagram": {
+    "title": "混合主干：递推状态与显式稀疏历史不应合并记账",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "输入 token",
+        "detail": "同一请求的序列位置",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "KDA/GDN",
+        "detail": "固定大小的递推状态，随着 token 更新",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "DSA/CSA/QSA",
+        "detail": "周期性从显式历史池检索候选",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "MoE",
+        "detail": "按 token 路由少量专家",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "递推状态",
+        "detail": "保存/恢复卷积历史与矩阵状态",
+        "column": 0,
+        "row": 1,
+        "tone": "kv"
+      },
+      {
+        "id": "n5",
+        "label": "显式 KV / Index",
+        "detail": "物理占用随有效历史长度变化",
+        "column": 1,
+        "row": 1,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "递推层处理"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "到稀疏层时检索"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "前馈路由"
+      },
+      {
+        "from": "n1",
+        "to": "n4",
+        "label": "状态更新"
+      },
+      {
+        "from": "n5",
+        "to": "n2",
+        "label": "历史位置读取"
+      }
+    ]
+  }
+}

@@ -1,0 +1,212 @@
+{
+  "kind": "component-review",
+  "id": "deepep-ascend",
+  "title": "DeepEP-Ascend 技术白皮书 · 公开源码研读",
+  "summary": "DeepEP EPBuffer API 的昇腾实现，明确 HCCL/HCOMM、URMA、950DT 和仍在开发的能力。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/DeepEP-Ascend 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/DeepEP-Ascend 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/DeepEP-Ascend/tree/3b25377d04b24fc6154698ded78a2bcb2c59afff"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "NPU 通信 / EP",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "DeepEP-Ascend",
+    "NPU 通信 / EP",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "3b25377d04b24fc6154698ded78a2bcb2c59afff",
+  "license": "固定提交未找到独立 LICENSE；原创公开解读",
+  "licenseUrl": "https://github.com/deepseek-ai/DeepEP-Ascend/tree/3b25377d04b24fc6154698ded78a2bcb2c59afff",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。 固定已公开提交未找到单独许可文件，故仅提供原创中文解释与原文链接，不复制上游全文或源码。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "ep-contract",
+      "title": "同一个 EPBuffer API，不同设备执行路径",
+      "html": "<p>官方公开说明确认 Ascend NPU 上提供 MoE 的 dispatch/combine、FP8 分发和延迟 epilogue。Python API 与 NVIDIA 版本对齐，但内核依赖 Ascend C、HCCL/HCOMM、UBMEM、URMA 与运行时 DeepJIT。API 对齐不是 CUDA 内核直接运行，也不是性能相等。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP-Ascend/blob/3b25377d04b24fc6154698ded78a2bcb2c59afff/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "Ascend EP 路径",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "PyTorch 路由",
+            "detail": "HCCL 后端初始化",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "EPBuffer dispatch",
+            "detail": "Ascend C 负责 FP8 payload 及 scale",
+            "column": 1,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n2",
+            "label": "NPU expert GEMM",
+            "detail": "按专家有效行计算 BF16 结果",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "combine + wait",
+            "detail": "回传汇聚，完成依赖后消费",
+            "column": 3,
+            "row": 0,
+            "tone": "communication"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "rank 路由"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "有效专家行"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "回传结果"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hardware",
+      "title": "950DT 测量不等于 910B/C 已适配",
+      "html": "<p>上游固定快照明确验证的是 Ascend 950DT、CANN 9.2.0 和配套 PyTorch/torch_npu。请对 910B/C 单独检查版本、算子实际路径、通信组、FP8 scale、JIT 和故障恢复。在模型服务层应记录首个有效 token、TPOT、完成率，不仅看通信 GB/s。</p>\n<p>官方带宽测试按所有 rank 覆盖 issue/drain、不含最后 epilogue；combine 的本地归约与 URMA/HBM 竞争仍属调优边界。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP-Ascend/blob/3b25377d04b24fc6154698ded78a2bcb2c59afff/README.md\">固定版本官方原文</a>。</p>"
+    },
+    {
+      "id": "features",
+      "title": "开发中的能力不可作为生产依赖",
+      "html": "<p>公开列表区分已有 batched all-gather 与尚在实现的 reduce-scatter/all-reduce。冗余专家负载均衡、Engram 等也有开发中边界。使用同名 EPBuffer 不意味着每个接口都可用；明确检查支持模式、默认 QP/SL、handle 保存的 AI core 数及 stream 语义。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP-Ascend/blob/3b25377d04b24fc6154698ded78a2bcb2c59afff/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "Ascend API 功能验收",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "API 调用",
+            "detail": "先验证具体操作和版本",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "已实现路径",
+            "detail": "dispatch/combine、已列出的 Bucket all-gather",
+            "column": 1,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n2",
+            "label": "开发中 / 不支持",
+            "detail": "reduce-scatter、all-reduce、部分接口限制",
+            "column": 2,
+            "row": 0,
+            "tone": "danger"
+          },
+          {
+            "id": "n3",
+            "label": "上线判定",
+            "detail": "只用满足支持和实测的路径",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "可定位实现"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "未就绪/未支持"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "按环境验证"
+          }
+        ]
+      }
+    }
+  ],
+  "diagram": {
+    "title": "Ascend EP 路径",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "PyTorch 路由",
+        "detail": "HCCL 后端初始化",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "EPBuffer dispatch",
+        "detail": "Ascend C 负责 FP8 payload 及 scale",
+        "column": 1,
+        "row": 0,
+        "tone": "communication"
+      },
+      {
+        "id": "n2",
+        "label": "NPU expert GEMM",
+        "detail": "按专家有效行计算 BF16 结果",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "combine + wait",
+        "detail": "回传汇聚，完成依赖后消费",
+        "column": 3,
+        "row": 0,
+        "tone": "communication"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "rank 路由"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "有效专家行"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "回传结果"
+      }
+    ]
+  }
+}

@@ -1,0 +1,264 @@
+{
+  "kind": "model-study",
+  "id": "study-ling-33-flash",
+  "title": "Ling-3.3-flash 技术解读",
+  "summary": "KDA、CSA、DSpark 及 1M 上下文状态账本的公开技术研读。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT（官方模型卡标注））",
+    "url": "https://huggingface.co/inclusionAI/Ling-3.3-flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "百灵 Ling",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "ling-33-flash",
+    "百灵 Ling",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT（官方模型卡标注）",
+  "licenseUrl": "https://huggingface.co/inclusionAI/Ling-3.3-flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "一张折线图怎样进入 72 层语言模型",
+      "html": "<h3>1.2 两种层表要叠着看</h3>\n\n\n<figure><figcaption>图 2　上排回答从哪里读历史，下排回答当前 token 经过哪些前馈权重。蓝色连续七层，绿色一层。 </figcaption></figure>\n\n\n<p>从 0 编号，L0 到 L3 连续四层使用固定前馈。L4 首次选专家，但仍通过 KDA 递推。第 7 层第一次用压缩稀疏注意力 CSA，前馈仍是 MoE。其后每隔八层再读一次显式历史。9 个层号是 <strong>7、15、23、31、39、47、55、63、71</strong>。</p>\n\n\n<table>\n<thead>\n<tr>\n<th>证据</th>\n<th>在 53 个分片头中查什么</th>\n<th>实际数目</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>线性递推</td>\n<td>独立 <code>q_proj</code>、短卷积、<code>A_log</code>、<code>dt_bias</code></td>\n<td>63 套</td>\n</tr>\n<tr>\n<td>稀疏注意力</td>\n<td><code>kv_a_proj_with_mqa</code>、<code>indexer.wk</code> 和每头的 K/V 投影对</td>\n<td>9 套</td>\n</tr>\n<tr>\n<td>固定前馈</td>\n<td>无专家编号的 <code>mlp.down_proj.weight</code></td>\n<td>4 份，形状 [4096,10240]</td>\n</tr>\n<tr>\n<td>路由专家</td>\n<td>每层 512 个专家，每个有 gate、up、down 和对应的三个缩放矩阵</td>\n<td>68 × 512 = 34,816 套，另有 68 个共享专家</td>\n</tr>\n</tbody>\n</table>\n\n\n<h3>1.3 为什么只有约 25B 参加计算，还需要装入五百多 GiB</h3>\n\n\n<p>一个路由专家有三块矩阵。忽略缩放，三块共 3 × 4,096 × 1,280 = <strong>15,728,640</strong> 个参数。每个位置在每个 MoE 层选 8 个，另外计算共享专家。下一个位置可能选完全不同的专家。按当前整模型 GPU 驻留方案，显存要容纳可被选中的全部权重。</p>\n\n\n<table>\n<thead>\n<tr>\n<th>逐张量汇总</th>\n<th>GiB</th>\n<th>量纲与用途</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>512 路候选专家</td>\n<td>510.125</td>\n<td>包含分块尺度，占张量净字节约 96.66%</td>\n</tr>\n<tr>\n<td>63 层 KDA / 9 层 CSA</td>\n<td>11.860 / 0.782</td>\n<td>这里只计模型参数，运行时缓存另算</td>\n</tr>\n<tr>\n<td>共享专家 / 固定前馈 / 路由</td>\n<td>0.996 / 0.968 / 0.266</td>\n<td>共享专家每次参加，路由器在 512 个候选中选派</td>\n</tr>\n<tr>\n<td>输入与输出词表 / 视觉桥接和编码 / 其余</td>\n<td>2.398 / 0.342 / 0.001</td>\n<td>输入词表与 LM Head 各有独立权重</td>\n</tr>\n<tr>\n<td>全部张量净载荷</td>\n<td><strong>527.738</strong></td>\n<td>566,654,500,960 B。含 34,327,200 个量化尺度元素</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>扣除 <code>weight_scale_inv</code> 后逐形状求积为 <strong>564,465,283,888</strong> 个元素。再把每层 504 个未选路由专家扣掉得到 25.41B，仅用于解释数量级。它仍计入视觉塔和完整词表，不能当作每个文本 token 的实际 FLOPs。模型卡简介与参数表使用不同舍入精度，容量计算直接用字节。</p>\n\n\n<p><strong>路由的两个分数有不同用途。</strong> 先做 FP32 线性层和 sigmoid，加入专家偏置用于选人。把 512 路分成 8 组，每组取最高两个校正分之和，留下前 4 组，再全局选 8 路。最后回到未加偏置的分数，归一化后乘 2.5。若某路原分 0.6，8 路原分合计 4.0，贡献系数为 0.375。把偏置也乘进输出会改变混合结果。</p>\n\n\n<p>依据 <a href=\"https://huggingface.co/inclusionAI/Ling-3.3-flash/blob/9511d331b622ba5d4bf9c36beb1655ec007496d5/config.json\">配置与层表</a> · <a href=\"https://huggingface.co/inclusionAI/Ling-3.3-flash/blob/9511d331b622ba5d4bf9c36beb1655ec007496d5/model.safetensors.index.json\">张量索引</a> · <a href=\"https://huggingface.co/inclusionAI/Ling-3.3-flash/blob/9511d331b622ba5d4bf9c36beb1655ec007496d5/modeling_bailing_moe_v3_3.py#L411-L452\">路由实现</a></p>\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ling-33-flash/figures/original-03.png\" alt=\"图 1　文本与图像在序列位置上合流。T 已包含图像位置、边界和文字，下表省略 batch 维。\"></figure>\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ling-33-flash/figures/original-04.png\" alt=\"图 2　上排回答从哪里读历史，下排回答当前 token 经过哪些前馈权重。蓝色连续七层，绿色一层。\"></figure>",
+      "diagram": {
+        "title": "Ling-3.3-flash：63 个 KDA 层与 9 个 CSA 层分别维护状态",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "前缀 / token",
+            "detail": "原生文本和媒体位置进入统一主干",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "KDA（7 层组内）",
+            "detail": "递推状态与短卷积历史；并非分页完整 KV",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "CSA（每组末层）",
+            "detail": "四位置压缩索引，与主 MLA KV 分开",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "MoE 前馈",
+            "detail": "L0–3 Dense，后续路由专家；不是每层都 MoE",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "KDA state",
+            "detail": "矩阵和卷积状态需正确恢复",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "CSA 索引池",
+            "detail": "四行封块，最后 0–3 行保持 raw；命中块回读原始 KV",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "模型输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "每 8 层组到 CSA"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "层内前馈职责"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "保存递推状态"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "索引 / 主 KV 状态"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "SGLang 怎样把这组权重跑起来",
+      "html": "<h3>2.3 CSA 如何从上百万行中查到需要看的内容</h3>\n\n\n<p>Compressed Sparse Attention 把<strong>用于检索的键</strong>按四行压缩。模型回答问题时仍要读取命中块内每个位置本来的 MLA 表示。下面只跟踪一个 CSA 层、一个查询、从 0 开始的连续可见前缀。</p>\n\n\n<figure><figcaption>图 4　主池按 token 写入，索引池按完整块写入。图中的数字是逻辑偏移，实际取数还要经过页表。 </figcaption></figure>\n\n\n<ol>\n<li><strong>先写主池。</strong> 隐向量从 4,096 投成 576，其中 512 维是压缩内容，64 维带旋转位置信息。Q 经 1,536 维低秩投影再展开为 64 × 192。64 个查询头共享同一位置的潜在表示。</li>\n<li><strong>再建目录。</strong> 索引分支另算 128 维 raw key 和 gate。四个位置各自的 gate 加上块内位置偏置，对四行按通道做 softmax。加权和经 LayerNorm，按块首位置旋转后写索引。上一块未满，先按请求保留原始值，不能提前封块。</li>\n<li><strong>选块。</strong> 32 个检索头各自产生 128 维查询。参考实现对查询与索引键点积取 ReLU，再按头权重求和。只允许完全可见的块竞争。取至多 512 个块，把逻辑块号还原为原始位置。最后的零至三行单独加入。</li>\n<li><strong>用原始行算注意力。</strong> 逻辑行经页表映射到物理位置。索引只决定候选集合，数值仍来自 MLA 主 KV。长前缀下检索仍需处理大量块，不能把候选上限直接换算成端到端提速。</li>\n</ol>\n\n\n<div>\n <div><b>CSA · 四行合成一个索引</b><span>教学推演，按行推进，非真实耗时</span></div>\n <div><div><b>8,195 行</b><span>2,048 个整块 + 3 行散尾</span><strong>最多读 2,051 行</strong><b>8,196 行</b><span>2,049 个整块 + 0 行散尾</span><strong>最多读 2,048 行</strong></div>\n 第四行到达后，整块参与排名。入选上限仍是 512 块，三行散尾不再单独加入。<br><span>核对选块过程和对照表 ↓</span></div>\n <div>\n \n <div><div><small>主池累计</small><strong></strong></div><i>→</i><i>→</i><div><small>已封整块</small><strong></strong></div></div>\n \n \n <div><span>主池保留全部行 · 每次至多选 512 个整块</span><span>回到首屏 ↑</span></div>\n <small>点行号回到该步。回退时会撤销后续写入。</small>\n </div></div>\n\n\n<table>\n<thead>\n<tr>\n<th>前缀 T</th>\n<th>完整块</th>\n<th>可见散尾</th>\n<th>本次最多读几行</th>\n<th>跨过边界发生了什么</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>2,048</td>\n<td>512</td>\n<td>0</td>\n<td>2,048</td>\n<td>所有整块都能入选</td>\n</tr>\n<tr>\n<td>2,051</td>\n<td>512</td>\n<td>3</td>\n<td>2,051</td>\n<td>散尾单独可见</td>\n</tr>\n<tr>\n<td>2,052</td>\n<td>513</td>\n<td>0</td>\n<td>2,048</td>\n<td>第一次有完整块被排除</td>\n</tr>\n<tr>\n<td>8,195</td>\n<td>2,048</td>\n<td>3</td>\n<td>2,051</td>\n<td>最近三行不用参与排名</td>\n</tr>\n<tr>\n<td>8,196</td>\n<td>2,049</td>\n<td>0</td>\n<td>2,048</td>\n<td>新块要竞争，不保证它胜出</td>\n</tr>\n<tr>\n<td>1,048,576</td>\n<td>262,144</td>\n<td>0</td>\n<td>2,048</td>\n<td>目录很长，最后一步只取其中 512 块</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>第 8,196 行补齐后，原本额外可读的 3 行并入候选块。<strong>减少的是本次查询可取的行数，主池里仍然多了一行。</strong> 用 64 行页管理时，8,195 与 8,196 同处第 129 页，物理保留量可以不变。实现为对齐 kernel 还可预留 2,176 个下标槽，填充槽不对应额外历史。</p>\n\n\n<p>依据 <a href=\"https://huggingface.co/inclusionAI/Ling-3.3-flash/blob/9511d331b622ba5d4bf9c36beb1655ec007496d5/modeling_bailing_moe_v3_3.py#L1047-L1098\">HF 选择规则</a> · <a href=\"https://github.com/sgl-project/sglang/blob/0ba1f097cecca3af66e8764554bf53c53b0cca4c/python/sglang/srt/layers/attention/ling/csa_metadata.py#L9-L14\">有效行数</a> · <a href=\"https://github.com/sgl-project/sglang/blob/0ba1f097cecca3af66e8764554bf53c53b0cca4c/python/sglang/srt/configs/ling.py#L208-L234\">下标宽度与页长</a> · <a href=\"https://github.com/sgl-project/sglang/blob/0ba1f097cecca3af66e8764554bf53c53b0cca4c/python/sglang/srt/layers/attention/ling/csa_indexer.py#L152-L211\">封块写入</a> · <a href=\"https://github.com/sgl-project/sglang/blob/0ba1f097cecca3af66e8764554bf53c53b0cca4c/python/sglang/srt/layers/attention/ling/csa_attention.py#L186-L229\">主池物理寻址</a></p>\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ling-33-flash/figures/original-05.png\" alt=\"图 3　递推状态与短卷积历史都要保存。这里按 TP8、FP32 矩阵与 BF16 卷积缓存画出一个槽的构成。\"></figure>\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ling-33-flash/figures/original-06.png\" alt=\"图 4　主池按 token 写入，索引池按完整块写入。图中的数字是逻辑偏移，实际取数还要经过页表。\"></figure>\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ling-33-flash/figures/original-07.png\" alt=\"图 5　同轮六个位置并行验证，图中横向箭头表示依赖关系。只有连续命中的前缀才有效。\"></figure>",
+      "diagram": {
+        "title": "CSA：压缩的是检索索引而不是主 KV 行",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "原始历史位置",
+            "detail": "主 MLA KV 按 token 保存",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "四行成块",
+            "detail": "Raw key / gate 聚合，未满尾块不提前封块",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "压缩索引池",
+            "detail": "完整块参与竞争，选中块号还原为原始位置",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "读取 MLA 主 KV",
+            "detail": "候选块的原始行 + 合法尾部，注意力仍读主池",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "按四行聚合索引"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "检索压缩块"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "定位原始位置"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "一条 1M 请求需要多大显存",
+      "html": "<h3>3.1 先算随长度增长的部分</h3>\n\n\n<table>\n<thead>\n<tr>\n<th>每张卡上的对象</th>\n<th>一层怎样算</th>\n<th>9 层、1,048,576 个位置</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>MLA 主 KV</td>\n<td>每位置 (512 + 64) × 2 B，按 BF16</td>\n<td>10.125 GiB</td>\n</tr>\n<tr>\n<td>CSA 索引</td>\n<td>每 4 行一个 128 B 的 FP8 键加 4 B 的缩放量</td>\n<td>0.290 GiB</td>\n</tr>\n<tr>\n<td>合计</td>\n<td>每位置平均 9 × (1,152 + 33) = 10,665 B</td>\n<td><strong>10.415 GiB</strong></td>\n</tr>\n</tbody>\n</table>\n\n\n<p>索引若每行都存，需要约 1.160 GiB。四合一省约 0.870 GiB，主池的 10.125 GiB 仍要留。TP8 把查询头分到八张卡，每卡上的头可能访问任意位置，共享的潜在向量按卡保留。这里没有再除以 8。下面的计算器把每条请求按 64 行向上取整，全池再留一页。另计 256 MiB 的 CSA 共享工作区。</p>\n\n\n<blockquote>\n<p><strong>把“读几行”和“放几行”分开看。</strong> 在 8,196 和 1M 两处，单次最多都读 2,048 行。历史池却从约 0.083 GiB 增至 10.416 GiB。若两条无共享前缀的 1M 请求同时驻留，只这一项就要约 20.83 GiB/卡。</p>\n</blockquote>"
+    }
+  ],
+  "diagram": {
+    "title": "Ling-3.3-flash：63 个 KDA 层与 9 个 CSA 层分别维护状态",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "前缀 / token",
+        "detail": "原生文本和媒体位置进入统一主干",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "KDA（7 层组内）",
+        "detail": "递推状态与短卷积历史；并非分页完整 KV",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "CSA（每组末层）",
+        "detail": "四位置压缩索引，与主 MLA KV 分开",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "MoE 前馈",
+        "detail": "L0–3 Dense，后续路由专家；不是每层都 MoE",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "KDA state",
+        "detail": "矩阵和卷积状态需正确恢复",
+        "column": 0,
+        "row": 1,
+        "tone": "kv"
+      },
+      {
+        "id": "n5",
+        "label": "CSA 索引池",
+        "detail": "四行封块，最后 0–3 行保持 raw；命中块回读原始 KV",
+        "column": 1,
+        "row": 1,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "模型输入"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "每 8 层组到 CSA"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "层内前馈职责"
+      },
+      {
+        "from": "n1",
+        "to": "n4",
+        "label": "保存递推状态"
+      },
+      {
+        "from": "n2",
+        "to": "n5",
+        "label": "索引 / 主 KV 状态"
+      }
+    ]
+  }
+}

@@ -1,0 +1,277 @@
+{
+  "kind": "model-study",
+  "id": "study-kimi-k31-pro",
+  "title": "Kimi-K3.1-Pro 技术解读",
+  "summary": "KDA、Gated DSA、Latent MoE、DCP 和混合缓存与显存预算。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（Kimi K3.1 Pro License）",
+    "url": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/6d0a0202956796543364d666ab19c6ad1a494ee1"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "Kimi",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "kimi-k31-pro",
+    "Kimi",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "Kimi K3.1 Pro License",
+  "licenseUrl": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro/tree/6d0a0202956796543364d666ab19c6ad1a494ee1",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "1. 从权重重建模型架构",
+      "html": "<p>模型用 93 层混合主干组织三条路径：KDA 把历史压入递推状态，DSA 从历史位置中检索后执行稀疏主注意力，Latent MoE 在较窄空间中执行少量路由专家。容量由全部常驻权重决定，官方约 104B 激活量描述的是每 token 参与的参数规模。</p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-001.svg\" alt=\"模型总览：两种输入，一条混合解码主干\"></figure>\n\n\n<p>图 1 的蓝线组织对话，绿线编码图像，两条线在进入语言主干前对齐。下面用同一条图文请求说明八个框之间传递的数据。<code>T</code> 表示最终序列中的非视觉位置数，包含正文、角色标记和媒体边界等控制 token。张量形状省略 batch 维，<code>T</code> 以实际 tokenizer 输出为准。</p>\n\n\n<pre><code># 示例请求：上传一张延迟折线图，再问“峰值出现在几点？请结合横轴说明。”\n# 假设图中峰值标在 14:00，图像预处理后是 448×448。以下是形状推演。\n# 1 文本消息     messages → 有序消息：图片、问题；此时仍是结构化对象\n# 2 Python 编码  有序消息 → 文本 token ID + 图片占位；展开后 input_ids [T+256]\n# 3 图像切块     RGB [448,448,3] → pixel_values [1024,3,14,14]\n#                grid_thws [1,3]，这一行的值是 (1,32,32)\n# 4 MoonViT-V2   1024 个像素块 + 网格 → 上下文化的视觉特征 [1024,1024]\n# 5 PatchMerger  [1024,1024] → [256,4096] → 视觉向量 [256,7168]\n# 6 序列融合     文本 [T,7168] + 视觉 [256,7168] → [T+256,7168]\n# 7 语言主干     Prefill [T+256,7168] → 同宽隐藏状态；普通单步 Decode [1,7168]\n# 8 LM Head      单个预测位置 [1,7168] → logits [1,163840] → 下一个 token ID\n# 解码循环拼出回答，例如“峰值出现在 14:00，横轴对应 14:00 刻度。”\n</code></pre>\n\n\n<p><strong>① 文本消息 · 保留角色、顺序和工具历史。</strong> API 收到的是 <code>messages</code> 对象列表。<code>role</code> 区分用户提问、系统指令、助手历史和工具返回。消息的 <code>content</code> 还保留图和文字出现的顺序，上一轮工具返回通过 <code>tool_call_id</code> 对齐原调用。折线图的像素走视觉分支，它在当前消息里的位置留给编码器。 <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/encoding_k3.py#L470\">消息内容渲染</a></p>\n\n\n<p><strong>② Python 编码器 · 用 XTML 表达对话结构，用 tiktoken 生成 ID。</strong> XTML 把角色边界、工具声明、历史回复和媒体位置排成模型训练时使用的格式。<code>tiktoken</code> 再把普通文本与模板控制标记转成整数 ID。此时「峰值」等文字还没有经过嵌入查表。图像标记在 SGLang 处理器中会按第 5 步得到的视觉网格展开为 256 个待替换位置，媒体开始、尺寸说明和结束标记留在序列中。 <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/encoding_k3.py#L576\">XTML 模板</a> · <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/tokenization_kimi.py#L259\">分段 tokenizer</a> · <a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/multimodal/processors/kimi_k3.py#L84\">SGLang 占位展开</a></p>\n\n\n<p><strong>③ 图像 · 归一化像素、切块并记录二维位置。</strong> 处理器按 patch 预算缩放，把宽高补齐到 <code>14 × 2 = 28</code> 的倍数，再对 RGB 像素归一化并切出 <code>14 × 14</code> 的 patch。示例图宽高各切 32 块，每块含三个通道的像素。<code>grid_thws=(1,32,32)</code> 中的 <code>1</code> 表示单张静态图的时间维，后两项让视觉塔恢复各 patch 的行列。 <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/media_utils.py#L109\">缩放、补齐和位置数</a> · <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/kimi_k3_vision_processing.py#L111\">视觉处理器</a></p>\n\n\n<p><strong>④ MoonViT-V2 · 将每块像素变成有图像上下文的表示。</strong> Patch embedding 先把每块像素投影到 <code>1024</code> 维并加入位置，27 层视觉 Transformer 再让各位置通过注意力交换信息。例如，峰顶所在的小块只有一段折线，横轴刻度在别处，模型可以结合其他位置更新这一块的表示。27 层之后仍有 1024 个 patch 特征，单个宽度是 <code>1024</code>。图中的 <code>401M</code> 是视觉编码器的参数量。 <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro\">官方模型卡</a> · <a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3_vl.py#L665\">视觉编码器层循环</a></p>\n\n\n<p><strong>⑤ PatchMerger · 先减少视觉位置数，再匹配主干宽度。</strong> 相邻的 <code>2 × 2</code> 个 patch 组成一组，拼成 <code>4 × 1024 = 4096</code> 维向量，网格从 <code>32 × 32</code> 变成 <code>16 × 16</code>。<code>PatchMergerMLPV2</code> 再以 <code>4096 → 4096 → 7168</code> 的 MLP 加 RMSNorm 得到最终表示。示例图只需占语言主干的 256 个位置，每个位置都符合 <code>7168</code> 维输入契约。 <a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3_vl.py#L857\">SGLang 合并与投影</a></p>\n\n\n<p><strong>⑥ 序列融合 · 查出文字向量，在图像位置填入视觉向量。</strong> 普通 token ID 由词嵌入表查出 <code>7168</code> 维向量，展开的 256 个图片位置由视觉向量替换。输入沿序列轴排成「角色标记 → 视觉向量 → 问题文字 → 助手开始标记」。序列长度增加 256，向量宽度仍为 <code>7168</code>。含多图时，每段占位要与对应图片的向量数量和顺序一致。 <a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3.py#L4324\">SGLang 多模态模型入口</a></p>\n\n\n<p><strong>⑦ 93 层语言主干 · 读历史信息，再加工每个位置。</strong> 每层注意力使用 KDA 或 DSA，前馈网络使用 Dense 或 MoE。69 层 KDA 将历史写入门控递推状态，24 层 DSA 为查询筛选最多 2048 个可见历史位置再做主注意力。首层 Dense 用同一套前馈权重处理所有位置，其余 92 层 MoE 对每个位置选择 16 个路由专家，并结合 2 个共享专家。问题和后续生成位置可借这些运算利用图里的峰顶与横轴信息，主干对外仍保持 <code>7168</code> 维。各子层的状态和权重形状见 1.2–1.5。 <a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/config.json\">固定权重配置</a></p>\n\n\n<p><strong>⑧ LM Head · 计算词表分数，交给解码循环生成文字。</strong> Prefill 处理整段图文序列后，LM Head 将末尾用于预测的隐藏向量映射成 <code>163840</code> 个 logits。引擎按采样配置选 token，普通 Decode 将这个 token 作为下一步输入，复用 KDA 状态与 DSA 缓存，再取下一个词表分数。生成的 token ID 由 tokenizer 还原成文字。若图中峰值确实标在 <code>14:00</code>，代码块最后一行就是预期回答示例。 <a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3.py#L3438\">LM Head 与 logits 路径</a></p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-002.svg\" alt=\"K3 → K3.1：全注意力位置换成 Gated DSA\"></figure>\n\n\n<p><a href=\"https://huggingface.co/moonshotai/Kimi-K3.1-Pro/blob/6d0a0202956796543364d666ab19c6ad1a494ee1/config.json\">config.json</a>声明 <code>KimiK31ForConditionalGeneration</code>、<code>model_type=kimi_k31</code>。语言主干 hidden 7168、vocab 163840，最大位置数 1,048,576；首层 FFN 为 Dense，后续 92 层为 MoE。层表采用 <strong>1-based</strong>，源码使用 <code>layer_idx + 1</code>，所以末尾 L92、L93 都是 DSA，不能无限套用“3 个 KDA + 1 个 DSA”而漏掉尾层。</p>\n\n\n<p>与固定 K3 基座配置逐项比对，KDA 层位置和原 MLA 层位置一致；K3.1 在后者引入 DSA。<code>full_attn_layers</code> 字段名是兼容配置名，不等于这些层仍执行全量注意力。官方将 K3.1 描述为 K3 继续后训练的版本；这里的结构判断以这份权重配置与张量为准。</p>\n\n\n<h3>1.1 权重矩阵如何证明这些模块确实存在</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-003.svg\" alt=\"从真实矩阵重建 KDA 子层\"></figure>\n\n\n<p>读图 3 时从左边的一个位置开始。该位置的输入 <code>x</code> 有 7168 个数，同一个 <code>x</code> 分别乘以不同矩阵，产生用途不同的结果。<code>Q</code> 决定怎样读状态，<code>K</code> 决定写到状态的什么方向，<code>V</code> 是本次写入的内容，<code>G</code> 用来控制读出结果。<code>f_a/f_b</code> 产生遗忘门，<code>b_proj</code> 产生写入门。权重表里的行数是这些投影的输出宽度，顺着宽度即可把节点连起来。</p>\n\n\n<pre><code># 只跟踪一个 token，一次线性投影，不含 TP 分片。\n# x [1,7168] @ Wq.T [7168,12288] → q [1,12288] → [1,96,128]\n# 每个头拿到 128 维 Q，K、V 与 G 也各走自己的投影。\n# 遗忘门先做 7168→128→12288，可展开为每头 128 维。\n# b_proj 则是 7168→96，每个头一个写入系数。\n</code></pre>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>真实权重 / 配置</strong></th>\n<th><strong>形状或数值</strong></th>\n<th><strong>在计算图中的作用</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>KDA q/k/v/g_proj</td>\n<td>各 <code>[12288,7168]</code>；12288=96×128</td>\n<td>同一输入产生 Q、K、V 与输出门</td>\n</tr>\n<tr>\n<td>KDA f_a / f_b</td>\n<td><code>[128,7168]</code> / <code>[12288,128]</code></td>\n<td>低秩生成逐通道遗忘门</td>\n</tr>\n<tr>\n<td>KDA b_proj</td>\n<td><code>[96,7168]</code></td>\n<td>每头写入强度；与遗忘门分工不同</td>\n</tr>\n<tr>\n<td>KDA q/k/v_conv1d</td>\n<td>各 <code>[12288,1,4]</code>，F32</td>\n<td>每通道短卷积；保留历史窗口</td>\n</tr>\n<tr>\n<td>Dense FFN（仅首层）</td>\n<td>7168→33792→7168</td>\n<td>Dense 的中间维不是 MoE 的 3072</td>\n</tr>\n<tr>\n<td>路由专家 w1 / w3</td>\n<td>U8 <code>[3072,1792]</code></td>\n<td>逻辑输入维为 3584，两个 FP4 值打包进一字节</td>\n</tr>\n<tr>\n<td>路由专家 w2</td>\n<td>U8 <code>[3584,1536]</code></td>\n<td>逻辑 3072→3584；与 gate/up 配对</td>\n</tr>\n<tr>\n<td>共享专家融合矩阵</td>\n<td>7168→6144→7168</td>\n<td>6144=2×3072；共享专家保留原 hidden 空间</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>这些不是只从模型卡抄来的规格：张量名、dtype、shape 和分片偏移均保存在 <code>evidence/deployment/tensor-accounting.json</code>，完整映射来自 497,340 个真实张量。矩阵采用 PyTorch <code>[out_features,in_features]</code> 口径，不能把 checkpoint 的转置存储、运行时融合布局和逻辑输入输出混为一谈。</p>\n\n\n<p>例如文件中 <code>A_log</code> 为 <code>[128]</code>，而 KDA 只有 96 个头。<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3.py#L2072\">A_log 加载器</a>会取本地 head shard 并改成内核需要的形状；直接按“元素数必须等于头数”判断权重损坏，或者把它强制 reshape 成 <code>[96]</code>，都会出错。</p>\n\n\n<h3>1.2 KDA 如何记住历史，为什么需要状态恢复</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-004.svg\" alt=\"KDA：衰减、纠错写入，再从固定状态读取\"></figure>\n\n\n<p><strong>① 整理当前 token。</strong> 每个头拿到 <code>q/k/v</code>。短卷积把当前投影和最近几个位置的投影放在一起处理，Q/K 再做归一化。这一步让递推输入同时带上局部历史。窗口为 4，所以跨步还要保存前 3 个位置的卷积输入。</p>\n\n\n<p><strong>② 衰减旧记忆。</strong> 每头保留一个 <code>128 × 128</code> 状态矩阵。遗忘门对 Key 通道逐维衰减旧状态，得到 <code>S̄</code>。它决定历史信息能在后续递推中保留多久。</p>\n\n\n<p><strong>③ 用当前内容修正记忆。</strong> 用当前 <code>k</code> 从 <code>S̄</code> 读出对 <code>v</code> 的预测，比较预测与实际 <code>v</code>，将差值沿 <code>k</code> 方向按写入门的强度写回。写入门小的时候，这次更新的影响就小。</p>\n\n\n<p><strong>④ 读出给下一层。</strong> <code>q</code> 从更新后的状态读取信息，经过输出门、归一化与输出投影，回到 <code>7168</code> 维。引擎把新的状态矩阵和新的卷积窗口一起留给下个位置。</p>\n\n\n<pre><code># 标量示意：把真实的每头 128×128 状态缩成一个数字。\n# 旧状态 10 × 保留系数 0.8 → 衰减后 8。\n# 令 k=1、当前 v=12、写入系数 0.5，预测为 8，写入修正 (12-8)×0.5=2。\n# 新状态为 10。令 q=1，读出 10，之后还要过输出门和投影。\n</code></pre>\n\n\n<blockquote>\n<p><strong>状态示例</strong>。假设公共前缀 <code>P</code> 后有两个不同的续写 <code>A</code> 和 <code>B</code>。两路都要从 <code>S(P)</code> 和前缀末尾的卷积窗口出发。A 的第一步把自己的状态更新成 <code>S(P+A₁)</code>，B 的第一步仍要从 <code>S(P)</code> 出发。这个例子说明为什么共享的检查点需要写时复制，也说明只恢复 SSM 矩阵会漏掉短卷积的输入历史。</p>\n</blockquote>\n\n\n<p>与每个历史 token 保存独立 K/V 相比，运行中单条序列的主状态大小固定；代价是压缩记忆不能任意退回历史位置。前缀分支、投机拒绝和 PD 恢复都必须得到对应位置的 KDA 状态，通常还要恢复短卷积的三步历史。固定运行状态也不代表整个缓存系统恒定占用：缓存树保留更多检查点时仍会增加内存。</p>\n\n\n<p>Decode 可按 token 做递推；Prefill 则由<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/layers/attention/linear/kda_backend.py\">KDA backend</a>选择 chunk/scan 与融合内核，不能把论文或 CPU reference 的顺序 for-loop 当作高效 Prefill 实现。结构上的有限状态与 GPU 的并行执行是两个层次。</p>\n\n\n<h3>1.3 Gated DSA 如何检索历史，为什么缓存仍随长度增长</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-005.svg\" alt=\"从真实矩阵重建 DSA 子层\"></figure>\n\n\n<p><strong>先建两份历史表，再做一次检索和一次聚合。</strong> 每个已处理位置分别留下 <code>Index-K</code> 和主注意力用的 latent KV。当前隐藏向量产生两类查询：Indexer 查询用 32 个小头给历史位置排序，主 MLA 查询用 96 个头从入选位置取内容。入选的位置 ID 像页表索引，指明主注意力该读取哪些历史行。主注意力算出的向量再通过 Kimi 的输出门和输出投影回到主干。表里 <code>q_a</code> 的低秩结果供后续查询投影消费，<code>kv_a</code> 的 latent 则决定缓存如何压缩保存。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>张量</strong></th>\n<th><strong>真实形状</strong></th>\n<th><strong>含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>q_a / q_b</td>\n<td><code>[1536,7168]</code> / <code>[18432,1536]</code></td>\n<td>低秩 Query；18432=96×192</td>\n</tr>\n<tr>\n<td>kv_a / kv_b</td>\n<td><code>[576,7168]</code> / <code>[24576,512]</code></td>\n<td>latent 路径；24576=96×(128+128)</td>\n</tr>\n<tr>\n<td>indexer wq_b / wk</td>\n<td><code>[4096,1536]</code> / <code>[128,7168]</code></td>\n<td>索引 Query 为 32×128；历史索引 Key 为 128 维</td>\n</tr>\n<tr>\n<td>weights_proj / k_norm</td>\n<td><code>[32,7168]</code>；两个 <code>[128]</code> 参数</td>\n<td>索引头权重与 Key LayerNorm</td>\n</tr>\n<tr>\n<td>index_topk / freq</td>\n<td>2048 / 1</td>\n<td>每个 DSA 层独立检索，不跨层复用 Top-k</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>Indexer 用较便宜的表示对历史 Key 打分，主 MLA 只在选择的位置聚合内容，最后应用 Kimi 的输出门与 o_proj。<code>index_rope_dim=0</code>、Key LayerNorm 与 <code>index_topk_freq=1</code> 由<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/configs/kimi_linear.py#L137\">配置校验</a>落实；<code>index_skip_topk_offset=1</code> 与 freq=1 结合不会跳过这些层的独立索引。</p>\n\n\n<blockquote>\n<p><strong>检索示例</strong>。若一个查询有 <code>8192</code> 个可见位置并进入稀疏路径，Indexer 为这些位置计算相关性，主注意力再从入选的最多 <code>2048</code> 个位置取 latent KV。下一个查询可能选中另一组位置，因此被本轮跳过的历史还要留在缓存里。缓存行数由可见历史决定，主注意力本轮的读取量由 Top-k 决定。</p>\n</blockquote>\n\n\n<p><strong>NoPE 是不做 RoPE 旋转，不是从权重和缓存布局中删除所有标为 rope 的维度。</strong> qk_head_dim 仍为 128+64，kv_a 输出仍为 512+64；容量必须读实际缓存分配器。主注意力读取被 Top-k 限制，但 Index-K 打分和历史 latent KV 的保留仍有长度成本，不能把“稀疏”推成整个系统 O(1)。短序列也可能使用 dense fallback，DSA 的预算上限不等于每步固定访问 2048 个有效 token。</p>\n\n\n<h3>1.4 Latent MoE 如何减少计算，为什么没有减少常驻专家数</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-006.svg\" alt=\"Latent MoE：先路由，再在较窄空间执行专家\"></figure>\n\n\n<p><strong>先决定由谁处理。</strong> Router 对当前位置的 <code>7168</code> 维输入给 896 个专家分别打分。sigmoid 和校正 bias 影响谁能进入 Top-16，选中的专家再按对应分数加权归并。一个 token 的结果可以走多个专家，下一位置会用自己的输入重新选。</p>\n\n\n<p><strong>再决定在哪个空间计算。</strong> 路由专家接收投影后的 <code>3584</code> 维输入。每个专家各做一次 gate 和 up 投影到 <code>3072</code> 维，SiTU 对它们的结果做门控相乘，down 投影回 <code>3584</code>。16 路结果加权、归一化、升回 <code>7168</code> 后，与在原始 <code>7168</code> 维空间工作的共享分支相加。这样既缩小路由专家矩阵，也保留一个始终参与的处理路径。</p>\n\n\n<pre><code># 单位置的逻辑形状，省略 SiTU 门控细节和 TP/EP 分片\n# Router: [1,7168] → [1,896] → 16 个专家 ID 及对应权重\n# 路由分支: [1,7168] → [1,3584] → 16 路专家输出 [16,3584]\n# 16 路加权归并: [16,3584] → [1,3584] → [1,7168]\n# 共享分支: 两个专家直接处理 [1,7168]，结果与路由分支相加\n</code></pre>\n\n\n<p>SiTU-GLU 也不是普通 SiLU：<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/layers/activation.py#L204\">参考激活</a>对 gate 使用 <code>β·tanh(g/β)·sigmoid(g)</code>，对 up 使用 <code>β_linear·tanh(u/β_linear)</code>，再相乘；本权重 β=4、β_linear=25。错用普通 SwiGLU，即使维度完全一致，数值也会改变。</p>\n\n\n<p>按专家矩阵形状独立计算，单路由专家逻辑参数为 <code>3×3072×3584=33,030,144</code>；92 层、896 个专家合计 <strong>2,722,740,830,208</strong>。这解释了为什么参数主体是路由专家，文件中却只存约一半数量的 packed U8 元素。选择 16 个专家限制每 token 的计算与数据访问，不意味着其余 880 个可以从部署中消失。</p>\n\n\n<h3>1.5 Attention Residual 如何组织跨深度信息</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-007.svg\" alt=\"Decoder Block：跨深度聚合与 token 注意力分工\"></figure>\n\n\n<p><strong>先区分两个轴。</strong> KDA/DSA 让一个位置读前面的位置。Attention Residual 让同一个位置在进入当前子层时，从网络更浅处的多份表示中取信息。它读取历史块快照和当前块的累积流，为每份表示打分，沿块维 softmax 加权求和，再做输出归一化。注意力和前馈子层都有各自的聚合入口，由 <code>self_attention_res_proj/norm</code> 和 <code>mlp_res_proj/norm</code> 权重控制。</p>\n\n\n<pre><code># 同一个 token 的跨深度聚合示意，假定此处有两个有效快照和一份当前流。\n# 输入: bank [1,2,7168]，当前流 [1,7168]\n# 每份 7168 维表示 → 1 个分数；三个分数 → 3 个 softmax 权重\n# 例如权重 [0.2,0.5,0.3]，先加权三份向量，再对结果做 RMSNorm。\n# 输出 [1,7168] 进入当前子层，整个过程没有读取其他 token 的快照。\n</code></pre>\n\n\n<p><code>attn_res_block_size=12</code> 以 Decoder 层分块。<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/layers/attn_residual.py#L66\">聚合代码</a>可缓存 Norm 与打分投影的乘积并选择 TMA/Triton 融合路径；<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/models/kimi_k3.py#L3167\">模型快照银行</a>负责 PP 传递边界。融合要保留原有 score、归一化和快照写入语义，否则可能让外部草稿读取到错误特征流。</p>\n\n\n<h3>1.7 模型逻辑参数、磁盘字节和运行时精度如何对应</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-008.svg\" alt=\"权重格式：逻辑参数、打包元素和字节数不同\"></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>权重组成</strong></th>\n<th><strong>数据区 GiB</strong></th>\n<th><strong>容量含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>路由专家 packed</td>\n<td>1267.875</td>\n<td>U8 容器，每字节 2 个 FP4</td>\n</tr>\n<tr>\n<td>路由专家 scale</td>\n<td>79.242</td>\n<td>每 32 个逻辑权重 1 个 U8 E8M0 组尺度</td>\n</tr>\n<tr>\n<td>KDA / DSA 主注意力</td>\n<td>57.051 / 10.380</td>\n<td>大矩阵主要 BF16；部分小参数 F32</td>\n</tr>\n<tr>\n<td>共享专家 / latent 投影</td>\n<td>22.641 / 8.805</td>\n<td>共享专家可分片；latent 投影在该路径复制</td>\n</tr>\n<tr>\n<td>其他模块</td>\n<td>见逐张量清单</td>\n<td>包含 Router、嵌入/LM Head、视觉、归一化等</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>完整数据区为 <strong>1,561,217,377,280 bytes（1453.997 GiB）</strong>；96 个完整文件另含约 75.8 MB 头部，合计约 1.420 TiB。按 packed 展开、排除 scale 的张量审计得到约 2.780T 逻辑元素。它与官方约 2.8T 是近似量级一致的不同统计口径。</p>\n\n\n<pre><code># 只取一个专家矩阵中的 32 个逻辑权重，不含对齐和文件头。\n# FP4 数值: 32 × 4 bit = 16 B\n# E8M0: 这组共用一个尺度，再占 1 B，因此磁盘数据区共 17 B。\n# 同一组若展开为 BF16: 32 × 2 B = 64 B。\n# 容量看存储与运行布局；激活规模看一个 token 实际访问哪些专家。\n</code></pre>\n\n\n<p>模型卡的“MXFP4 weights / MXFP8 activations”描述不能替代存储检查。本次头部只有 U8、BF16、F32；激活是在运行时量化产生的。把整个模型反量化为 BF16 会把显存推向数 TB 量级，选卡预算必须以前述混合格式和实际专家内核保持生效为条件。</p>",
+      "diagram": {
+        "title": "Kimi K3.1 Pro：递推层与显式检索层共享输入，不共享状态类型",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Token / 视觉 embedding",
+            "detail": "统一语言主干输入",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "KDA",
+            "detail": "递推压缩历史：请求级矩阵和短卷积历史",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Gated DSA",
+            "detail": "采集索引并读取选中历史 latent",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Latent MoE",
+            "detail": "先在较窄空间路由专家，再回主干",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "KDA 状态",
+            "detail": "与长度无简单线性关系",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "DSA 历史池",
+            "detail": "占用随历史长度和布局变化",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "token 表示"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "混合层逻辑关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "前馈路径"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "递推更新"
+          },
+          {
+            "from": "n5",
+            "to": "n2",
+            "label": "稀疏检索"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "2. SGLang 从权重装载到生成的适配",
+      "html": "<h3>2.5 混合缓存与前缀恢复</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-009.svg\" alt=\"混合缓存：固定状态与随长度增长的历史表\"></figure>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-kimi-k31-pro/figures/figure-010.svg\" alt=\"前缀复用：命中 token 还不足以恢复运行\"></figure>\n\n\n<p>在这个模型里，前缀缓存必须同时考虑 KDA 状态、短卷积历史、latent KV 和 Index-K。<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/mem_cache/unified_cache/components/mamba.py#L196\">缓存恢复</a>会对命中的 KDA 状态 Copy-on-Write，保护其他分支不被当前请求原地更新。KV 命中边界可能超过最近可恢复的 KDA 边界，运行时要选共同恢复位置并重放必要后缀。</p>\n\n\n<p>图 15 可以按四个动作读。① 用 token 序列沿树找共享前缀。② 同时找 DSA 历史页和能够恢复的 KDA 检查点。③ 从共同位置取得历史页引用，并为当前请求准备可独立写入的递推状态。④ 处理共同位置之后的输入，把新状态和新页挂到本请求的分支。这里的检查点指已经处理完某个 token 时的一组状态，和磁盘上的模型权重文件用途不同。</p>\n\n\n<blockquote>\n<p><strong>前缀恢复示例</strong>。假设 100K 输入在 radix 树中匹配了 95K，但 95K 处没有可恢复的 KDA 检查点，最近一个可用状态在 80K。两条路径按 80K 建立共同的恢复点，其后按实现回放或计算。95K 匹配长度和 80K 实际恢复点可以同时成立。耗时还要结合 KDA replay、CPU/远端回迁和排队看。</p>\n</blockquote>\n\n\n<p>Radix cache 决定匹配和分支，HiCache L2 与存储后端决定数据所在层级，KDA 状态保留策略决定哪些边界可以恢复。评估长会话前缀时要分别记录这三个环节。</p>",
+      "diagram": {
+        "title": "混合缓存：固定状态与随长度增长的历史表（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "一个运行请求",
+            "detail": "TP8；无 DCP",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "69 层 KDA 状态",
+            "detail": "每头 128 × 128；参考状态精度 FP32",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "每 rank 51.75 MiB",
+            "detail": "只计一个 SSM 状态槽；另加卷积状态",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "24 层 DSA 缓存",
+            "detail": "Latent KV + Index-K；参考 656 + 132 B/层/token",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n4",
+            "label": "18,912 B / token",
+            "detail": "无 DCP 时每 rank 保留；1M tokens ≈ 18.47 GiB",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "3. 选卡、显存与并发容量",
+      "html": "<h3>3.1 B300 单机与 GB300 的资源边界</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>部署资源</strong></th>\n<th><strong>可核实的物理边界</strong></th>\n<th><strong>本 case 的选择</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>DGX B300 / 同类 8-GPU 服务器</td>\n<td>NVIDIA 用户指南：8×288 GB HBM，总标称约 2.3 TB</td>\n<td>8 卡作为单机主场景；容量方案优先从这个规格验证</td>\n</tr>\n<tr>\n<td>GB300 NVL72</td>\n<td>72 GPU / 36 Grace CPU 的机柜级系统；不是一张大卡</td>\n<td>配方的 8 GPU 部署跨两个 4-GPU tray，需要对应 MNNVL / nnodes 设置</td>\n</tr>\n<tr>\n<td>GPU HBM 与 Grace/主机内存</td>\n<td>CPU 内存不等于 GPU 可见 HBM</td>\n<td>本预算不靠 CPU 内存凑常驻权重，暂不承诺 offload 路径</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>来源：<a href=\"https://docs.nvidia.com/dgx/dgxb300-user-guide/introduction-to-dgxb300.html\">NVIDIA DGX B300 用户指南</a>、<a href=\"https://www.nvidia.com/en-us/data-center/gb300-nvl72/\">GB300 NVL72</a>及固定 SGLang 配方。本文用 288×10⁹ B≈268.22 GiB 作十进制换算算例；<strong>不是断言所有 B300/GB300 SKU 的 nvidia-smi 可用值都等于它</strong>。上线验收以每张卡 <code>memory.total</code> 为准，不把标称 GB、GiB、机柜总 HBM 或 CPU 内存混加。</p>\n\n\n<blockquote>\n<p><strong>先用硬下界排除 4 卡。</strong> 即使假定每个权重字节都能理想四等分，<code>1453.997 GiB ÷ 4 ≈ 363.50 GiB/卡</code>，也高于 <code>288 GB ≈ 268.22 GiB/卡</code>。所以 4 卡连原生权重的下界都过不了，缓存参数调得再小也无助于这一步。8 卡只通过了这道下界检查，后续还要算复制项和缓存。</p>\n</blockquote>\n\n\n<h3>3.2 权重分片与复制项</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>单 rank 的权重项</strong></th>\n<th><strong>原生 TP8 的分配方式</strong></th>\n<th><strong>与理想均分的差异</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>路由专家 packed + scale</td>\n<td>本地专家数 × 对齐后的本地 intermediate</td>\n<td>TP8/EP1 无 intermediate padding；TP16/EP1 可能有 1/3 增量</td>\n</tr>\n<tr>\n<td>latent down/up、Router、部分低秩投影与 Norm</td>\n<td>多个模块复制到各 rank</td>\n<td>不会随 TP 完全缩小</td>\n</tr>\n<tr>\n<td>共享专家</td>\n<td>普通路径按 TP 分；EP A2A 可改为复制或指定 shared-expert TP</td>\n<td>EP 增大后不能假定共享权重仍按原 TP 分摊</td>\n</tr>\n<tr>\n<td>视觉与 Projector</td>\n<td>本预算按完整副本保守计入</td>\n<td>语言 TP 不自动等于视觉模型切分</td>\n</tr>\n<tr>\n<td>DCP Query 副本</td>\n<td>启用 DCP 时另留约 1.266 GiB/rank 规划项</td>\n<td>是否 alias 或释放原缓冲还需真实 post-load 采样</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>纯序列化数据区除以 8 是 <strong>181.750 GiB/rank</strong>。把上述分片与复制按本次固定源码分类计入，得到 <strong>约 192.140 GiB/rank</strong> 的布局估算。这个值是可复核的逐张量规划账，不声称就是 <code>torch.cuda.memory_allocated</code>；新增融合副本、偏置、padding、权重吸收和临时重排还需校准。计算器输出每一类原始字节以及明确的额外余量，避免把未知开销藏进一个“模型大小”数值。</p>\n\n\n<p>计算器拿到每个 tensor 的字节数和归属后逐项决定计费方式。可切分的大矩阵取本 rank 的份额，复制项按完整张量计入，专家矩阵以对齐后的本地宽度计费。DCP 打开后，另列复制 Q 投影的规划项，以便启动时用权重加载后日志单独校准。这就能解释为何 <code>181.750</code>、<code>192.140</code> 和最终显存预算是三个不同口径。</p>\n\n\n<blockquote>\n<p><strong>复制项示例</strong>。如果一块权重全量 <code>8 GiB</code>，TP8 均分时每卡 <code>1 GiB</code>，完整复制时每卡 <code>8 GiB</code>。模型按文件大小直接除以 8，会漏算这块矩阵每卡多出的 <code>7 GiB</code>。这就是先按张量归类、再逐 rank 加总的原因。</p>\n</blockquote>\n\n\n<h3>3.3 KDA 状态与 DSA 历史缓存的字节账</h3>\n\n\n<p><strong>两类缓存先选不同的计费单位。</strong> KDA 问的是要保存多少份「这条序列走到某位置的状态」，以状态槽计费。DSA 问的是还能回查多少个历史位置，以 token 行计费。下面把每层字节数乘层数，最后才乘槽数或历史长度。</p>\n\n\n<p>以 FlashMLA 为参考，latent KV 不是简单的 576 个 FP8 字节：512 维内容占 512 B、按 128 一组的尺度占 16 B、64 维后缀按 BF16 保存占 128 B，合计 <strong>656 B/层/token</strong>；Index-K 是 128 B 加 4 B scale，即 <strong>132 B/层/token</strong>。计算来自<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/mem_cache/kv_cache_configurator.py#L3545\">布局函数</a>与<a href=\"https://github.com/sgl-project/sglang/blob/ed4b1752f7d58c81e040518c5f6f9af26f01d2fb/python/sglang/srt/model_executor/pool_configurator.py#L585\">索引缓存计费</a>。TRT-LLM / Prims-TS 可走 raw FP8 布局，字节数和数值路径不同，P/D 两端必须选兼容布局。</p>\n\n\n<p>以 FP32 KDA 状态、BF16 卷积历史、FlashMLA 的 FP8/scale/BF16 混合 KV 参考布局计算，TP8 / attention-DP1：</p>\n\n\n<pre><code>每个 KDA 状态槽（每 rank）\n  SSM  = 69 × (96/8) × 128 × 128 × 4 B = 51.75 MiB\n  Conv = 69 × 3 × 3 × (96/8) × 128 × 2 B ≈ 1.82 MiB\n  合计 ≈ 53.57 MiB\n\n24 层 DSA 每个逻辑 token\n  latent KV = 24 × 656 B\n  index-K   = 24 × 132 B\n  合计      = 18,912 B / token\n\n1,048,576 tokens 的 DSA KV（每 rank）\n  DCP1：18.46875 GiB\n  DCP8： 2.30859 GiB（另按 physical page 粒度向上对齐）\n</code></pre>\n\n\n<p>多个 KDA 槽不是每条请求仅一个主状态的同义词。默认保留缓存分支、decode 锁与 overlap/extra buffer 时，规划按每请求 5 个槽，并额外保留池 padding；本例总计约 0.314 GiB/rank。关闭 prefix cache 或改变策略会改变槽数。DCP 切 DSA 历史 token，不把这份 KDA 状态再除以 8。</p>\n\n\n<blockquote>\n<p><strong>逐项读公式。</strong> TP8 下每 rank 拿 <code>96÷8=12</code> 个 KDA 头。每头 <code>128×128</code> 个 FP32 数，69 层合计 <code>51.75 MiB</code>。卷积的两个 <code>3</code> 分别来自 Q/K/V 三路和窗口 4 所需的前三步历史。DSA 在 DCP8 下把 <code>1,048,576</code> 个逻辑位置摊成约 <code>131,072</code> 行/rank，再乘 24 层合计的 <code>18,912 B/行</code>。因此长请求增加主要吃 DSA 行，更多可恢复前缀则会多吃 KDA 槽。</p>\n</blockquote>\n\n\n<h3>3.6 加载、Prefill 和 Decode 的峰值</h3>\n\n\n<p><strong>加载阶段看「旧布局与新布局重叠多久」。</strong> 记录权重刚读入、重排/融合中以及 post-load 后三个点。第一个峰值可能来自同时保留 checkpoint 切片、临时转换区和内核布局。post-load 后稳定值才适合校准权重常驻预算。</p>\n\n\n<p><strong>Prefill 阶段看「一次送入多少新位置」。</strong> 同样 128K 输入，较大 chunk 往往让同一批活跃的激活、AttnRes bank 和索引工作区更大；减小 chunk 会增加轮数，还可能影响 TTFT 和与 Decode 的交错。长度固定时，可以单独改变 chunk 观察这段峰值。</p>\n\n\n<p><strong>Decode 阶段看「每轮服务多少请求、验证多少候选」。</strong> CUDA Graph 捕获按 batch 形状准备缓冲，DFLASH 又为草稿、多个验证行和状态提交准备空间。记录捕获时峰值以及实际并发和 spec 负载的峰值，区分预分配与活跃缓存。</p>\n\n\n<p>实机至少记录三个阶段的每 rank 峰值，而不是只报一个 nvidia-smi 截图。容量要按最紧的 rank 检查，PP 也要看最重 stage，不能用全机剩余显存的平均数掩盖单卡 OOM。若 0.85 下启动预算不足，先看权重格式、复制、page 布局与卡实际可见容量，再决定是否调整比例；盲目提高比例会挤压 Prefill/Graph 的运行余量。</p>\n\n\n<blockquote>\n<p><strong>定位示例</strong>。若同一配置能完成加载和短请求，只有长 Prefill 进入更大的 chunk 时 OOM，先对照失败时刻的索引临时区和每 rank 激活峰值。若 OOM 发生在第一条请求前的 Graph 捕获，就按捕获 batch、draft/verify 工作区和实际静态池余额核对。两种现象需要不同阶段的证据。</p>\n</blockquote>"
+    }
+  ],
+  "diagram": {
+    "title": "Kimi K3.1 Pro：递推层与显式检索层共享输入，不共享状态类型",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "Token / 视觉 embedding",
+        "detail": "统一语言主干输入",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "KDA",
+        "detail": "递推压缩历史：请求级矩阵和短卷积历史",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "Gated DSA",
+        "detail": "采集索引并读取选中历史 latent",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "Latent MoE",
+        "detail": "先在较窄空间路由专家，再回主干",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "KDA 状态",
+        "detail": "与长度无简单线性关系",
+        "column": 0,
+        "row": 1,
+        "tone": "kv"
+      },
+      {
+        "id": "n5",
+        "label": "DSA 历史池",
+        "detail": "占用随历史长度和布局变化",
+        "column": 1,
+        "row": 1,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "token 表示"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "混合层逻辑关系"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "前馈路径"
+      },
+      {
+        "from": "n1",
+        "to": "n4",
+        "label": "递推更新"
+      },
+      {
+        "from": "n5",
+        "to": "n2",
+        "label": "稀疏检索"
+      }
+    ]
+  }
+}

@@ -1,0 +1,281 @@
+{
+  "kind": "component-study",
+  "id": "deepgemm",
+  "title": "DeepGEMM 技术白皮书 · 公开源码研读",
+  "summary": "从 FP8/FP4/BF16 矩阵乘法读懂 scale 契约、Grouped GEMM 与 Mega MoE。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/DeepGEMM 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/DeepGEMM 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/DeepGEMM/tree/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "GPU 算子 / GEMM",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "DeepGEMM",
+    "GPU 算子 / GEMM",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "gemm",
+      "title": "为什么低精度 GEMM 不只是把 dtype 改成 FP8",
+      "html": "<p>DeepGEMM 在 NVIDIA GPU 上提供 FP8、FP4、BF16 GEMM，以及 MQA logits、Mega MoE、HC 等相关内核。调用时既要正确理解矩阵形状和布局，又要提供与量化粒度一致的 scale 信息。例如 NT 接口逻辑上使用 A×Bᵀ；不应简单把权重的物理打包形状当作参数规模。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "低精度 GEMM：权重数据、scale 布局与计算同时正确才可用",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "输入 A、权重 B",
+            "detail": "FP8 / FP4 / BF16 各自的 dtype 和逻辑形状",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Scale factor",
+            "detail": "量化粒度决定 scale 张量；变换布局和对齐",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "DeepGEMM kernel",
+            "detail": "JIT 编译低精度乘加，按硬件布局读取",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "输出 D",
+            "detail": "D=C+A×B（NT 接口按 B 的逻辑转置）",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "配置与数据"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "数据 + scale"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "乘加结果"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scale",
+      "title": "Scale factor 的两种输入方式与 SM90/SM100 差异",
+      "html": "<p>官方专门规范 scale tensor 的形状、dtype、stride 与 transform pipeline。可以提供原始 scale 让接口内部转换，也可提前转换并复用，以避免每次重复准备。SM90 与 SM100 的格式并不相同；SM100 使用打包的 UE8M0，四个值塞进一个 int32。还需满足 TMA 对齐和 MN-major 等布局要求。</p>\n<p>不能只核对 scale 的元素数；错误 dtype/stride 可能令 GEMM 失败或数值与参考不同。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/docs/scaling-factor-format.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "同一 scale 值，两条不同布局准备路径",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "原始 SF",
+            "detail": "核对量化 recipe / shape / dtype",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "接口内 transform",
+            "detail": "按次转换，简单但可能重复开销",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "提前 transform",
+            "detail": "权重 scale 可缓存复用，满足布局契约",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "kernel",
+            "detail": "两条路径在逻辑值正确时供算子使用",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原始输入"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "预变换路径"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "转换后布局"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "已对齐布局"
+          }
+        ]
+      }
+    },
+    {
+      "id": "grouped",
+      "title": "Grouped GEMM 与 Mega MoE：按专家组织工作量",
+      "html": "<p>MoE 每轮路由到各专家的 token 数不同。M-grouped 把专家的数据组织成对齐、可定位的区间，GPU 依据 group 布局执行；Mega MoE 则将多段计算与通信重叠组织。不能因为某个 kernel 跑满 Tensor Core 就推导端到端服务吞吐同比提升。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "专家计算：接收有效行 → 分组矩阵乘 → 结果",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "路由 / 接收 token",
+            "detail": "每专家行数不均匀",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Grouped layout",
+            "detail": " aligned boundaries，按 group 构造有效 M",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "GEMM",
+            "detail": "专家权重与 scale 放在相应分组",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "专家输出",
+            "detail": "交给汇聚或下一阶段",
+            "column": 3,
+            "row": 0,
+            "tone": "communication"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "专家计数"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "按组读取"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "输出"
+          }
+        ]
+      }
+    },
+    {
+      "id": "jit",
+      "title": "JIT 与精度测试：Ready 不等于所有形状都热",
+      "html": "<p>固定版本使用 DeepJIT，设备算子运行时编译。部署时固定镜像、toolkit、GPU capability、tile size 和量化格式，验证首次路径、热路径、极小/长输入形状与数值参考。H800 的官方算子峰值不是 H20 服务的证据。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/README.md\">固定版本官方原文</a>。</p>"
+    },
+    {
+      "id": "official-5",
+      "title": "官方原文 · Scaling Factor Format（英文规范）",
+      "html": "<aside><p>官方开源技术文章原文，MIT 许可。本在线排版保留原文正文和固定来源，图片改为上游固定来源链接；前面的中文机制手册为本站个人解读，而非上游新发布的白皮书。</p></aside>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM/blob/057ca5964aae0879ff2e0eb71ee05a3cb0ba3df7/docs/scaling-factor-format.md\">官方原始技术文章</a>。</p>\n<h2>DeepGEMM Scaling Factor Format</h2>\n\n\n<p>This document specifies the scaling factor (SF) tensor contract for DeepGEMM's FP8/FP4 GEMM APIs: required shapes, dtypes, strides, the transform pipeline, and how to call the APIs correctly. Source of truth:</p>\n\n\n<ul>\n<li><code>csrc/apis/layout.hpp</code> — SF transform dispatch (<code>transform_sf_into_required_layout</code>, <code>transform_k_grouped_sf_into_required_layout</code>)</li>\n<li><code>csrc/utils/layout.hpp</code> — SF layout validation (<code>check_sf_layout</code>)</li>\n<li><code>csrc/apis/gemm.hpp</code> — GEMM argument checks</li>\n<li><code>csrc/apis/attention.hpp</code>, <code>csrc/apis/mega_moe.hpp</code>, <code>deep_gemm/mega/__init__.py</code> — attention / mega MoE SF requirements (Section 6)</li>\n<li><code>csrc/jit_kernels/impls/smxx_layout.hpp</code> — host-side transform launchers</li>\n<li><code>deep_gemm/include/deep_gemm/impls/smxx_layout.cuh</code> — transform kernels</li>\n<li><code>tests/test_layout.py</code>, <code>tests/test_fp8_fp4.py</code>, <code>tests/generators.py</code> — working usage examples</li>\n</ul>\n\n\n<h2>1. Definitions</h2>\n\n\n<h3>1.1 Quantization Recipe</h3>\n\n\n<p><code>recipe = (gran_m, gran_n, gran_k)</code> describes the <strong>SF storage</strong> granularity (not the compute granularity): one SF value covers a <code>gran_m x gran_k</code> block of A (or <code>gran_n x gran_k</code> of B).</p>\n\n\n<p>Given A of shape <code>[·, M, K]</code> and B of shape <code>[·, N, K]</code> (the leading <code>·</code> batch/group dimension is optional), the untransformed SFs must have:</p>\n\n\n<pre><code>SFA shape: [·, ceil_div(M, gran_m), ceil_div(K, gran_k)]    dtype: float32\nSFB shape: [·, ceil_div(N, gran_n), ceil_div(K, gran_k)]    dtype: float32\n</code></pre>\n\n\n<p>Rules:</p>\n\n\n<ul>\n<li>Pass exactly one of <code>recipe</code> or the <code>recipe_a</code> + <code>recipe_b</code> pair. Use <code>recipe_a = (gran_m, gran_k_a)</code> / <code>recipe_b = (gran_n, gran_k_b)</code> (2-tuples) when A and B use different K granularities.</li>\n<li>Supported <code>gran_k</code>: <code>32</code> or <code>128</code> on SM100; <code>128</code> only on SM90.</li>\n</ul>\n\n\n<h3>1.2 SF Value Constraint</h3>\n\n\n<p>Every <code>float32</code> SF value must be an exact power of 2: bit pattern <code>[0][8-bit exponent][23 mantissa bits = 0]</code>. Sign bit and mantissa must be zero; this is asserted on device (<code>DG_TRAP_ONLY_DEVICE_ASSERT((value &amp; 0x807fffffu) == 0)</code> in <code>smxx_layout.cuh</code>).</p>\n\n\n<p>When producing SFs from a quantization cast kernel, pass <code>round_sf=True</code> to guarantee this.</p>\n\n\n<h3>1.3 Constants</h3>\n\n\n<ul>\n<li><code>packed_sf_dtype</code> = <code>int32</code> (4 UE8M0 exponents packed per element, see Section 7.1)</li>\n<li><code>ALIGN_MN</code> = <code>16 bytes / sizeof(int32)</code> = <code>4</code> (TMA requires <code>stride(-1)</code> to be a multiple of 16 bytes)</li>\n</ul>\n\n\n<h2>2. Two Ways to Provide SFs</h2>\n\n\n<table>\n<thead>\n<tr>\n<th>Path</th>\n<th>SF dtype</th>\n<th>Extra kernel launch</th>\n<th>When to use</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>A. Untransformed</td>\n<td><code>float32</code></td>\n<td>Yes — DeepGEMM launches a transform kernel per GEMM call</td>\n<td>Prototyping, correctness testing</td>\n</tr>\n<tr>\n<td>B. Pre-transformed</td>\n<td><code>int32</code> (packed UE8M0)</td>\n<td>No — layout is only validated</td>\n<td>Production; weights (transform once, cache) and activations (produce directly from the cast kernel)</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>For path B, the recipe passed to the GEMM must have <code>gran_m = gran_n = 1</code> (the transform broadcasts SFs along MN), with <code>gran_k</code> unchanged.</p>\n\n\n<h2>3. Pre-transformed SF Format Contract (Path B)</h2>\n\n\n<p>A pre-transformed SF tensor for <code>mn</code> rows and <code>k</code> columns with granularity <code>(1, gran_k)</code> must satisfy (validated by <code>check_sf_layout</code> in <code>csrc/utils/layout.hpp</code>):</p>\n\n\n<pre><code>dtype:       int32 (packed UE8M0)\nshape:       [·, mn, packed_sf_k]          where packed_sf_k = ceil_div(k, gran_k * 4)\nstride(-3):  stride(-1) * size(-1)         # outer/group dimension packed tightly\nstride(-2):  1                             # contiguous along MN (\"MN-major\")\nstride(-1):  align(mn, 4)                  # TMA 16-byte alignment\n</code></pre>\n\n\n<p>Note the tensor is <strong>MN-major</strong>: the MN dimension is the contiguous one, so the underlying memory is <code>packed_sf_k</code> slices of <code>align(mn, 4)</code> elements each (see Section 7.2 for a diagram).</p>\n\n\n<h2>4. The Transform: <code>transform_sf_into_required_layout</code></h2>\n\n\n<pre><code class=\"language-python\">deep_gemm.transform_sf_into_required_layout(\n    sf,                        # torch.Tensor, float32 or int32\n    mn,                        # int: M (if is_sfa) or N\n    k,                         # int\n    recipe,                    # (gran_m, gran_n, gran_k) or (gran_mn, gran_k)\n    num_groups=None,           # int: set if sf has a leading group dimension\n    is_sfa=None,               # bool: REQUIRED with a 3-tuple recipe; FORBIDDEN with a 2-tuple\n    disable_ue8m0_cast=False,\n    psum_layout=None,          # torch.Tensor: only for SFA under the PSUM layout (skips gap rows)\n) -&gt; torch.Tensor\n</code></pre>\n\n\n<p>Recipe form rules (asserted in <code>csrc/apis/layout.hpp</code>):</p>\n\n\n<ul>\n<li>3-tuple <code>(gran_m, gran_n, gran_k)</code>: must also pass <code>is_sfa</code> (<code>True</code> selects <code>gran_m</code>, <code>False</code> selects <code>gran_n</code>).</li>\n<li>2-tuple <code>(gran_mn, gran_k)</code>: must NOT pass <code>is_sfa</code>.</li>\n</ul>\n\n\n<p>Dispatch table (<code>csrc/apis/layout.hpp</code>):</p>\n\n\n<table>\n<thead>\n<tr>\n<th>Input dtype</th>\n<th><code>gran_mn</code></th>\n<th><code>gran_k</code></th>\n<th>Arch</th>\n<th>Action</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>float32</code></td>\n<td>1</td>\n<td>128</td>\n<td>SM90 (or <code>disable_ue8m0_cast</code>)</td>\n<td>Transpose to MN-major, TMA-aligned <code>float32</code> (no packing)</td>\n</tr>\n<tr>\n<td><code>float32</code></td>\n<td>128</td>\n<td>128</td>\n<td>SM90 (or <code>disable_ue8m0_cast</code>)</td>\n<td>Validate only (no transform)</td>\n</tr>\n<tr>\n<td><code>float32</code></td>\n<td>any</td>\n<td>32 or 128</td>\n<td>SM100</td>\n<td>Broadcast along MN to <code>gran_mn=1</code>, then pack to UE8M0 <code>int32</code>, MN-major, TMA-aligned</td>\n</tr>\n<tr>\n<td><code>int32</code></td>\n<td>1</td>\n<td>32 or 128</td>\n<td>SM100</td>\n<td>Validate only (already pre-transformed; must satisfy Section 3)</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>For the SM100 <code>float32</code> row, the returned tensor is exactly the pre-transformed format defined in Section 3: shape <code>[·, mn, ceil_div(k, gran_k * 4)]</code>, dtype <code>int32</code>, strides <code>(align(mn, 4) * ceil_div(k, gran_k * 4), 1, align(mn, 4))</code>. It can be cached and passed back to later calls, which then hit the <code>int32</code> validate-only row.</p>\n\n\n<h3>Example: transform weight SFs once and cache</h3>\n\n\n<pre><code class=\"language-python\">import deep_gemm\n\n# Weights for fp8_einsum 'bhr,hdr-&gt;bhd': B operand = [h, d, r], so N=d, K=r, batch=h.\n# Untransformed SFB: [h, ceil_div(d, 128), ceil_div(r, 128)], float32\nsfw = deep_gemm.transform_sf_into_required_layout(\n    sf=scale_factor,\n    mn=d, k=r,\n    recipe=(1, 128, 128),  # (gran_m, gran_n, gran_k) of the ORIGINAL quantization\n    is_sfa=False,          # this is SFB, so gran_mn = gran_n = 128\n    num_groups=h,\n)\n# sfw: [h, d, ceil_div(r, 128 * 4)], int32, MN-major, TMA-aligned. Cache and reuse.\n\ndeep_gemm.fp8_einsum(\n    'bhr,hdr-&gt;bhd',\n    (x_fp8, sfx),\n    (w_fp8, sfw),          # pre-transformed: no transform kernel launched for SFB\n    out,\n    recipe=(1, 1, 128),    # gran_n is now 1 (broadcast during the transform); gran_k unchanged\n)\n</code></pre>\n\n\n<p>This works for SFB because <code>'bhr,hdr-&gt;bhd'</code> does not permute the B operand. To also pre-transform the activation SFA, see Section 6.2 — <code>fp8_einsum</code> permutes SFs internally, which changes how the transform must be applied.</p>\n\n\n<h3>Example: produce pre-transformed SFs directly from a cast kernel</h3>\n\n\n<p>Cast kernels can emit the packed <code>int32</code> SF directly, so no transform is ever needed (e.g., <code>per_token_cast</code> from <code>tile_kernels</code>):</p>\n\n\n<pre><code class=\"language-python\">from tile_kernels.quant import per_token_cast\n\na_fp8, sfa = per_token_cast(\n    x=activation,                       # [num_tokens, hidden], bf16\n    fmt='e4m3',\n    num_per_channels=128,               # = gran_k\n    round_sf=True,                      # SF values are exact powers of 2 (Section 1.2)\n    use_tma_aligned_col_major_sf=True,  # MN-major + TMA-aligned strides (Section 3)\n    use_packed_ue8m0=True,              # packed int32 output\n)\n# a_fp8: [num_tokens, hidden], float8_e4m3fn\n# sfa:   [num_tokens, ceil_div(hidden, 128 * 4)], int32, satisfies Section 3\n\ndeep_gemm.m_grouped_fp8_fp4_gemm_nt_contiguous(\n    a=(a_fp8, sfa),        # int32 SF: validated, not transformed\n    b=(b_fp4, sfb),\n    d=output,\n    grouped_layout=grouped_layout,\n    recipe_a=(1, 128),     # (gran_m, gran_k): gran_m must be 1 for pre-transformed SFs\n    recipe_b=(1, 32),\n    use_psum_layout=True,\n)\n</code></pre>\n\n\n<h3>Example: simplest path (untransformed float32 SFs)</h3>\n\n\n<pre><code class=\"language-python\"># A: [m, k] FP8, quantized at 1x128; SFA: [m, ceil_div(k, 128)], float32\n# B: [num_groups, n, k] FP4, quantized at 32x32; SFB: [num_groups, ceil_div(n, 32), ceil_div(k, 32)], float32\n# grouped_layout: [num_groups], int32, PSUM row boundaries:\n#   group i occupies A rows [align(layout[i-1], alignment), layout[i])\ndeep_gemm.m_grouped_fp8_fp4_gemm_nt_contiguous(\n    a=(a_fp8, sfa),\n    b=(b_fp4, sfb),\n    d=output,\n    grouped_layout=grouped_layout,\n    recipe_a=(1, 128),\n    recipe_b=(32, 32),     # float32 SFs may use any supported granularity\n    use_psum_layout=True,\n)\n# DeepGEMM launches the transform kernel internally for both SFs on every call.\n</code></pre>\n\n\n<h2>5. K-Grouped Contiguous Layout</h2>\n\n\n<p>K-grouped GEMM concatenates groups along K. The SM100 FP8 TN API uses logical operands <code>A = [sum_k, m]</code> and <code>B = [sum_k, n]</code>; the SM100 FP4 NT API uses <code>A = [m, sum_k]</code> and <code>B = [n, sum_k]</code>, backed by packed-byte storage <code>[m, sum_k / 2]</code> and <code>[n, sum_k / 2]</code>. Both produce <code>D = [num_groups, m, n]</code> and share the <code>grouped_layout</code> semantics below. APIs:</p>\n\n\n<pre><code class=\"language-python\">deep_gemm.k_grouped_fp8_gemm_tn_contiguous(   # SM100; SM90 uses k_grouped_fp8_gemm_nt_contiguous\n    a,                       # (tensor, sf) pair\n    b,                       # (tensor, sf) pair\n    d,\n    ks_cpu,                  # List[int] or None: per-group K sizes, on CPU\n    grouped_layout,          # torch.Tensor: [num_groups], int32, on device (num_groups &lt;= 128)\n    c,                       # although the signature defaults to None, k-grouped asserts c is\n                             # not None: pass an FP32 accumulator with the same shape as d\n                             # (d = c + sum over groups); passing None fails a DG_HOST_ASSERT.\n                             # Prefer passing the SAME tensor as d (c is d): the kernel then\n                             # accumulates in place. If c is a different tensor, DeepGEMM first\n                             # runs d.copy_(c) before the GEMM (an extra full copy)\n    recipe=(1, 1, 128),      # gran_m and gran_n MUST be 1; gran_k in {32, 128} on SM100\n    compiled_dims=\"mn\",\n    use_psum_layout=False,\n)\n\ndeep_gemm.k_grouped_fp4_gemm_nt_contiguous(   # SM100 only; same arguments\n    a, b, d, ks_cpu, grouped_layout, c,\n    recipe=(1, 1, 32), compiled_dims=\"mn\", use_psum_layout=False,\n)\n</code></pre>\n\n\n<p><code>k_alignment</code> below is the global MK alignment for contiguous layouts, set via <code>deep_gemm.set_mk_alignment_for_contiguous_layout(value)</code>. It must be a multiple of the kernel's <code>BLOCK_K</code>: 128 for FP8 on SM100 (SM90: exactly 128) and 256 for FP4. Every aligned K range must have zero A/B padding and valid corresponding SF padding.</p>\n\n\n<h3>5.1 <code>grouped_layout</code> and <code>ks_cpu</code> semantics</h3>\n\n\n<p>The meaning of <code>grouped_layout</code> depends on <code>use_psum_layout</code>:</p>\n\n\n<table>\n<thead>\n<tr>\n<th><code>use_psum_layout</code></th>\n<th><code>grouped_layout[i]</code> contains</th>\n<th><code>ks_cpu</code></th>\n<th><code>k_i</code> constraints</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>False</code></td>\n<td>group <code>i</code>'s K size directly</td>\n<td>required</td>\n<td>each <code>k_i % k_alignment == 0</code> and <code>k_i % gran_k == 0</code></td>\n</tr>\n<tr>\n<td><code>True</code></td>\n<td>cumulative (prefix-sum) end offset; group <code>i</code> occupies K range <code>[align(layout[i-1], k_alignment), layout[i])</code></td>\n<td>optional</td>\n<td><code>k_i</code> needs no alignment</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>With <code>use_psum_layout=True</code>:</p>\n\n\n<ul>\n<li>If <code>ks_cpu</code> is provided, it must contain the <strong>aligned</strong> sizes <code>align(k_i, k_alignment)</code> (each entry must be a multiple of <code>k_alignment</code>); the exact SF shape is then computed on the host.</li>\n<li>If <code>ks_cpu</code> is <code>None</code> or <code>[]</code>, group sizes are read from <code>grouped_layout</code> on the device, and the host allocates an upper bound of <code>(sf_k + 3 * num_groups) / 4</code> packed rows.</li>\n</ul>\n\n\n<h3>5.2 K-grouped SF contract</h3>\n\n\n<p>The SF input (per operand) is 2D. Two accepted dtypes:</p>\n\n\n<p><strong><code>float32</code> (DeepGEMM packs it):</strong> shape <code>[sum_sf_k, mn]</code> contiguous, where <code>sum_sf_k</code> = total SF rows over all groups (<code>k_i / gran_k</code> rows per group without PSUM; <code>align(k_i, k_alignment) / gran_k</code> with PSUM). Supported for <code>gran_k</code> 32 and 128. Requires <code>mn % 4 == 0</code>.</p>\n\n\n<p><strong><code>int32</code> pre-packed (validated only, no kernel):</strong> ONLY accepted on SM100 with <code>gran_k = 32</code>. For <code>gran_k = 128</code> you must pass <code>float32</code>. Contract:</p>\n\n\n<pre><code>shape:  [packed_sf_k, mn] where packed_sf_k &gt;= sum(ceil_div(k_i, gran_k * 4))   # larger is OK, e.g.\n        a buffer pre-allocated for the maximum K; unused trailing rows are ignored\nstride: [mn, 1] (contiguous); mn % 4 == 0\nlayout: each group starts at a new packed row; when a group's SF row count is not a\n        multiple of 4, the trailing UE8M0 slots of its last packed row are zero-filled\n</code></pre>\n\n\n<p>Note the k-grouped packed SF is plain contiguous <code>[packed_sf_k, mn]</code> — unlike Section 3, no padding is inserted along MN; instead <code>mn % 4 == 0</code> is a hard precondition.</p>\n\n\n<h3>5.3 Example: k-grouped with float32 SFs (non-PSUM)</h3>\n\n\n<pre><code class=\"language-python\">import torch, deep_gemm\n\ngran_k, k_alignment = 32, 128\ndeep_gemm.set_mk_alignment_for_contiguous_layout(k_alignment)\n\nks = [2048, 4096, 1024]                    # each a multiple of k_alignment (and gran_k)\nsum_k = sum(ks)\ngrouped_layout = torch.tensor(ks, device='cuda', dtype=torch.int32)  # per-group sizes (non-PSUM)\n\n# a_fp8: [sum_k, m] float8_e4m3fn;  sfa: [sum_k // gran_k, m] float32, contiguous\n# b_fp8: [sum_k, n] float8_e4m3fn;  sfb: [sum_k // gran_k, n] float32, contiguous\n# m and n must be multiples of 4 (SF packing precondition, Section 5.2)\nd = torch.zeros((num_groups, m, n), device='cuda', dtype=torch.float)\ndeep_gemm.k_grouped_fp8_gemm_tn_contiguous(\n    a=(a_fp8, sfa), b=(b_fp8, sfb), d=d,\n    ks_cpu=ks, grouped_layout=grouped_layout,\n    c=d,                     # same tensor as d: in-place accumulation, no extra copy\n    recipe=(1, 1, gran_k),\n)\n</code></pre>\n\n\n<h3>5.4 Example: k-grouped with pre-packed int32 SFs</h3>\n\n\n<pre><code class=\"language-python\"># Pack once with the dedicated helper (or produce packed SFs from your cast kernel):\nsfa_packed = deep_gemm.get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor(\n    sfa,                     # [sum_sf_k, mn] float32, contiguous\n    grouped_layout,          # semantics per Section 5.1\n    ks_cpu=ks,               # or None/[] with use_psum_layout=True\n    gran_k=32,               # int32 pre-packing path requires gran_k == 32\n    k_alignment=k_alignment,\n    use_psum_layout=False,\n)\n# sfa_packed: [sum(ceil_div(k_i, 32*4)), mn], int32\n\ndeep_gemm.k_grouped_fp8_gemm_tn_contiguous(\n    a=(a_fp8, sfa_packed), b=(b_fp8, sfb_packed), d=d,\n    ks_cpu=ks, grouped_layout=grouped_layout, c=d,\n    recipe=(1, 1, 32),       # gran_k stays 32; layout is validated, no transform kernel runs\n)\n</code></pre>\n\n\n<h3>5.5 Example: PSUM layout (dynamic group sizes)</h3>\n\n\n<pre><code class=\"language-python\"># real_ks may be unaligned; groups are stored padded to k_alignment\ndef build_psum_layout(real_ks, k_alignment):\n    psum, prev_end = [], 0\n    for k in real_ks:\n        end = (prev_end + k_alignment - 1) // k_alignment * k_alignment + k  # align(prev_end) + k\n        psum.append(end)\n        prev_end = end\n    return psum\n\nreal_ks = [1000, 4096, 900]\ngrouped_layout = torch.tensor(build_psum_layout(real_ks, k_alignment), device='cuda', dtype=torch.int32)\naligned_ks = [(k + k_alignment - 1) // k_alignment * k_alignment for k in real_ks]\n\ndeep_gemm.k_grouped_fp8_gemm_tn_contiguous(\n    a=(a_fp8, sfa), b=(b_fp8, sfb), d=d,\n    ks_cpu=aligned_ks,       # pass ALIGNED sizes; or None if only known on device\n    grouped_layout=grouped_layout,\n    c=d, recipe=(1, 1, gran_k),\n    use_psum_layout=True,\n)\n</code></pre>\n\n\n<h2>6. SF Requirements Beyond Plain GEMM (Attention, Mega MoE)</h2>\n\n\n<p>Several non-GEMM APIs take SF tensors with <strong>hardcoded</strong> requirements that bypass the recipe/transform pipeline of Section 4. Passing the wrong SF dtype fails a <code>DG_HOST_ASSERT</code> immediately.</p>\n\n\n<h3>6.1 MQA Logits: <code>fp8_fp4_mqa_logits</code> / <code>fp8_fp4_paged_mqa_logits</code></h3>\n\n\n<p>Sources: <code>csrc/apis/attention.hpp</code> (host checks), <code>tests/test_attention.py</code> (SF construction).</p>\n\n\n<pre><code class=\"language-python\">deep_gemm.fp8_fp4_mqa_logits(\n    q,                       # (q_fp, q_sf): q_fp [seq_len, num_heads, head_dim]\n    kv,                      # (kv_fp, kv_sf):       kv_fp [seq_len_kv, head_dim]\n    weights,                 # [seq_len, num_heads]; bf16 on SM100, float32 on SM90\n    cu_seq_len_k_start, cu_seq_len_k_end,\n    max_seqlen_k=max_seqlen_k,\n)\n</code></pre>\n\n\n<p><strong>The dtype of <code>q_sf</code> and <code>kv_sf</code> is COUPLED.</strong> Passing <code>q_sf</code> selects \"MX mode\", which flips the required <code>kv_sf</code> dtype (attention.hpp:123: <code>kv_sf.scalar_type() == (is_mx_sf ? kInt32 : kFloat)</code>). There is no mixed mode:</p>\n\n\n<table>\n<thead>\n<tr>\n<th>Mode</th>\n<th><code>q_sf</code></th>\n<th><code>kv_sf</code></th>\n<th>Q/KV data dtype</th>\n<th>Arch</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>MX (<code>q_sf</code> provided)</td>\n<td><code>int32</code> packed UE8M0, contiguous</td>\n<td><code>int32</code> packed UE8M0, contiguous</td>\n<td>FP8 (MXFP8) or packed FP4 (MXFP4)</td>\n<td>SM100 only</td>\n</tr>\n<tr>\n<td>non-MX (<code>q_sf=None</code>)</td>\n<td>—</td>\n<td><code>float32</code> (one plain scale per token), contiguous</td>\n<td>FP8 only</td>\n<td>SM90 only</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>Additional rules:</p>\n\n\n<ul>\n<li><strong>FP4 Q/KV data requires MX mode</strong> — <code>q_sf</code> must be provided (attention.hpp:92).</li>\n<li>SF shapes: <code>q_sf</code> is <code>[seq_len, num_heads]</code> (non-paged) or <code>[batch_size, next_n, num_heads]</code> (paged); <code>kv_sf</code> is 1-D <code>[seq_len_kv]</code>. Both contiguous.</li>\n<li>MX SF granularity is per-32-element blocks along <code>head_dim</code> — with <code>head_dim &lt;= 128</code> all (up to 4) UE8M0 exponents of one token/head fit in exactly <strong>one <code>int32</code></strong>, hence the shapes above have no trailing K dimension.</li>\n<li>The non-paged API returns compressed logits and requires a positive <code>max_seqlen_k</code>. Neither API cleans entries beyond each row's valid KV span; callers must mask them.</li>\n<li>Weights and logits are BF16 on SM100 and FP32 on SM90; the output dtype is fixed by the architecture.</li>\n<li>Paged variant: the KV SF is <strong>fused into the byte cache</strong>, not a separate tensor. <code>kv_cache</code> is <code>uint8</code> of shape <code>[num_kv_blocks, block_kv, 1, kv_head_dim + 4]</code> — per token, the value bytes (<code>head_dim</code> for FP8, <code>head_dim/2</code> for FP4) are followed by 4 SF bytes interpreted as <code>int32</code> (MX) or <code>float32</code> (non-MX) (attention.hpp:266-285).</li>\n</ul>\n\n\n<pre><code class=\"language-python\">from deep_gemm.utils import per_token_cast_to_fp8, per_custom_dims_cast_to_fp8\n\n# MX mode (SM100): per-token 1x32 quantization, packed UE8M0 for BOTH SFs\nq_fp8_2d, q_sf = per_token_cast_to_fp8(q.view(-1, head_dim), use_ue8m0=True, gran_k=32, use_packed_ue8m0=True)\nkv_fp8, kv_sf = per_token_cast_to_fp8(kv, use_ue8m0=True, gran_k=32, use_packed_ue8m0=True)\nlogits = deep_gemm.fp8_fp4_mqa_logits(\n    q=(q_fp8_2d.view(seq_len, num_heads, head_dim), q_sf.view(seq_len, num_heads)),  # int32\n    kv=(kv_fp8, kv_sf.view(seq_len_kv)),                                             # int32\n    weights=weights, cu_seq_len_k_start=ks, cu_seq_len_k_end=ke,\n    max_seqlen_k=int((ke - ks).max().item()))\n\n# non-MX mode: q_sf=None forces kv_sf to be plain float32 per-token\nkv_fp8, kv_sf = per_custom_dims_cast_to_fp8(kv, (0,), False)   # kv_sf: [seq_len_kv], float32\nlogits = deep_gemm.fp8_fp4_mqa_logits(\n    q=(q.to(torch.float8_e4m3fn), None),\n    kv=(kv_fp8, kv_sf),\n    weights=weights, cu_seq_len_k_start=ks, cu_seq_len_k_end=ke,\n    max_seqlen_k=int((ke - ks).max().item()))\n</code></pre>\n\n\n<h3>6.2 <code>fp8_einsum</code>: SFs Are Permuted Internally</h3>\n\n\n<p><code>fp8_einsum</code> hardcodes its expressions and <strong>permutes each operand AND its SF</strong> into <code>(batch, m, n, k)</code> order before calling the internal batched GEMM (<code>csrc/apis/einsum.hpp:209-232</code>):</p>\n\n\n<table>\n<thead>\n<tr>\n<th>Expression</th>\n<th><code>(batch, m, n, k)</code></th>\n<th>SFA permute</th>\n<th>SFB permute</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>'bhr,hdr-&gt;bhd'</code></td>\n<td><code>(h, b, d, r)</code></td>\n<td><code>(1, 0, 2)</code></td>\n<td>none</td>\n</tr>\n<tr>\n<td><code>'bhd,hdr-&gt;bhr'</code> (SM100)</td>\n<td><code>(h, b, r, d)</code></td>\n<td><code>(1, 0, 2)</code></td>\n<td><code>(0, 2, 1)</code></td>\n</tr>\n<tr>\n<td><code>'bhd,bhr-&gt;hdr'</code> (SM100)</td>\n<td><code>(h, d, r, b)</code></td>\n<td><code>(1, 2, 0)</code></td>\n<td><code>(1, 2, 0)</code></td>\n</tr>\n</tbody>\n</table>\n\n\n<p>Consequences for pre-transformed (<code>int32</code>) SFs — the Section 3 stride contract is checked on the <strong>post-permute</strong> tensor:</p>\n\n\n<ul>\n<li>If the SF is not permuted (e.g., SFB of <code>'bhr,hdr-&gt;bhd'</code>, as in the Section 4 weight example), transform it directly with the operand's own <code>(num_groups, mn, k)</code>.</li>\n<li>If the SF is permuted, you must transform it <strong>in post-permute coordinates</strong> and permute it back before passing it to <code>fp8_einsum</code>. Do NOT <code>view</code>/<code>reshape</code> a 2-D transform output into 3-D — the transform output is MN-major (non-contiguous), so reshaping destroys the required strides.</li>\n</ul>\n\n\n<pre><code class=\"language-python\"># WRONG: 2-D transform + reshape breaks the MN-major strides\nsfx_2d = deep_gemm.transform_sf_into_required_layout(sfx_f32.view(b * h, -1), mn=b * h, k=r, recipe=(1, 128))\nsfx_int32 = sfx_2d.reshape(b, h, -1)   # silently copies to contiguous strides;\n                                       # stride(-2) != 1 after the internal permute -&gt; DG_HOST_ASSERT fails\n\n# CORRECT for 'bhr,hdr-&gt;bhd' SFA: fp8_einsum permutes SFA with (1, 0, 2), so the internal\n# batched GEMM sees [h, b, packed_sf_k]. Transform with num_groups=h, mn=b, then permute back:\nsfx_grouped = deep_gemm.transform_sf_into_required_layout(\n    sfx_f32.permute(1, 0, 2).contiguous(),   # [h, b, ceil_div(r, 128)], float32\n    mn=b, k=r, recipe=(1, 128), num_groups=h,\n)                                            # [h, b, packed_sf_k], int32, Section 3 layout\nsfx_int32 = sfx_grouped.permute(1, 0, 2)     # [b, h, packed_sf_k] view; einsum permutes it back\ndeep_gemm.fp8_einsum('bhr,hdr-&gt;bhd', (x_fp8, sfx_int32), (w_fp8, sfw), out, recipe=(1, 1, 128))\n</code></pre>\n\n\n<p>Untransformed <code>float32</code> SFs need no special care — the internal transform handles the permuted layout.</p>\n\n\n<h3>6.3 Mega MoE: <code>fp8_fp4_mega_moe</code></h3>\n\n\n<p>Sources: <code>csrc/apis/mega_moe.hpp</code> (host checks), <code>deep_gemm/mega/__init__.py</code> (Python wrapper + weight transform), <code>tests/test_mega_moe.py</code> (SF construction).</p>\n\n\n<ul>\n<li><strong>Recipe is pinned to <code>(1, 1, 32)</code></strong> (mega.hpp:179); <code>kGranK = 32</code> is also hardcoded in the JIT impl (sm100_fp8_fp4_mega_moe.hpp:165).</li>\n<li><strong>Weight SFs must already be packed <code>int32</code></strong> — unlike the GEMM APIs, there is NO float32 fallback and no auto-transform: <code>check_sf_layout(..., type_check=torch::kInt)</code> rejects <code>float32</code> outright (mega.hpp:206-209, 229-232). The required layout is exactly the Section 3 contract with <code>gran_k = 32</code>:</li>\n<li>Routed L1 SF: <code>[num_experts_per_rank, 2*intermediate_hidden, ceil_div(hidden, 128)]</code>, <code>int32</code>, MN-major, TMA-aligned (<code>stride(-2)==1</code>, <code>stride(-1)==align(mn,4)</code>); routed L2 SF: <code>[num_experts_per_rank, hidden, ceil_div(intermediate_hidden, 128)]</code>. (The <code>/128</code> is <code>gran_k * 4 = 32 * 4</code>.)</li>\n<li>Shared expert SFs (optional; weights are FP8 instead of FP4): same contract, 2-D without the group dimension.</li>\n<li><strong>An extra mega-MoE-only layout step is mandatory</strong>: pass weights + SFs through <code>deep_gemm.transform_weights_for_mega_moe</code> before the call. It (a) interleaves gate/up rows of L1 (weights AND SF, 8-row granularity) and (b) applies a UTCCP intra-128-row transpose to both L1 and L2 SFs (<code>reshape(-1, 4, 32, packed_sf_k).transpose(2, 3)</code>; requires <code>mn % 128 == 0</code>) — <code>deep_gemm/mega/__init__.py:97-149</code>. The SFs in Section 3 layout alone are NOT directly consumable by the kernel.</li>\n<li><strong>Activation SFs are internal</strong>: they live in slices of the symmetric buffer (<code>x_sf</code> is K-major <code>[num_max_tokens_per_rank, hidden // 128]</code> <code>int32</code>; the intermediate <code>l1/l2_acts_sf</code> are MN-major), produced by the kernel pipeline — not user-supplied arguments (mega.hpp:96-153).</li>\n</ul>\n\n\n<pre><code class=\"language-python\">from deep_gemm.utils import per_token_cast_to_fp4\n\n# Routed expert weights: [g, n, k] bf16 -&gt; FP4 (1x32) + float32 SF [g, n, k/32]\nw = torch.empty((g, n, k // 2), device='cuda', dtype=torch.int8)\nw_sf = torch.empty((g, n, k // 32), device='cuda', dtype=torch.float)\nfor i in range(g):\n    w[i], w_sf[i] = per_token_cast_to_fp4(w_bf16[i], use_ue8m0=True, gran_k=32)\n\n# Step 1: pack to the Section 3 int32 layout (mandatory; float32 SFs are rejected)\nw_sf = deep_gemm.transform_sf_into_required_layout(w_sf, n, k, (1, 32), num_groups=g)\n\n# Step 2: mega-MoE weight/SF shuffle (gate-up interleave + UTCCP SF transpose; mandatory)\n(l1_w, l1_sf), (l2_w, l2_sf) = deep_gemm.transform_weights_for_mega_moe((l1_w, l1_sf), (l2_w, l2_sf))\n</code></pre>\n\n\n<h2>7. Internals</h2>\n\n\n<p>Reference for kernel developers and for debugging layout mismatches.</p>\n\n\n<h3>7.1 UE8M0 Packing</h3>\n\n\n<p>The 8-bit exponents of 4 consecutive K positions are packed into one <code>int32</code>, little-endian by K index (<code>smxx_layout.cuh</code>):</p>\n\n\n<pre><code class=\"language-cpp\">uint32_t packed = 0;\npacked |= (values[0] &gt;&gt; 23u);   // exp of sf[4k+0] -&gt; bits [7:0]\npacked |= (values[1] &gt;&gt; 15u);   // exp of sf[4k+1] -&gt; bits [15:8]\npacked |= (values[2] &gt;&gt;  7u);   // exp of sf[4k+2] -&gt; bits [23:16]\npacked |= (values[3] &lt;&lt;  1u);   // exp of sf[4k+3] -&gt; bits [31:24]\n</code></pre>\n\n\n<h3>7.2 Memory Layout of the Transformed Tensor (non-k-grouped)</h3>\n\n\n<pre><code>Shape:  [mn, packed_sf_k]    where packed_sf_k = ceil_div(k, gran_k * 4)\nStride: [1, align(mn, 4)]\n\nDiagram (mn=6, packed_sf_k=3, align(6,4)=8), int32 elements:\n\nOffset:   0  1  2  3  4  5  6  7 | 8  9  10 11 12 13 14 15 | 16 ...\nContent: m0 m1 m2 m3 m4 m5 __ __ | m0 m1 m2 m3 m4 m5 __ __ | m0 ...\n          &lt;--- K-slice 0 -----&gt;    &lt;--- K-slice 1 -----&gt;\n</code></pre>\n\n\n<p>Each K-slice occupies <code>align(mn, 4)</code> elements; the <code>__</code> padding exists only for 16-byte TMA alignment and is never read as data.</p>\n\n\n<h3>7.3 PSUM Gap Row Handling (M-grouped)</h3>\n\n\n<p>Under the M-grouped PSUM layout, gap rows exist between groups:</p>\n\n\n<pre><code>grouped_layout = [100, 250, 370], alignment = 128\nGroup 0: rows [0, 100)      valid\nGap:     rows [100, 128)    padding\nGroup 1: rows [128, 250)    valid\nGap:     rows [250, 256)    padding\nGroup 2: rows [256, 370)    valid\n</code></pre>\n\n\n<p>When <code>psum_layout</code> is passed to the SF transform, gap rows are not read from the input; the kernel writes <code>0</code> for them (a safe finite scale code — UE8M0 <code>0xff</code> is NaN). The GEMM kernel never consumes those values.</p>\n\n\n<h3>7.4 K-Grouped Packing Algorithm</h3>\n\n\n<p>Each group is packed independently, then concatenated along K (<code>pack_fp32_into_ue8m0</code> in <code>smxx_layout.cuh</code>):</p>\n\n\n<ol>\n<li>Determine group <code>i</code>'s input SF row range:\n   - Non-PSUM: <code>grouped_layout[i]</code> is the group K size <code>k_i</code> (a multiple of <code>k_alignment</code> and <code>gran_k</code>), covering <code>k_i / gran_k</code> rows.\n   - PSUM: <code>k_i = grouped_layout[i] - align(grouped_layout[i-1], k_alignment)</code>; the group covers its aligned region, <code>align(k_i, k_alignment) / gran_k</code> rows (PSUM data is stored padded to <code>k_alignment</code>).</li>\n<li>Emit <code>ceil_div(num_group_sf_rows, 4)</code> packed <code>int32</code> rows for the group; if <code>num_group_sf_rows % 4 != 0</code>, zero-fill the trailing UE8M0 slots of the last packed row.</li>\n<li>Concatenate all groups: output shape <code>[sum(ceil_div(num_group_sf_rows_i, 4)), mn]</code>, contiguous.</li>\n</ol>"
+    }
+  ],
+  "diagram": {
+    "title": "低精度 GEMM：权重数据、scale 布局与计算同时正确才可用",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "输入 A、权重 B",
+        "detail": "FP8 / FP4 / BF16 各自的 dtype 和逻辑形状",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "Scale factor",
+        "detail": "量化粒度决定 scale 张量；变换布局和对齐",
+        "column": 1,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n2",
+        "label": "DeepGEMM kernel",
+        "detail": "JIT 编译低精度乘加，按硬件布局读取",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "输出 D",
+        "detail": "D=C+A×B（NT 接口按 B 的逻辑转置）",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "配置与数据"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "数据 + scale"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "乘加结果"
+      }
+    ]
+  }
+}

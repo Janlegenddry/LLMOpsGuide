@@ -1,0 +1,245 @@
+{
+  "kind": "model-study",
+  "id": "study-qwen-38-flash-next",
+  "title": "Qwen3.8-Flash-Next 深度解读",
+  "summary": "GDN、QSA、Gated Residual、N-gram PLE、MoE 与 MTP。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（Qwen Community License 1.0）",
+    "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "Qwen",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "qwen-38-flash-next",
+    "Qwen",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "Qwen Community License 1.0",
+  "licenseUrl": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-02",
+      "title": "二、证据边界与链接纠正",
+      "html": "<h3>2.2 用户给出的 PR 链接需要校正</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>PR</strong></th>\n<th><strong>实际内容</strong></th>\n<th><strong>与 Qwen3.8-Flash-Next 的关系</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/36497\">#36497</a></td>\n<td><code>Introduce Qwen 3.8 Flash Next</code>，95 个文件，约 +18,543 / -84 行</td>\n<td><strong>真正的模型适配源码</strong></td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/36499\">#36499</a></td>\n<td>把文档中的占位 PR 链接改为 <code>#36497</code></td>\n<td>只是一处文档修正，已合并</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/36507\">#36507</a></td>\n<td>GLM-5.3-Flash 支持</td>\n<td>与本模型无关，不应作为 Qwen 证据</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>截至 2026-08-29，<code>#36497</code> 仍是开放状态，页面显示 5 个提交、缺少 <code>run-ci</code> 标签，完整 CI 尚未触发。报告因此把它当作“社区适配中的实现证据”，而不是已经发布、稳定、得到主干 CI 背书的正式版本。</p>"
+    },
+    {
+      "id": "chapter-04",
+      "title": "四、主干架构：为什么是 3 GDN + 1 QSA",
+      "html": "<p>传统全注意力同时承担“压缩历史”和“按需检索”，上下文变长后，计算量和 KV 内存读取都会增长。Qwen3.8-Flash-Next 把这两个角色拆开：</p>\n\n\n<ul>\n<li><strong>GDN 负责持续记忆</strong>：每步把历史压入固定大小的 recurrent state，扫描复杂度近似线性。</li>\n<li><strong>QSA 负责精确检索</strong>：每 4 层插入一次，直接访问完整上下文中的关键 token。</li>\n<li><strong>GR 负责跨层运输</strong>：4 条残差支路让信息可以选择不同深度路径。</li>\n<li><strong>Sparse MoE 负责容量</strong>：扩大专家池，但每 token 只激活少量专家。</li>\n</ul>\n\n\n<p>这样的好处不是某一个算子单点变快，而是把成本拆到不同维度：GDN 控制随序列长度增长的状态成本，QSA 控制全局检索成本，MoE 控制随总参数增长的计算成本，PLE 则把一大块参数容量移到主机内存。</p>",
+      "diagram": {
+        "title": "Qwen3.8-Flash-Next：3 GDN + 1 QSA，状态账与历史账分开",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "当前 token",
+            "detail": "文本及视觉 embedding",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "三层 GDN",
+            "detail": "递推更新固定大小状态",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "一层 QSA",
+            "detail": "压缩索引筛选，再读取原始历史位置",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "路由与 4 路残差",
+            "detail": "Sparse MoE 与 Gated Residual 分担不同职责",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "GDN state",
+            "detail": "按请求维护矩阵状态",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "QSA KV 与索引",
+            "detail": "随历史位置增长，检索池并非主 KV",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "混合层输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "每四层到 QSA"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "继续主干"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "递推状态"
+          },
+          {
+            "from": "n5",
+            "to": "n2",
+            "label": "按索引读历史"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "五、GDN：固定状态的线性注意力路径",
+      "html": "<p>Gated DeltaNet 可以写成一个概念化递推。先对输入做短深度卷积，得到归一化的 query/key、value、衰减和写入门：</p>\n\n\n<pre><code>q_t = Norm(Conv_q(x)_t),  k_t = Norm(Conv_k(x)_t)\nS_t = α_t ⊙ S_(t-1) + β_t ⊙ (k_t^T v_t)\no_t = sigmoid(z_t) ⊙ RMSNorm(q_t S_t)\n</code></pre>\n\n\n<p>这里的重点不在公式符号，而在状态的生命周期：<code>S_t</code> 的形状由 head 数和 head_dim 决定，不随上下文 token 数增长。配置中 <code>mamba_ssm_dtype=float32</code>，说明 recurrent state 用 FP32 保持数值稳定；输入和模型权重则是 BF16。</p>\n\n\n<p>官方技术报告还解释了两个看似“保守”的选择：</p>\n\n\n<ol>\n<li><strong>保留 RoPE</strong>。NoPE 在预训练指标上接近，但后训练阶段更容易出现无休止生成，因此最终仍保留部分旋转位置编码。</li>\n<li><strong>短卷积和输出门控都保留</strong>。Q/K/V 先经过因果 depthwise convolution；输出再经 sigmoid gate 和 zero-centered RMSNorm。</li>\n</ol>\n\n\n<p>官方的 FlashQLA kernel 测试给出相对 FLA Triton 实现约 2–3 倍 forward、约 2 倍 backward 的加速。这是特定 kernel 和测试环境下的官方结果，不能直接等价为端到端服务吞吐。</p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "六、QSA：稀疏核心注意力之前，先压缩索引",
+      "html": "<h3>6.1 推理数据流</h3>\n\n\n<p>QSA 由两部分组成：轻量 MQA indexer 和 sparse core attention。</p>\n\n\n<p>Indexer 的配置是 4 个 Q heads、1 个共享 K head、head_dim 128。K 每 4 个 token 做一次平均池化，形成 micro-block；旋转位置编码只作用于 64/128 维。每个 query 与每个压缩 block 的得分为：</p>\n\n\n<pre><code>s(i,j) = Σ(h=1..4) ReLU(q_i^(h) · k_j^(h))\n</code></pre>\n\n\n<p>配置给出 token budget 2048、压缩比 4，所以 block Top-K 为 512。SGLang 源码还会为当前未完成的尾块额外保留 <code>r-1</code> 项，因此内部 top-k 缓冲区长度是 <strong>2051</strong>，不是 2048。</p>\n\n\n<p>QSA 的 2,048-token budget 是<strong>每次核心注意力读取的候选量</strong>，不是把 QSA 层的 KV Cache 截断成 2,048 个 token。SGLang 仍保存 QSA 层的完整 K/V，Indexer 输出位置后再 gather 或 compact。QSA 主要减少注意力计算和 KV 读取带宽，而不是彻底消除 QSA 层的 KV 容量增长。</p>\n\n\n<h3>6.2 Indexer 如何训练</h3>\n\n\n<p>QSA 的索引器不是规则系统，而是用稠密注意力分布蒸馏出来的：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>阶段</strong></th>\n<th><strong>训练对象</strong></th>\n<th><strong>步数与 token</strong></th>\n<th><strong>目标</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>阶段 1</td>\n<td>只训练 indexer</td>\n<td>1,000 steps；8×256K sequence/step；约 2B tokens</td>\n<td>从稠密教师注意力学习 block 级候选分布</td>\n</tr>\n<tr>\n<td>阶段 2</td>\n<td>主干 + indexer</td>\n<td>8,000 steps；96×256K sequence/step；约 200B tokens</td>\n<td>在真实稀疏路径上继续训练</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>教师注意力先跨 head 聚合并做 L1 归一化，再对 token 分布做 block max-pool，最后用 KL loss 监督索引器。技术报告称，全部 full-attention 层——包括 MTP 中的注意力——最终都替换成 QSA。</p>\n\n\n<h3>6.3 官方消融与长上下文结果</h3>\n\n\n<p>在技术报告的短任务汇总中，Full Attention 平均分 75.9，QSA 为 76.8；并未观察到系统性退化。长上下文上的官方数据更明显：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>测试</strong></th>\n<th><strong>上下文</strong></th>\n<th><strong>Full Attention</strong></th>\n<th><strong>QSA</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>RULER</td>\n<td>&gt;512K</td>\n<td>90.08</td>\n<td>93.00</td>\n</tr>\n<tr>\n<td>MRCR</td>\n<td>512K</td>\n<td>30.66</td>\n<td>40.53</td>\n</tr>\n<tr>\n<td>MRCR</td>\n<td>1M</td>\n<td>20.71</td>\n<td>26.44</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>在 1M token 的 kernel 测试中，官方称 sparse attention kernel 相对 full attention 的 Prefill / Decode 加速最高为 7.6× / 4.9×；indexer 自身相对 token-level 方案的 Prefill / Decode 加速为 3.8× / 4.4×。这些数字依赖硬件、batch、缓存命中和实现版本，应按“上限型 microbenchmark”理解。</p>"
+    },
+    {
+      "id": "chapter-07",
+      "title": "七、Gated Residual：4 条分支为什么不是简单复制",
+      "html": "<p>GR 把 hidden size 2560 的残差状态扩成 4 个分支，总宽度 10240。它的读写不是固定平均：</p>\n\n\n<p>读取路径先分别 RMSNorm，再把 4 个分支拼接，通过 <code>10240 → 320 → 10240</code> 的低秩门控生成逐元素权重：</p>\n\n\n<pre><code>g = sigmoid(W_up W_down [r̂_1; r̂_2; r̂_3; r̂_4])\nx_block = (1/4) Σ(i=1..4) g_i ⊙ r̂_i\n</code></pre>\n\n\n<p>写入路径则为每个分支生成一个标量门：</p>\n\n\n<pre><code>s_i = 2 sigmoid(Linear_i(r̂) / 4)\nr_i ← r_i + s_i · o_block\n</code></pre>\n\n\n<p>每层在 attention 和 MLP 两个子块周围各做一次 GR，最终层再做一次混合。源码支持 FP8 residual state，目的主要是减少残差状态的带宽；这属于运行时激活状态，不是持久 KV Cache。</p>\n\n\n<p>官方消融中，Pre-Norm、静态 mHC、动态 mHC、最终 GR 的平均分依次为 50.91、52.49、54.47、54.66；训练 loss 从 1.617 降至 1.590。分支分析显示，4 条分支里通常会出现 1 条跨越更深层的长程路径，另外 3 条偏局部。作者也尝试过稀疏 Top-2 读取：预训练阶段表现尚可，但后训练退化，最终没有采用。</p>"
+    },
+    {
+      "id": "chapter-08",
+      "title": "八、N-gram PLE：51B 参数如何做到“不常驻 GPU”",
+      "html": "<h3>8.1 参数量可以从配置精确复算</h3>\n\n\n<p><code>ngram_size=3</code> 且 <code>heads_per_ngram=8</code>，意味着 bigram 和 trigram 各 8 个 head，共 16 张表。每张表的行数取 20,000,000 以上的连续素数，以降低不同 head 的哈希碰撞相关性；16 张表合计 320,001,446 行。语言 hidden 2560 被分成 16 份，单 head 维度为 160：</p>\n\n\n<pre><code>320,001,446 × 160 = 51,200,231,360\n</code></pre>\n\n\n<p>因此 N-gram 表精确为 <strong>51.20023136B 参数</strong>，BF16 原始容量约 102.400 GB，FP8 约 51.200 GB。</p>\n\n\n<h3>8.2 运行时路径</h3>\n\n\n<ol>\n<li>根据最近 2/3 个 token，用 SplitMix64 风格的奇数乘子和异或构造 hash ID，并对每个 head 的素数表长取模。</li>\n<li>Layer 1 执行时，单独 CUDA stream 已经开始通过 pinned host pointer / UVA gather 目标行。</li>\n<li>Layer 2 的 PLE 模块对检索向量做 key/value projection、query-key gate 和 <code>kernel=4, dilation=3</code> 的 depthwise convolution。</li>\n<li>结果复制并注入 4 条 GR 残差分支。</li>\n</ol>\n\n\n<p>这类参数扩容几乎不增加每 token 的大矩阵乘，但不是“完全免费”：它消耗主机内存、PCIe/NVLink 路径、pinned memory 配额和预取调度复杂度。如果前一层计算不足以隐藏搬运延迟，offload 就会暴露在端到端 latency 上。</p>\n\n\n<p>技术报告的消融也给出一个值得注意的边界：随着 N-gram 参数从主干的 20× 扩到 200×，训练 loss 持续下降，但多数下游 benchmark 很快饱和或波动；中文 C-Eval、CMMLU 则更稳定地继续提升。这说明大哈希表更像高容量局部模式记忆，不应把“参数越大”直接等价为所有能力都线性增长。</p>"
+    },
+    {
+      "id": "chapter-09",
+      "title": "九、Sparse MoE、MTP 与视觉塔",
+      "html": "<h3>9.1 Ultra-sparse MoE</h3>\n\n\n<p>每个语言层有 512 个 routed experts，每 token 选择 10 个，再叠加一个 shared expert；routed 和 shared expert 的 intermediate size 都是 640。大专家池提高总容量，而固定的路由数约束活跃计算量。官方将主干标成 125B 总参数、6B activated parameters；51B N-gram 表不计入每 token 矩阵乘预算。</p>\n\n\n<h3>9.2 MTP</h3>\n\n\n<p>完整 checkpoint 还包含约 4B 的 Multi-Token Prediction 模块。它有 1 个 QSA 层，没有独立 input/output embedding。技术报告中，使用 QSA 前后的平均 accepted tokens 为 4.06 和 4.07，说明稀疏化没有明显损害 MTP 接受率。</p>\n\n\n<p>SGLang 的实现进一步复用 target token 的 QSA 稀疏位置：跨多个 draft step 只追加新生成尾部位置，把 indexer 从关键 decode graph 中移走。这个优化比“每个草稿 token 都重新跑一次索引器”更符合推测解码的成本结构。</p>\n\n\n<h3>9.3 视觉侧</h3>\n\n\n<p>视觉塔是 27 层 ViT，hidden 1152、16 heads、MLP 4304。图像 patch 为 16×16，视频 temporal patch 为 2，spatial merge 为 2；merger 输出到语言 hidden 2560。本地第 1 shard 包含约 448.93M 视觉参数，配置、张量形状和模型入口的多模态结构一致。</p>"
+    },
+    {
+      "id": "chapter-10",
+      "title": "十、训练优化：Muon 与架构共同设计",
+      "html": "<p>官方没有把 Muon 粗暴地用于所有参数，而是按参数的数学角色分组：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>优化器</strong></th>\n<th><strong>参数类型</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>Muon</strong></td>\n<td>Attention q/k/v/o、GDN 输入/输出映射、routed/shared expert 的 fc1/fc2、PLE key/value projection 等真实二维线性映射</td>\n</tr>\n<tr>\n<td><strong>AdamW</strong></td>\n<td>input embedding、LM head、MoE router、GR 低秩参数</td>\n</tr>\n<tr>\n<td><strong>Adam（无 weight decay）</strong></td>\n<td>N-gram 哈希表</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>对 fused QKV、SwiGLU gate/up 和 GDN fused projection，训练时先按独立线性变换切开，再分别做正交化；标量或向量门控不进入 Muon。正交化使用带 Nesterov 0.95 的更新、Polar Express 系数与 8 步 Newton-Schulz，并通过 Canzona partitioner 平衡不同矩阵的正交化 FLOPs。完整 optimizer step 也被捕获进 CUDA graph。</p>\n\n\n<p>稳定性压力测试中，官方报告称在 4× 最优学习率下，AdamW 出现 183 次 loss spike/10k steps，而 Muon 没有触发 clipping threshold；Muon + GR 组合没有观察到 loss spike。把门控参数从 Muon 中隔离后，spike rate 从 32.0 降到 3.2/10k steps，clip crossing 从 256 降到 20。这里应理解为该训练配方下的内部实验，而不是“Muon 对所有模型天然稳定”。</p>\n\n\n<p>团队还重新拟合了 scaling law，选择更大的 batch 和学习率，并取消 batch size warmup。官方称 warmup 没有改善最终结果，反而增加 18.8% optimizer steps。</p>"
+    },
+    {
+      "id": "chapter-11",
+      "title": "十一、SGLang 适配源码：真正难点在哪里",
+      "html": "<h3>11.2 权重加载与模型注册</h3>\n\n\n<p><code>Qwen4ExpConfig</code> 处理嵌套 text config、RoPE、GR、PLE 和 MTP 配置；入口类是 <code>Qwen4ExpForConditionalGeneration</code>。权重加载器会：</p>\n\n\n<ul>\n<li>将 <code>model.language_model.*</code> 映射到 SGLang 的语言主干；</li>\n<li>合并 GDN 的分离投影到 fused input；</li>\n<li>识别 128 个 PLE table shards；</li>\n<li>处理视觉塔和 merger；</li>\n<li>映射 MTP 权重；</li>\n<li>在条件满足时把 PLE 表转成 FP8 存储；</li>\n<li>加载完成后 finalize GDN fused inputs。</li>\n</ul>\n\n\n<h3>11.4 PLE host embedding：自动开启看 compute dtype，不看模型名后缀</h3>\n\n\n<p><code>Qwen4ExpPinnedHostEmbedding</code> 在 pinned CPU memory 中保留 BF16/FP8 表，Triton kernel 通过主机指针直接 gather 并输出 BF16。独立 prefetch stream 允许在前一 decoder layer 计算期间取下一层所需行，TP 下再做 reduce。</p>\n\n\n<p><code>_qwen4_exp_overrides</code> 的实际条件是：用户没有显式设置 <code>ple_offload_embedding</code>，运行在 CUDA，并且 <strong>model compute dtype 是 BF16</strong>，此时才自动开启。线上模型虽然是 FP8 checkpoint，计算 dtype 仍可能是 BF16，因此不能仅凭 <code>-FP8</code> 文件名推断 PLE offload 默认关闭。反过来，cookbook 注释中的“BF16 on CUDA 默认开启”也是对 compute dtype 的简写，最终应以解析后的 server args 和启动日志为准。</p>\n\n\n<p>该路径不能与通用 <code>--cpu-offload-gb</code> / offload group 机制混用。单测也明确覆盖了 CUDA+BF16 默认开启、FP16 不开启、显式关闭优先和非 CUDA 不开启四类分支。</p>\n\n\n<h3>11.5 MTP verify commit：为什么一行 interval 会影响正确性</h3>\n\n\n<p>Speculative decoding 接受若干 draft token 后，需要把对应的 recurrent/Mamba 状态从临时轨迹提交到正式 cache。修复前，CUDA fused path 直接读取旧的 <code>mamba_track_interval</code>；修复后改为：</p>\n\n\n<pre><code>track_interval = mamba_track_grid(tree_cache.page_size)\n</code></pre>\n\n\n<p>这样 eager path 与 CUDA path 都从真实 <code>page_size</code> 计算同一个 page-aligned tracking grid。新增回归测试构造 <code>page_size=32</code>、期望 tracking grid 为 64 的场景，验证 fused CUDA dispatch 与参考实现一致。这项修复针对的是 <strong>MTP 接受状态的提交边界</strong>，不是普通 token decode 的数值公式；若启用 NEXTN，它属于必须保留的正确性补丁。</p>\n\n\n<h3>11.7 多模态不是只看 config：引擎里有图片和视频完整路径</h3>\n\n\n<p>内部固定点中，<code>Qwen4ExpForConditionalGeneration</code> 继承 <code>Qwen3VLForConditionalGeneration</code>，<code>Qwen4ExpVLModel</code> 负责视觉特征与语言主干衔接，Qwen VL processor 的注册表也显式包含该模型。配置定义 <code>image_token_id=248056</code>、<code>video_token_id=248057</code>；processor 能构造图像/视频 token、视频时间戳和 mRoPE 位置。</p>\n\n\n<p>所以模型能力应准确写成：<strong>文本、图片、视频输入，文本输出</strong>。内部 cookbook 摘要只写了 <code>text + image in</code>，比真实配置和 processor 代码更保守；它不应被反向解读为“没有视频能力”。但固定点之后，分支又加入了视频预处理 API 修复和默认 TorchCodec 解码器，这意味着 <code>119b5ffe</code> 的视频链路虽然存在，生产稳定性不能只靠代码可达性证明。</p>\n\n\n<p>代表性适配测试文件中可以数到至少 <strong>74 个 test functions</strong>：QSA 52 个、MTP indexer 复用 7 个、PLE fusion/offload 8 个、QSA compressed addressing 5 个、verify commit 2 个，其中还有一个 4-GPU PLE bitwise parity 用例。这个数字说明测试面不只覆盖模型注册，但它只是源码中的用例清单；本文没有目标 GPU 和完整 checkpoint，不能把“存在测试”写成“本地全部通过”。</p>"
+    },
+    {
+      "id": "chapter-12",
+      "title": "十二、参数、权重与长上下文内存估算",
+      "html": "<h3>12.1 静态权重</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>组成</strong></th>\n<th><strong>参数口径</strong></th>\n<th><strong>BF16 原始容量</strong></th>\n<th><strong>备注</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>主干</td>\n<td>125B</td>\n<td>约 250 GB</td>\n<td>官方口径，含多模态主干</td>\n</tr>\n<tr>\n<td>N-gram PLE</td>\n<td>51.2002B</td>\n<td>102.400 GB</td>\n<td>可放 host memory；FP8 约 51.200 GB</td>\n</tr>\n<tr>\n<td>MTP</td>\n<td>4B</td>\n<td>约 8 GB</td>\n<td>推测解码支路</td>\n</tr>\n<tr>\n<td><strong>完整 checkpoint</strong></td>\n<td><strong>约 180B</strong></td>\n<td><strong>约 360 GB</strong></td>\n<td>本地索引字节数验证</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>如果 PLE 全部卸载到主机内存，GPU 侧主干 + MTP 的 BF16 原始权重仍约 <strong>258 GB</strong>，这还没有包含 allocator、量化 scale、通信 buffer、激活、KV、CUDA graph 和 kernel workspace。线上实际采用 FP8 资产，静态权重压力会显著下降，但平台没有提供 H20-3e 的单卡可用显存，也没有给出容器运行态峰值，仍不能据此承诺能稳定跑 262K 或 1M 上下文。</p>\n\n\n<h3>12.2 KV Cache 与 recurrent state</h3>\n\n\n<p>QSA core 的 KV 配置为 2 个 KV heads、head_dim 256、K/V 各一份、BF16 2 bytes。12 个 QSA 层合计：</p>\n\n\n<pre><code>12 layers × 2 (K,V) × 2 KV heads × 256 × 2 bytes\n= 24 KiB / token / sequence\n</code></pre>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>上下文长度</strong></th>\n<th><strong>12 个 QSA 层的 BF16 KV</strong></th>\n<th><strong>若 48 层都是同规格全注意力</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>262,144</td>\n<td>6.00 GiB / sequence</td>\n<td>24.00 GiB / sequence</td>\n</tr>\n<tr>\n<td>1,000,000</td>\n<td>22.89 GiB / sequence</td>\n<td>91.55 GiB / sequence</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>这解释了混合架构的直接收益：只让 12 层保存随 token 增长的完整 KV，其余 36 层使用固定 recurrent state。按 <code>48 V heads × 128 × 128 × FP32 × 36 layers</code> 粗估，GDN 主状态约 0.105 GiB/sequence，另有短卷积状态和实现开销。这个数是从配置推导的量级，不是 SGLang 实测峰值。</p>\n\n\n<p>实际部署还要考虑 TP 是否切分 KV、page size、batch、prefix cache、视觉 token、MTP draft state 和碎片率。1M 上下文的“支持”不等于任意 batch 都能在常见 GPU 数量下运行。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "Qwen3.8-Flash-Next：3 GDN + 1 QSA，状态账与历史账分开",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "当前 token",
+        "detail": "文本及视觉 embedding",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "三层 GDN",
+        "detail": "递推更新固定大小状态",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "一层 QSA",
+        "detail": "压缩索引筛选，再读取原始历史位置",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "路由与 4 路残差",
+        "detail": "Sparse MoE 与 Gated Residual 分担不同职责",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "GDN state",
+        "detail": "按请求维护矩阵状态",
+        "column": 0,
+        "row": 1,
+        "tone": "kv"
+      },
+      {
+        "id": "n5",
+        "label": "QSA KV 与索引",
+        "detail": "随历史位置增长，检索池并非主 KV",
+        "column": 1,
+        "row": 1,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "混合层输入"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "每四层到 QSA"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "继续主干"
+      },
+      {
+        "from": "n1",
+        "to": "n4",
+        "label": "递推状态"
+      },
+      {
+        "from": "n5",
+        "to": "n2",
+        "label": "按索引读历史"
+      }
+    ]
+  }
+}

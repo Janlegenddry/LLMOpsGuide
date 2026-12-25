@@ -1,0 +1,261 @@
+{
+  "kind": "model-study",
+  "id": "study-ds-v41-1214",
+  "title": "DeepSeek-V4.1-Flash-1214 与 1017 技术对比",
+  "summary": "两版能力、编码、注意力缓存、DSpark 与显存预算的公开证据对照。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT）",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/tree/8108c1f477ea07125394e8be834696f6f9b13cfe"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "DeepSeek",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "ds-v41-1214",
+    "DeepSeek",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/tree/8108c1f477ea07125394e8be834696f6f9b13cfe",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "先看差异，哪些收益值得复测",
+      "html": "<h3>这次最明显的提升在哪里</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-001.svg\" alt=\"图 1 · 两版官方同表评测的绝对分差\"><figcaption>图 1 · 两版官方同表评测的绝对分差</figcaption></figure>\n\n\n<div><table>\n<thead>\n<tr>\n<th>同一张表内的任务</th>\n<th>1017</th>\n<th>1214</th>\n<th>绝对分差</th>\n<th>对业务的启发</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Terminal-Bench Science 0.1</td>\n<td>11.3</td>\n<td>46.5</td>\n<td>+35.2</td>\n<td>用需要组合命令、检查中间产物的科学任务复测</td>\n</tr>\n<tr>\n<td>THU-ResearchMath</td>\n<td>42.7</td>\n<td>65.7</td>\n<td>+23.0</td>\n<td>清华私有的 65 道研究级数学题，外部很难原样复现</td>\n</tr>\n<tr>\n<td>Terminal-Bench 4.1</td>\n<td>39.2</td>\n<td>61.1</td>\n<td>+21.9</td>\n<td>看代理能否在有限轮数里排查、修改并跑通测试</td>\n</tr>\n<tr>\n<td>OSWorld V2.1</td>\n<td>74.9</td>\n<td>83.3</td>\n<td>+8.4</td>\n<td>同时记录截图识别、操作步骤和最终界面状态</td>\n</tr>\n<tr>\n<td>SWE-sweep</td>\n<td>4.9</td>\n<td>13.1</td>\n<td>+8.2</td>\n<td>分差可见，绝对分仍低，回归集要保留困难样本</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p><strong>为什么这里用 39.2？</strong> 1017 发布时写的是 Terminal-Bench <strong>4.0</strong> 的 42.3。1214 新表给出了 <strong>4.1</strong> 上的两版结果。61.1 减 39.2 才是这次同表的 21.9 分差。官方说明 1214 代码代理评测使用 Claude Code，未逐项披露两版完全相同的沙箱、重试、种子和原始成绩，无法从这张表计算配对置信区间。表内分数均为官方披露。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/README.md\">1214 模型卡</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/08c8657f02291e11b6f6b63e0e16014f8e748518/README.md\">1017 原表</a></p>\n\n\n<p><strong>猫老板「致知」12 月榜，逻辑题花得更少，编程要看具体任务</strong></p>\n\n\n<p>2026 年 12 月 15 日核对，两版都选 Max 档。逻辑题中位分从 <strong>46.84 升到 64.19</strong>，平均耗时缩短 134 秒。编程榜两版都用 DSH，七项同题费用从 <strong>55.79 元到 56.53 元</strong>，增加 1.33%。</p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-002.svg\" alt=\"图 1B · 左侧为节省，右侧为增加。编程按两版都测过的七项计算\"><figcaption>图 1B · 左侧为节省，右侧为增加。编程按两版都测过的七项计算</figcaption></figure>\n\n\n<div><table>\n<thead>\n<tr>\n<th>逻辑榜指标</th>\n<th>1017 Max</th>\n<th>1214 Max</th>\n<th>变化</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>中位分</td>\n<td>46.84</td>\n<td><strong>64.19</strong></td>\n<td>+17.35 分，相对提高 37.0%</td>\n</tr>\n<tr>\n<td>极限分</td>\n<td>53.78</td>\n<td>76.23</td>\n<td>+22.45 分</td>\n</tr>\n<tr>\n<td>极限分与中位分的差距（原表）</td>\n<td>12.90%</td>\n<td>15.79%</td>\n<td>扩大 2.89 个百分点</td>\n</tr>\n<tr>\n<td>平均耗时</td>\n<td>750 秒</td>\n<td>616 秒</td>\n<td>少 134 秒（17.9%）</td>\n</tr>\n<tr>\n<td>Token 栏</td>\n<td>73,380</td>\n<td>52,409</td>\n<td>少 20,971（28.6%）</td>\n</tr>\n<tr>\n<td>每百万 token 的计价</td>\n<td>¥8.00</td>\n<td>¥8.00</td>\n<td><strong>单价持平</strong></td>\n</tr>\n<tr>\n<td>测试成本</td>\n<td>¥16.44</td>\n<td><strong>¥11.74</strong></td>\n<td>少 ¥4.70（28.6%）</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<blockquote>\n<p><strong>4.70 元是怎样省下来的？</strong> 用榜单列出的 28 道题复算，73,380 × 28 × 8 ÷ 1,000,000 ≈ 16.44 元。换成 52,409，结果约 11.74 元。相同计价下，费用差可以由用量差解释。榜单没有给出每次调用的账单或内部推理轨迹，无法由此推断 KV 压缩率、每秒生成速度或自部署 GPU 成本。</p>\n</blockquote>\n\n\n<p><strong>编程榜看两个维度。</strong> 以动画项目的 <code>17/B → 7/A</code> 为例，斜杠前是扣分点，减少 10 点意味着错误更少。字母描述修复需要多少人工介入，B 档通常要人描述问题，A 档只剩轻微瑕疵。下表单元格末尾是人民币费用，差额统一按新版减旧版计算。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>任务</th>\n<th>1017 Max</th>\n<th>1214 Max</th>\n<th>结果与费用差</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>J · 二维动画</td>\n<td>17/B · ¥10.77</td>\n<td><strong>7/A</strong> · ¥13.86</td>\n<td>少 10 点，升档，多 ¥3.09</td>\n</tr>\n<tr>\n<td>L · Metal 图形优化</td>\n<td>14/C+ · ¥12.01</td>\n<td><strong>6/A</strong> · ¥6.89</td>\n<td>少 8 点，升档，省 ¥5.12</td>\n</tr>\n<tr>\n<td>M · 科学可视化</td>\n<td>13/B · ¥6.21</td>\n<td><strong>9/B+</strong> · ¥9.04</td>\n<td>少 4 点，升档，多 ¥2.83</td>\n</tr>\n<tr>\n<td>O · 修复破损工程</td>\n<td>19/D+ · ¥6.07</td>\n<td><strong>12/C</strong> · ¥1.49</td>\n<td>少 7 点，升档，省 ¥4.58</td>\n</tr>\n<tr>\n<td>H · 三维建模</td>\n<td>10/B+ · ¥5.88</td>\n<td>7/B+ · ¥12.39</td>\n<td><strong>同为 B+</strong>，少 3 点，多 ¥6.51</td>\n</tr>\n<tr>\n<td>N · Rust 桌面应用</td>\n<td>12/B · ¥12.32</td>\n<td>10/B · ¥11.66</td>\n<td>同为 B，少 2 点，省 ¥0.66</td>\n</tr>\n<tr>\n<td>Q · 物理仿真加速</td>\n<td>C · ¥2.53</td>\n<td>C · ¥1.20</td>\n<td><strong>同为 C</strong>，未列扣分点，省 ¥1.33</td>\n</tr>\n<tr>\n<td>七项可比费用</td>\n<td><strong>¥55.79</strong></td>\n<td><strong>¥56.53</strong></td>\n<td><strong>多 ¥0.74（1.33%）</strong></td>\n</tr>\n<tr>\n<td>K · 数据处理</td>\n<td>4/A+ · ¥21.83</td>\n<td>Pass</td>\n<td>前代已达门槛，本次免测</td>\n</tr>\n<tr>\n<td>P · 平面排版</td>\n<td>Skip</td>\n<td>34/C · ¥9.90</td>\n<td>旧版未测，仅列新版成绩</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p><strong>Metal 和 Rust 为什么都少扣了分，却只有一项升档？</strong> 作者在 Metal 项里都肯定了界面表现。1017 的核心功能还得来回修改，1214 只漏了少数交互要求，评级从 C+ 升至 A。Rust 少扣 2 点，仍是 B。作者指出 1214 对第三方库接口不够熟悉，也没发现明显的画面问题。1017 在这一项没有单独点评，无法判断两版是否犯了相同的错。</p>\n\n\n<p><strong>为什么前一次多花 6.52 元，这次只多花 0.74 元？</strong> 原来五项的费用没变。补齐 Metal 和 Rust 后，两项分别节省 5.12 元和 0.66 元。把节省的钱扣掉，6.52 − 5.12 − 0.66 = <strong>0.74 元</strong>。</p>\n\n\n<p><strong>平面排版的 9.90 元放在哪里？</strong> 1214 八项有价记录合计 <strong>66.43 元</strong>，其中七项可比费用 56.53 元，另有排版 9.90 元。1017 跳过排版，1214 免测数据处理，两项都不按零元参与比较。</p>\n\n\n<blockquote>\n<p><strong>同为一个档位，费用也会变。</strong> 三维建模保持 B+，多花 6.51 元。物理仿真加速保持 C，少花 1.33 元。作者记录的加速倍数，1017 从 16.24× 到 16.6×，1214 从 14.3× 到 17.5×。起点不同，这组倍数不能用来比较推理引擎吞吐。</p>\n</blockquote>\n\n\n<p>两个榜单的任务与计分方式不同。作者未公开逐题重复试验明细，无法计算配对置信区间。点评文件头仍写 8 月，这里按官网 12 月清单指向的文件，用完整模型名和题号匹配点评。分数和费用均取自 12 月原表。 两版在逻辑榜上的用量变化与官方代码代理任务的输出长度也采用不同口径。</p>\n\n\n<p><a href=\"https://llm2014.github.io/llm_benchmark/\">致知榜单</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/data/logic/2026-12.csv\">逻辑原表</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/data/code_v3/2026-12.csv\">编程原表</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/data/code_v3/2026-12.insights.json\">项目点评</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/assets/i18n.js#L624-L768\">扣分和档位</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/assets/app.js#L1839-L1843\">计价规则</a> · <a href=\"https://github.com/llm2014/llm_benchmark/blob/7328702c8f1d41daa9dad9aa95ab68d2c5dcf54f/docs/assets/benchmark-domain.js#L408-L453\">点评匹配规则</a> · <span>费用复算</span></p>\n\n\n<h3>为什么同样的输出量也可能更快</h3>\n\n\n<p>官方称，两版总输出长度接近，1214 更常并行调用工具，减少了来回等待。官方时间图还有一个值得单独看的现象。在 DeepSWE v1.1 上，1214 的 High 点约为 0.32 小时、83%，Max 约为 0.36 小时、83%。在 Terminal-Bench 4.1 上，High 约为 0.84 小时、51%，Max 约为 0.97 小时、61%。<strong>多给思考预算的收益随任务变化。</strong> 数字按图上坐标近似读取，横轴是一整个任务的墙钟时间。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/assets/dsv41_pareto.png\">官方时间图</a></p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-003.svg\" alt=\"图 2 · 两个只读工具串行和并行的时间线\"><figcaption>图 2 · 两个只读工具串行和并行的时间线</figcaption></figure>\n\n\n<blockquote>\n<p>假设收到一张延迟曲线，用户要求查配置和错误日志。两个查询都只依赖服务名，便可同时发出。串行花 2 + 3 + 2 + 5 + 2 = 14 秒，并行花 2 + max(3, 5) + 2 = 9 秒。如果第二次查询需要第一次返回的实例 ID，仍要等第一次完成。图中的 5 秒差值是算例。</p>\n</blockquote>\n\n\n<p>用一次请求的 tokens/s 无法解释这种提升。一次模型响应可以携带两条 <code>tool_calls</code>，工具执行器仍可能把它们排成一队。需要同时看生成轮数、每轮调用数、工具起止时间与最终结果。1017 已能表示多工具消息，1214 的能力变化不能简单归到新增了一种协议。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/08c8657f02291e11b6f6b63e0e16014f8e748518/encoding/encoding.py\">1017 编码实现</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/encoding/encoding.py\">1214 编码实现</a></p>\n\n\n<h3>两份检查点到底改了多少</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>核对项</th>\n<th>1017</th>\n<th>1214</th>\n<th>判断</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Hugging Face revision</td>\n<td><code>08c8657f</code></td>\n<td><code>8108c1f4</code></td>\n<td>两者均为 deepseek-ai 公开、非门控、MIT</td>\n</tr>\n<tr>\n<td>Safetensors 文件</td>\n<td>48 个，510,296,708,312 B</td>\n<td>48 个，510,296,712,944 B</td>\n<td>所有同名文件的发布端 SHA-256 均变</td>\n</tr>\n<tr>\n<td>张量数据区</td>\n<td>510,286,023,000 B</td>\n<td>510,286,023,000 B</td>\n<td>payload 完全等长</td>\n</tr>\n<tr>\n<td>头部含长度字段</td>\n<td>10,685,312 B</td>\n<td>10,689,944 B</td>\n<td>总差额 4,632 B 来自头部</td>\n</tr>\n<tr>\n<td>索引键和 shape / dtype</td>\n<td>96,085 个</td>\n<td>96,085 个</td>\n<td>新增、删除和规格改变均为 0</td>\n</tr>\n<tr>\n<td>视觉塔第 0～31 层</td>\n<td>每层 8 项均在分片 1</td>\n<td>按层移到分片 3～34</td>\n<td>256 项共 784.375 MiB，另 95,829 项的分片归属相同</td>\n</tr>\n<tr>\n<td>配置、词表、主干</td>\n<td><code>config.json</code>、<code>tokenizer.json</code>、<code>inference/model.py</code></td>\n<td>三个文件均逐字节相同</td>\n<td>参考模型计算图可复用</td>\n</tr>\n<tr>\n<td>交互协议</td>\n<td>参考脚本整串分词</td>\n<td>将模板控制位与原文分开编码</td>\n<td>影响日志、工具返回、图文回填和历史对话</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>两版官方权重均已公开，发布页、文件清单和实际分片范围读取相互印证。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/tree/8108c1f477ea07125394e8be834696f6f9b13cfe\">1214 文件</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/08c8657f02291e11b6f6b63e0e16014f8e748518\">1017 文件</a></p>\n\n\n<p>以 <code>vision.blocks.0.attn.wqkv.weight</code> 为例，矩阵仍是 BF16 的 <code>[3072,1024]</code>，文件从 <code>00001</code> 移至 <code>00003</code>。新索引仍指向同一个名字，但旧索引会去错误的地方取它。按文件预切分、缓存 rank 权重或把视觉塔单独打包时，都要把 revision 放入缓存键。旧文件名相同也要比对摘要。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/model.safetensors.index.json\">新索引</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/08c8657f02291e11b6f6b63e0e16014f8e748518/model.safetensors.index.json\">旧索引</a> · <span>逐项迁移清单</span></p>\n\n\n<p>分片哈希也会随重排改变。为了确认数值确实更新，本次按<strong>张量名和张量内偏移</strong>配对读取，每版拿到 1,758,464 B 原始载荷，包括 14 个完整张量和 12 段各 128 KiB 的切片。26 对样本的字节都不同。完整浮点样本还按元素解码比较。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>同名完整张量</th>\n<th>值发生变化的元素</th>\n<th>最大绝对差</th>\n<th>能确认什么</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>vision.blocks.0.norm1.weight</code></td>\n<td>1,016 / 1,024</td>\n<td>0.01758</td>\n<td>迁移后的视觉层有实质数值变化</td>\n</tr>\n<tr>\n<td><code>layers.0.attn.q_norm.weight</code></td>\n<td>1,277 / 1,280</td>\n<td>0.03125</td>\n<td>文本第一层的查询归一化发生变化</td>\n</tr>\n<tr>\n<td><code>norm.weight</code></td>\n<td>5,120 / 5,120</td>\n<td>0.01563</td>\n<td>输出前的归一化也有变化</td>\n</tr>\n<tr>\n<td><code>mtp.2.confidence_head.proj.weight</code></td>\n<td>5,334 / 5,376</td>\n<td>0.07520</td>\n<td>内置草稿置信度头也应随版本更新</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>这些是有意选取的模块样本，无法外推全部参数的变化比例，也不能据此还原训练配方或把某个评测涨分归因于一组权重。每个分片头部都核过数据偏移连续性、文件边界、索引归属和 dtype 字节数。1017 复用了 10 月留存的头部，逐一确认 48 个 LFS 对象与本次快照相同。1214 全部头部通过 HTTP 206 读取，范围与长度均核过。<span>逐对摘要与字节区间</span> · <span>浮点复算</span></p>"
+    },
+    {
+      "id": "chapter-02",
+      "title": "同一条图文请求，两版从哪里开始分叉",
+      "html": "<h3>从一张截图到 236 个位置</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-004.svg\" alt=\"图 4 · 图像与文本在 5,120 维空间汇合\"><figcaption>图 4 · 图像与文本在 5,120 维空间汇合</figcaption></figure>\n\n\n<blockquote>\n<p>同一条请求先放一张 588 × 588 的延迟曲线，再问“请对照这张延迟曲线和日志里的 <code>&lt;think&gt;</code>，查一下配置和错误日志。”本地实测了消息编码、图片网格规划和位置类型。下面的视觉前向与隐藏层形状由权重和代码推导。</p>\n</blockquote>\n\n\n<div><table>\n<thead>\n<tr>\n<th>阶段</th>\n<th>输入和操作</th>\n<th>交给下一步的结果</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>切图</td>\n<td>每边 588 ÷ 14 = 42。RGB 小块展平后有 3 × 14 × 14 = 588 个值</td>\n<td>1,764 个小块，每块 588 维</td>\n</tr>\n<tr>\n<td>视觉塔</td>\n<td>投影至 1,024 维，过 32 层、16 头、每头 64 维的二维旋转位置注意力</td>\n<td><code>[1764,1024]</code></td>\n</tr>\n<tr>\n<td>Aligner</td>\n<td>每 3 × 3 邻域拼成 9,216 维，经两次线性投影和 GELU</td>\n<td><code>[196,5120]</code>，保留 14 × 14 网格</td>\n</tr>\n<tr>\n<td>序列融合</td>\n<td>加 14 个换行和首尾 2 个专用向量，替换原有 1 个图片占位</td>\n<td>1214 为 25 − 1 + 212 = 236。1017 为 235</td>\n</tr>\n<tr>\n<td>文本主干</td>\n<td>每行复制为 4 路残差流，逐层混合。图像位置通过类型掩码隔离文本 n-gram</td>\n<td>逻辑形状 <code>[1,236,4,5120]</code></td>\n</tr>\n<tr>\n<td>输出</td>\n<td>合并残差流、归一化、取末位做词表投影</td>\n<td>单请求产生 129,280 个下一词分数</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>真实图片槽与换行、起止共享 ID <code>129264</code>，由 <code>token_types</code> 决定每个槽最终填入什么。图像特征只填 196 行。漏算 16 行边界会让后面的文本整体错位。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/image_processor.py#L32\">网格与位置</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/vision.py#L106\">视觉塔与合并</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L1231\">写入主干</a></p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "ææ¬ä¸å¾çå ä½ç¬¦",
+            "detail": "25 ä¸ª IDï¼å« 1 ä¸ªå¾çä½",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "å±å¼å¾çå ä½ç¬¦",
+            "detail": "25 â 1 + 212 = 236",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "L0â19 Â· å æç¼ç ",
+            "detail": "å±é¨çªå£ + æå¯¹åå²",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "è§è§ç¼ç å¨ Â· 32 å±",
+            "detail": "42 Ã 42 ä¸ª patchï¼å®½ 1,024",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "3 Ã 3 åå¹¶ä¸æå½±",
+            "detail": "196 è¡ Ã 5,120",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "L20â39 Â· è§£ç ",
+            "detail": "è®¿é® L20 å ±äº«çå ¨å±åå²",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "è¯è¡¨æå½±",
+            "detail": "æ«ä½ â 129,280 ä¸ªåæ°",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "两版共用的主干，长历史怎样存、怎样读",
+      "html": "<h3>从实物权重还原一个注意力层</h3>\n\n\n<p>模型用因果编码器和解码器分工（CED）。前 20 层编码已有前缀，后 20 层共享从编码结果产生的全局表示。每个新生成的位置仍要经过完整主干。以下从 0 开始编号，先看一个位置，不考虑 batch 和切分。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/config.json\">官方配置</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L766\">Attention.forward</a></p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>一次注意力计算</th>\n<th>真实张量或逻辑形状</th>\n<th>这样安排的作用</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>先压低查询宽度</td>\n<td><code>wq_a [1280,5120]</code>，归一化后 <code>wq_b [32768,1280]</code></td>\n<td>从一个 5,120 维输入得到 64 个各 512 维的查询，索引器也可使用中间的 1,280 维表示</td>\n</tr>\n<tr>\n<td>保留一份局部历史</td>\n<td><code>wkv [512,5120]</code>，KV 头数 1</td>\n<td>每层、每个位置留一行共享表示。64 个 Q 头读取同一行，避免按查询头数复制历史</td>\n</tr>\n<tr>\n<td>排名和取值分开</td>\n<td>L2 的 <code>indexer.wk [128,512]</code>，索引 Q 为 32 × 128</td>\n<td>较窄的索引向量用于选地址。命中后才把 512 维潜向量送给主注意力</td>\n</tr>\n<tr>\n<td>聚合与投影</td>\n<td><code>wo_a [8192,4096]</code>，<code>wo_b [5120,8192]</code></td>\n<td>64 头拆成 8 组，每组 8 × 512 维压到 1,024 维。拼成 8,192 维，再回到 5,120 维</td>\n</tr>\n<tr>\n<td>融回残差</td>\n<td>mHC 的 4 路各宽 5,120，混合投影产生 4 + 4 + 16 个系数</td>\n<td>子层前加权合成一路，子层后按 4 × 4 混合矩阵回写。当前子层计算的 pre 系数给下一子层用</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<blockquote>\n<p>读权重时，<code>wo_a</code> 第二维只有 4,096，因为每个输出组只看 8 个输入头。TP4 时每卡逻辑上负责 16 个主查询头、2 个输出组，实际内核可再填充。共享 KV 头仍是一份，显存不能跟着查询头数再除 4。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L950\">分组投影与 mHC</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/models/deepseek_v4.py#L1127\">SGLang 复制和切分</a></p>\n</blockquote>\n\n\n<p><strong>1M 的位置从哪里来？</strong> 两版配置都给出 1,048,576 的上限。参考实现对有全局分支的层使用 YaRN，原始长度 65,536、扩展因子 16，旋转位置编码作用在每个头的最后 64 维。只做局部滑窗的 L0、L1 关闭 YaRN。位置编码让模型能区分这些位置，下一节的索引和缓存决定它能从旧位置读回什么。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L681\">位置编码分支</a></p>\n\n\n<h3>四层写全局 KV，八层重新挑位置</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-005.svg\" alt=\"图 5 · 从 L0 到 L39 的存储与检索责任\"><figcaption>图 5 · 从 L0 到 L39 的存储与检索责任</figcaption></figure>\n\n\n<div><table>\n<thead>\n<tr>\n<th>层号</th>\n<th>新写的全局数据</th>\n<th>本层从哪里选位置</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>L0、L1</td>\n<td>无全局分支</td>\n<td>仅局部 128 位</td>\n</tr>\n<tr>\n<td>L2、8、14</td>\n<td>各自把 2 个位置按通道加权池化成 1 行 KV，另写索引 K</td>\n<td>每个源层独立查自己的历史，后面 5 层沿用检索结果</td>\n</tr>\n<tr>\n<td>L20</td>\n<td>从前半段输出投影出逐位置 KV 和索引 K</td>\n<td>在完整可见历史上选 Top-512，另发布最多 2,048 个候选块</td>\n</tr>\n<tr>\n<td>L24、28、32、36</td>\n<td>复用 L20 的 KV 和索引 K</td>\n<td>用各自的查询和头权重在候选里重新排名</td>\n</tr>\n<tr>\n<td>其余解码层</td>\n<td>复用 L20 全局页</td>\n<td>沿用最近检索层的 Top-512。例如 L26 沿用 L24</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>两个容易混淆的数字是 <strong>4 和 8</strong>。存储量取决于哪几层持有历史，检索计算量取决于哪几层重算排名。L24 权重里有 <code>indexer.wq_b</code> 和 <code>weights_proj</code>，找不到 <code>indexer.wk</code>。L20 则有 <code>wk [128,512]</code>。这正对应 SGLang 的 <code>owns_k</code> 分支。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L496\">参考实现</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/layers/attention/dsv4/dsv41_sparse.py#L225\">SGLang 索引器</a></p>\n\n\n<blockquote>\n<p>用截图的 236 位输入看一次奇偶边界。L2、8、14 分别已有 118 行，L20 有 236 行，合计 590 行全局历史。第 237 位到来时，三个二合一源仅暂存半组，L20 新增一行，合计 591 行。第 238 位补齐三对后合计 595 行。Prefill 若恰好切在奇数位，下一块必须接续未配对状态。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L458\">配对与暂存</a></p>\n</blockquote>\n\n\n<h3>32K 以后，模型怎样找回最早那张截图</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-006.svg\" alt=\"图 6 · 先选块，再用本层查询重排\"><figcaption>图 6 · 先选块，再用本层查询重排</figcaption></figure>\n\n\n<p>将同一次会话延长到 32,768 位，假设截图仍在开头。最后一个查询的局部窗口只覆盖 32,640～32,767。图片位置 20 落在按 8 位划分的第 2 块，即 16～23。L20 先对每块取最高分，保留最新可见块，再选出最多 2,048 块。若第 2 块入选，L24 才有机会把位置 20 排入自己的前 512 名。L25～27 可以直接使用这份位置表。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>历史长度</th>\n<th>L20 可见块数</th>\n<th>后续重排的候选位置上限</th>\n<th>相对全历史</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>236</td>\n<td>30</td>\n<td>236</td>\n<td>100%</td>\n</tr>\n<tr>\n<td>32,768</td>\n<td>4,096</td>\n<td>16,384</td>\n<td>50%</td>\n</tr>\n<tr>\n<td>1,048,576</td>\n<td>131,072</td>\n<td>16,384</td>\n<td>1.5625%</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p><strong>1.5625% 描述候选范围。</strong> L20 仍需建立全局候选，参考实现也可能先算完整分数再用掩码过滤。SGLang 根据硬件和形状选择 full top-k、dense blocks 或 sparse table 等路径，实际访存和延迟要看选中的 kernel。使用官方 <code>select_candidate_blocks</code> 做过一次 CPU 反例测试，令 32,768 个分数严格递减，最后一块得分最低，结果仍被保留，共留下 16,384 位。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L584\">块选择函数</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/layers/attention/dsv4/v41_indexer/__init__.py#L123\">引擎分派</a> · <span>测试记录</span></p>\n\n\n<h3>MoE 和 Engram 各在解决什么问题</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>模块</th>\n<th>每个位置做什么</th>\n<th>权重代价</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>路由专家</td>\n<td>对 384 个专家打分。图文使用各自的选择偏置，取 6 个后按原分数归一并乘 1.5</td>\n<td>主干 40 层共 15,360 个路由专家，权重与尺度占 268.945 GiB</td>\n</tr>\n<tr>\n<td>共享专家</td>\n<td>每一层再通过一条固定专家分支，结果与路由专家相加</td>\n<td>1.320 GiB，按共享专家自身的精度和布局计算</td>\n</tr>\n<tr>\n<td>Engram</td>\n<td>仅 L1、L14。取 2、3、4 元词组，每种 8 个哈希头，查 24 行并通过门控写回</td>\n<td>两张大表含尺度共 188.833 GiB，另有投影等约 0.293 GiB</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<blockquote>\n<p>一行 Engram 有 256 个 FP8 值和 8 个尺度字节。两张表共 768,022,850 行，乘以 264 B 即 202,758,032,400 B。单个文本位置在一个含 Engram 的层里只查 24 × 256 = 6,144 个值，图像位置由掩码跳过。查得少依然需要表常驻或可被访问。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/engram.py#L87\">哈希布局</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L328\">查表与门控</a></p>\n</blockquote>\n\n\n<p>以某个专家的 <code>w1</code> 为例，权重区显示 I8 的 <code>[2304,2560]</code>，每字节打包两个 FP4 值，逻辑矩阵为 <code>[2304,5120]</code>，另有 E8M0 的 <code>[2304,160]</code> 尺度。每个专家的三块权重连尺度共 <code>3 × 2304 × (2560 + 160) = 18,800,640 B</code>。乘 384 个专家、40 层，能回到头部汇总的 288,777,830,400 B。因此磁盘元素数、逻辑参数量和一次前向激活的参数量要分开计算。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/config.json\">量化配置</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/convert.py#L18\">转换脚本</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L811\">路由代码</a></p>\n\n\n<p><strong>“模型有多大”和“每次生成用了多少专家”可以分别复算。</strong> 按张量形状计数，把 I8 中的成对 FP4 解包，排除以 <code>.scale</code> 结尾的量化尺度，保留归一化和路由偏置等参数。两版结果完全相同。以下 B 表示十亿个数值。<span>逐模块计数</span> · <span>复算代码</span></p>\n\n\n<pre><code>主模型（含视觉）= 543.582 B 路由专家 + 196.614 B 查找表 + 8.784 B 其余 ≈ 748.980 B\n加上内置草稿    = 748.980 B + 14.225 B ≈ 763.205 B\n一个文本 token 穿过主干时，选中的路由专家矩阵共有\n40 层 × 6 个专家 × 3 个矩阵 × 2,304 × 5,120 = 8,493,465,600 个参数\n</code></pre>\n\n\n<p>8.493 B 只计被选中的路由专家。共享专家、注意力和输出投影仍要执行。同一批里不同 token 可能选中相同或不同的专家，实际访存量还要看批量和复用情况。</p>",
+      "diagram": {
+        "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "已有前缀 token",
+            "detail": "输入模板、文本与视觉位置",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "20 层 Encoder",
+            "detail": "因果编码前缀，生成共享历史状态",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "KV 来源层",
+            "detail": "全局 KV 与索引状态，后续层可引用",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "20 层 Decoder",
+            "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "token IDs"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "写共享状态"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "查询/读取历史"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "SGLang 适配，先看调用路径，再看验收结果",
+      "html": "<h3>只算后半段的尾巴，为什么还找得到旧信息</h3>\n\n\n<p>若对一次完整的 32,768 位 Prefill 启用 Decoder 滑窗有界回放，SGLang 在最后一个 KV 源 L20 做一次特殊处理。先给<strong>所有位置</strong>写共享历史，后面的局部计算只处理尾部 128 位。于是后半段查询仍能从 L20 的历史页检索很早的记录。完整参考实现则遍历所有层和位置。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/models/deepseek_v4.py#L4133\">回放起点</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/arg_groups/deepseek_v4_hook.py#L473\">执行条件</a> · <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/8108c1f477ea07125394e8be834696f6f9b13cfe/inference/model.py#L1245\">参考前向</a></p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>对照项</th>\n<th>完整前向</th>\n<th>Decoder 有界回放示意</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>L0～19 完整子层处理的位置数</td>\n<td>655,360</td>\n<td>655,360</td>\n</tr>\n<tr>\n<td>L20～39 完整子层处理的位置数</td>\n<td>655,360</td>\n<td>2,560</td>\n</tr>\n<tr>\n<td>合计 token × 层</td>\n<td>1,310,720</td>\n<td>657,920，外加 L20 全长建库等操作</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>这个算例只数一次完整 extend 的主干行数。分块 Prefill 要按每次 extend 的尾部重算。检索、通信、全量建库与图捕获的成本也在，所以不能直接换算成两倍速度。配方明确提示有界回放与完整前向存在数值差异。请求 prompt logprobs 或所有 hidden 时可能走全量路径。做两版质量对比时，先把回放开关定成相同值。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L111\">SGLang 回放说明</a></p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "单机选卡，显存按最重的 rank 算",
+      "html": "<h3>先把 475 GiB 拆开</h3>\n\n\n<p>两版资源表可以共用。下表在原量化格式、单机同组 TP 与 EP、Engram 常驻 GPU 的前提下估算。GiB 使用 2³⁰ B。权重口径按实际数据区，文件头不进 GPU。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>权重组成</th>\n<th>全模型 GiB</th>\n<th>TP4 的处理</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>40 层路由专家及尺度</td>\n<td>268.945</td>\n<td>EP4 每卡每层 96 个专家，约 67.236 GiB</td>\n</tr>\n<tr>\n<td>L1、L14 的 Engram 大表及尺度</td>\n<td>188.833</td>\n<td>TP4 按哈希列分，每卡约 47.208 GiB</td>\n</tr>\n<tr>\n<td>注意力、输入输出、共享专家、视觉、归一化与其余项</td>\n<td>10.074</td>\n<td>保守预算把这组全计入每个 rank。实际部分可分片，重排也可能增加占用</td>\n</tr>\n<tr>\n<td>内置 DSpark 全部张量</td>\n<td>7.388</td>\n<td>AR 估算假定未加载独立草稿模块。开启时按实际草稿分片、窗口和工作区补账</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>前两项占有效载荷 <strong>96.33%</strong>。以 TP4 为例，全部张量理想均分为 118.81 GiB/卡。只计 AR 的理想均分为 116.96 GiB/卡。用两张表各 24 个哈希列的质数边界复算，保守模型中最重为 rank 3，权重约 124.52 GiB。若把 7.388 GiB 草稿整份也记到每卡，权重项约 131.91 GiB，实际还需要验证图、草稿 KV 和暂存。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/layers/engram.py#L211\">分片代码</a> · <span>各 rank 原始字节</span></p>\n\n\n<h3>一条 1M 请求的历史缓存到底有多大</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1214/figures/figure-007.svg\" alt=\"图 8 · 相同模型以两种物理布局配置时的单卡缓存估算\"><figcaption>图 8 · 相同模型以两种物理布局配置时的单卡缓存估算</figcaption></figure>\n\n\n<p>以下按单机、单一 TP 组、DP1、无 DCP、无 CPU 卸载、普通 AR 估算。每卡读取同一份共享潜向量，历史不除 TP。V4、V4.1 在这里指<strong>缓存的物理格式</strong>，两代 checkpoint 都可能走同一格式。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>内存项</th>\n<th>V4 布局</th>\n<th>V4.1 布局，压缩池为 FP4</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>每行主 KV</td>\n<td>448 B + 64 × 2 B + 8 B = 584 B。页按 576 B 对齐后平均 585 B</td>\n<td>局部 512 + 16 = 528 B。全局压缩行为 512 ÷ 2 + 32 = 288 B</td>\n</tr>\n<tr>\n<td>每行索引 K</td>\n<td>128 ÷ 2 + 128 ÷ 32 = 68 B</td>\n<td>同样为 68 B</td>\n</tr>\n<tr>\n<td>每个原始位置新增的全局行</td>\n<td>L2、8、14 各半行，L20 一行，合计 2.5 行</td>\n<td>同左</td>\n</tr>\n<tr>\n<td>全局历史每位置字节</td>\n<td>2.5 × (585 + 68) = 1,632.5</td>\n<td>2.5 × (288 + 68) = 890</td>\n</tr>\n<tr>\n<td>1,048,576 位全局历史</td>\n<td>1.59424 GiB</td>\n<td>0.86914 GiB</td>\n</tr>\n<tr>\n<td>滑窗池和保留页、未配对状态计入后</td>\n<td><strong>2.01339 GiB/卡</strong></td>\n<td><strong>1.24723 GiB/卡</strong></td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>在所查提交里，<code>SGLANG_DSV4_KV_LAYOUT</code> 的环境默认值是 <code>v4</code>。普通单体 TP4、注意力 TP 大于 1 的默认分支会选择 <code>flashmla</code>。SM100/103 上的 <code>flashmla_mega</code> 会选择 V4.1 格式，显式布局也会改变结果。引擎若走 TRT-LLM、其他设备或不同池实现，需按对应行宽重算。上线先看解析后的 backend 与实际 KV layout。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/arg_groups/deepseek_v4_hook.py#L53\">后端判定</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/environ.py#L2306\">环境默认值</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/mem_cache/deepseek_v4_memory_pool.py#L198\">布局选择</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/kernels/ops/attention/dsv4/kv_layout.py#L18\">行宽与对齐</a></p>\n\n\n<p><strong>窗口只读 128 位，为什么还要留 0.418 GiB？</strong> 取 <code>max-running-requests=1</code>、<code>chunked-prefill-size=8192</code>、页宽 256、调度重叠开启、前缀缓存开启、Encoder 专用回放关闭。该路径用请求槽上限配置 SWA 池，还要同时装得下在途的两块输入、未回收的行和保留前缀尾部。</p>\n\n\n<pre><code>单请求保留     = 128 窗口 + 128 回收间隔 + 256 对齐 + 256 预留 = 768 行\n在途与留尾     = 2 × 8,192 + 256 + 4 × (128 + 256) = 18,176 行\nSWA 预算行     = 18,944，再加物理保留页 256 行\nV4 局部池     = 19,200 × 40 × 585 B = 449,280,000 B\nV4 单卡合计   = 1,711,800,320 全局 + 449,280,000 局部\n              + 677,376 全局保留页 + 98,304 配对状态 = 2,161,856,000 B\n</code></pre>\n\n\n<p>索引物理页按 128 行。上面合计只覆盖指定历史容量对应的池和状态。启动时 SGLang 会用静态预算反推可用槽数，可能把更多空余 HBM 分给 KV，<code>nvidia-smi</code> 显示的分配量会更大。窗口采用固定比例、Encoder 回放或另一套请求上限时，应按新配置重新核算。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/model_executor/pool_configurator.py#L1333\">SWA 上限</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/model_executor/pool_configurator.py#L1789\">前缀留尾</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/model_executor/pool_configurator.py#L1876\">全局池与保留页</a> · <a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/python/sglang/srt/model_executor/pool_configurator.py#L2016\">配对状态</a></p>\n\n\n<h3>最少选什么规格</h3>\n\n\n<p>取较大的 V4 布局作首轮预算。<strong>规划所需可见 HBM =（最重 rank 的 AR 权重 + 目标缓存和状态 + 4 GiB）÷ 0.80</strong>。4 GiB 是额外静态占位假设，0.80 是用于选卡的静态占比假设，余下 20% 给激活、临时重排、通信和图捕获。实机应使用初始化后的可用内存及峰值复核。<span>预算脚本</span></p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>同机组卡数</th>\n<th>全量权重理想均分</th>\n<th>AR 最重 rank 估算</th>\n<th>单条 1M 规划所需可见 HBM / 卡</th>\n<th>初筛</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>2</td>\n<td>237.62 GiB</td>\n<td>238.96 GiB</td>\n<td>306.22 GiB</td>\n<td>该余量方案排除 2 卡 B300 / GB300。更激进的比例或卸载另算</td>\n</tr>\n<tr>\n<td>4</td>\n<td>118.81 GiB</td>\n<td>124.52 GiB</td>\n<td><strong>163.17 GiB</strong></td>\n<td>优先 4 × B300 / GB300。其他卡先查可见容量、内核与互联</td>\n</tr>\n<tr>\n<td>8</td>\n<td>59.41 GiB</td>\n<td>67.30 GiB</td>\n<td><strong>91.64 GiB</strong></td>\n<td>可评估 8 × H200。卡间通信和可用后端需独立核对</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p><strong>四卡是本次保守预算下的首选。</strong> 即使某种卡用标称 GB 看起来足够，也要以每个 rank 实际可见 GiB 比较。设备支持原生或兼容的 FP4 专家、FP8 计算以及互联方式都会影响可行性。若考虑 Engram 放到 CPU，TP4 理想可释放约 47.2 GiB/卡，同时需要主机大表、锁页能力与额外传输。两版均有相同权重压力。<a href=\"https://github.com/sgl-project/sglang/blob/4ab3db3b570f1eaaff2910297dcd109fd0a6b03b/docs/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1.mdx#L109\">SGLang Engram 选项</a></p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>每请求总长，运行上限取同列并发</th>\n<th>1 条</th>\n<th>8 条</th>\n<th>32 条</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>32K，每卡缓存和状态</td>\n<td>0.469 GiB</td>\n<td>1.169 GiB</td>\n<td>3.571 GiB</td>\n</tr>\n<tr>\n<td>128K，每卡缓存和状态</td>\n<td>0.618 GiB</td>\n<td>2.365 GiB</td>\n<td>8.353 GiB</td>\n</tr>\n<tr>\n<td>1M，每卡缓存和状态</td>\n<td>2.013 GiB</td>\n<td>13.525 GiB</td>\n<td>52.992 GiB</td>\n</tr>\n<tr>\n<td>1M，TP4 每卡可见 HBM 规划值</td>\n<td>163.17 GiB</td>\n<td>177.56 GiB</td>\n<td>226.89 GiB</td>\n</tr>\n</tbody>\n</table>\n</div>\n\n\n<p>假设各请求没有可共享前缀。每列的 SWA 池按该列请求上限重新建模，不能把第一列整项简单乘并发。32 条 1M 只是内存压力场景，能否在目标时延内服务还取决于 Prefill 排队和 Decode 带宽。</p>\n\n\n<blockquote>\n<p>1M 是 1,048,576 个总位置。若采纳模型卡的 256K 输出预算，按 262,144 位计算，包含模板、图片和工具历史的输入最多占 786,432 位。上一节的 236 位图文消息也要计入其中。线上网关如有更小的限额，按两侧更严的限制验收。</p>\n</blockquote>"
+    }
+  ],
+  "diagram": {
+    "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "已有前缀 token",
+        "detail": "输入模板、文本与视觉位置",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "20 层 Encoder",
+        "detail": "因果编码前缀，生成共享历史状态",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "KV 来源层",
+        "detail": "全局 KV 与索引状态，后续层可引用",
+        "column": 2,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n3",
+        "label": "20 层 Decoder",
+        "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "token IDs"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "写共享状态"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "查询/读取历史"
+      }
+    ]
+  }
+}

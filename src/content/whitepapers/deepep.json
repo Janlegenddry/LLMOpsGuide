@@ -1,0 +1,276 @@
+{
+  "kind": "component-study",
+  "id": "deepep",
+  "title": "DeepEP 技术白皮书 · 公开源码研读",
+  "summary": "面向 MoE 专家并行的 GPU all-to-all，拆解 EPBuffer、分发汇聚、异步边界和公开版本限制。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/DeepEP 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/DeepEP 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/DeepEP/tree/93eb6eb238127e96c6d7a4a625a6dad158348509"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "GPU 通信 / EP",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "DeepEP",
+    "GPU 通信 / EP",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "93eb6eb238127e96c6d7a4a625a6dad158348509",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/DeepEP/blob/93eb6eb238127e96c6d7a4a625a6dad158348509/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "dispatch-combine",
+      "title": "从一次 MoE forward 理解 dispatch 与 combine",
+      "html": "<p>专家分布在多个 Rank 时，每个 token 经过 router 选出若干专家。dispatch 负责跨卡搬运计算所需 payload 及路由信息；接收侧按专家组织张量，完成各自的 GEMM；combine 通过原始路由将结果送回对应 token 的拥有方。通信库不是 router，也不替代 expert GEMM。</p>\n<p>新版本把高吞吐与低延迟路径统一到 EPBuffer；训练、Prefill 和 Decode 仍有不同的批量和同步选择。FP8 传输必须与 scale 和 expert GEMM 布局一起核对。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP/blob/93eb6eb238127e96c6d7a4a625a6dad158348509/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "MoE EP 一次前向：路由、跨卡分发、专家计算、回传汇聚",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Router top-k",
+            "detail": "确定每个 token 去哪些专家；带权重和目标 rank",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "EPBuffer.dispatch",
+            "detail": "all-to-all 发送 token；FP8 dispatch 可携 scale",
+            "column": 1,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n2",
+            "label": "Grouped expert GEMM",
+            "detail": "以 handle 中的有效接收范围组织计算",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "EPBuffer.combine",
+            "detail": "按原 token 路由回传专家输出并汇聚",
+            "column": 3,
+            "row": 0,
+            "tone": "communication"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "路由与 payload"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "接收布局 / handle"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "专家结果"
+          }
+        ]
+      }
+    },
+    {
+      "id": "capacity",
+      "title": "容量不是有效接收 token：CPU 同步与 Decode 选择",
+      "html": "<p>同一 EP group 复用 buffer，所有 rank 约定共同的最大 token 容量。需要精确接收尺寸时同步 CPU 会获得专家计数；异步 Decode 通常按配置容量分配，真正有效专家范围来自 handle 的 GPU 计数。不能按 buffer 容量将 padding 当作可计算 token，也不能复用旧路由 handle 去处理新的路由。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP/blob/93eb6eb238127e96c6d7a4a625a6dad158348509/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "同一个 buffer：精确尺寸与预分配容量",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "dispatch",
+            "detail": "新路由和有效 payload",
+            "column": 0,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n1",
+            "label": "CPU 同步",
+            "detail": "获得精确尺寸与计数",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "不做 CPU 同步",
+            "detail": "按最大容量分配，GPU handle 标识有效范围",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "Grouped GEMM",
+            "detail": "仅消费有效专家范围",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "do_cpu_sync=True"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "do_cpu_sync=False"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "精确尺寸"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "有效计数"
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap",
+      "title": "异步 overlap 的证据：不是返回就已完成",
+      "html": "<p>延迟 epilogue 将一部分等待移到框架真正需要结果的位置。要验收可重叠工作、完成事件、Tensor 生命周期与流等待；换 buffer 前所有尚未完成的操作必须结束。EP 的 dispatch 与 combine 仍使用 GPU SM，不能把基于 RDMA 的传输理解为 zero-SM。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP/blob/93eb6eb238127e96c6d7a4a625a6dad158348509/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "异步通信的完成边界",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "提交通信",
+            "detail": "dispatch issue",
+            "column": 0,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n1",
+            "label": "独立应用计算",
+            "detail": "可在正确依赖关系下重叠",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "wait / epilogue",
+            "detail": "需要结果时完成",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "消费或释放",
+            "detail": "有效数据就绪才能计算/替换 buffer",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "提交并保留资源"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "等待条件"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "完成后使用"
+          }
+        ]
+      }
+    },
+    {
+      "id": "extensions",
+      "title": "除了 EP：PP、Bucket collectives、Engram 与负载均衡",
+      "html": "<p>固定版本 README 还列出实验性的 PP、CP/DP Bucket 集合通信及远端 Engram 访问。冗余专家权重可通过 NVLink 预取、训练梯度可汇聚。它们用途不同：权重迁移、激活传递、KV/远端数据、梯度不应该用同一个“通信加速”指标解释。</p>\n<p>接口存在不代表生产可用。核对 CUDA/NCCL/DeepJIT、互联速率探测、通信组、首次 JIT、错误回收，并在同形状、并发和版本下测 dispatch/combine 及端到端 deadline goodput。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepEP/blob/93eb6eb238127e96c6d7a4a625a6dad158348509/README.md\">固定版本官方原文</a>。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "MoE EP 一次前向：路由、跨卡分发、专家计算、回传汇聚",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "Router top-k",
+        "detail": "确定每个 token 去哪些专家；带权重和目标 rank",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "EPBuffer.dispatch",
+        "detail": "all-to-all 发送 token；FP8 dispatch 可携 scale",
+        "column": 1,
+        "row": 0,
+        "tone": "communication"
+      },
+      {
+        "id": "n2",
+        "label": "Grouped expert GEMM",
+        "detail": "以 handle 中的有效接收范围组织计算",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "EPBuffer.combine",
+        "detail": "按原 token 路由回传专家输出并汇聚",
+        "column": 3,
+        "row": 0,
+        "tone": "communication"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "路由与 payload"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "接收布局 / handle"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "专家结果"
+      }
+    ]
+  }
+}

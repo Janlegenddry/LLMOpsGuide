@@ -1,0 +1,286 @@
+{
+  "kind": "component-study",
+  "id": "flashmla",
+  "title": "FlashMLA 技术白皮书 · 公开源码研读",
+  "summary": "涵盖 FlashMLA Sparse Prefill/Decode、FP8 KV、Hopper 及 Ascend 950 专项内核报告。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/FlashMLA 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/FlashMLA 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/FlashMLA/tree/2e5429fc5653bab6e081f09477126f731882a6a9"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "稀疏注意力 / GPU 与 NPU",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "FlashMLA",
+    "稀疏注意力 / GPU 与 NPU",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "2e5429fc5653bab6e081f09477126f731882a6a9",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "sparse",
+      "title": "FlashMLA 和 DeepSelect 为什么不重复",
+      "html": "<p>DeepSelect 的职责是从分数选位置，FlashMLA 的职责是使用 indices 按需读取 KV，执行实际 Attention。官方固定版本包含 sparse prefill/decode、FP8/FP4 KV decode、融合 norm/RoPE/attention/cast，以及 dense MHA 路径。应分清索引开销、稀疏 KV 读取和算子计算。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "稀疏 Attention：索引是输入，Attention 是真正读取 KV 的算子",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Q / indices",
+            "detail": "每个 Q token 获得合法历史位置列表",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Gather KV",
+            "detail": "从稀疏历史位置读取缓存并处理布局/精度",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "QK / online softmax",
+            "detail": "按块处理 scores 与全局归一化",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "SV / 输出",
+            "detail": "累加被选 V 并生成 attention 结果",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "按位置选择"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "合法 KV"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "归一化后的权重"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ascend-pipeline",
+      "title": "Ascend Sparse Prefill：gather、布局与 online softmax",
+      "html": "<p>上游 2026-09-30 专项报告从单 Q token 的 Q/KV/indices 建模，把合法 KV 分块 gather，再执行 QK、online softmax 与输出累积。优化点涵盖 AI Core 负责的 head 数、ND2NZ 转换、gather2、L1 bank、skip-scale 与流水同步。要判断瓶颈需要分别查看搬运与计算，而不是仅数选中 token。</p>\n<p>官方 950 Prefill/Decode 峰值分别 410/360 TFLOPS，仅为上游特定工况，不能推广到 910B/C 模型服务。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20260930-ascend-prefill-deep-dive-zh.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "稀疏 Attention：索引是输入，Attention 是真正读取 KV 的算子",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Q / indices",
+            "detail": "每个 Q token 获得合法历史位置列表",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Gather KV",
+            "detail": "从稀疏历史位置读取缓存并处理布局/精度",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "QK / online softmax",
+            "detail": "按块处理 scores 与全局归一化",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "SV / 输出",
+            "detail": "累加被选 V 并生成 attention 结果",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "按位置选择"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "合法 KV"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "归一化后的权重"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hopper-fp8",
+      "title": "Hopper FP8 稀疏 Decode：缓存读取、反量化与共享内存",
+      "html": "<p>官方 2025-09-29 技术报告解释 FP8 KV 可以减少长上下文缓存，但 Decode 的稀疏访存与反量化会增加流水组织挑战。Cross-over 及 distributed shared memory 是该版本专门优化，不是任意 GPU 皆适用。验收需按实际缓存 dtype、有效索引、batch、长短输入和 GPU 架构复现。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20250929-hopper-fp8-sparse-deep-dive.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "FP8 sparse decode 的数据依赖",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "FP8 KV cache",
+            "detail": "低精度物理历史",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "indices gather",
+            "detail": "不连续地址需按布局读取",
+            "column": 1,
+            "row": 0,
+            "tone": "communication"
+          },
+          {
+            "id": "n2",
+            "label": "dequant / scale",
+            "detail": "重建算子计算所需值",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Attention 输出",
+            "detail": "数值与参考一致才算通过",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "稀疏选择"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "加载 + scale"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "主注意力"
+          }
+        ]
+      }
+    },
+    {
+      "id": "new-kernel",
+      "title": "早期 MLA Decode 内核：为何不一定总是带宽受限",
+      "html": "<p>官方 2025-04-22 报告在不同形状下分析 MLA 的算术强度、线程块排布与流水。Decode 是应用阶段；算子是否 compute-bound 取决于实际 FLOPs/字节比与设备上限。低 batch、长历史、latent 维度与稀疏程度需要分别对照。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20250422-new-kernel-deep-dive.md\">固定版本官方原文</a>。</p>"
+    },
+    {
+      "id": "official-5",
+      "title": "官方原文 · Ascend Sparse Attention Forward（中文）",
+      "html": "<aside><p>官方开源技术文章原文，MIT 许可。本在线排版保留原文正文和固定来源，图片改为上游固定来源链接；前面的中文机制手册为本站个人解读，而非上游新发布的白皮书。</p></aside>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20260930-ascend-prefill-deep-dive-zh.md\">官方原始技术文章</a>。</p>\n<h2>Ascend Sparse Attention Forward 算法与优化技术简析</h2>\n\n\n<h2>前言</h2>\n\n\n<p>DeepSeek 于 2026 年 9 月 30 日开源了华为昇腾平台的推理基础设施与核心组件，其中就包括本仓库（deepseek-ai/FlashMLA）中的昇腾平台的稀疏 Attention 的 prefill 与 decoding 算子。在 DeepSeek v4.1 模型的典型工况下，该算子可以在 prefill 时达到 410 TFlops，decoding 时达到 360 TFlops，分别达到了硬件理论性能上限的 95% 与 83%。</p>\n\n\n<p>在本文中，我将系统地介绍该算子的设计思路、流水排布与优化技巧。</p>\n\n\n<h2>算法回顾</h2>\n\n\n<p>本算子用于计算 DeepSeek V4.1 模型中使用的 DeepSeek Sparse Attention (DSA) 架构中的 Attention 的前向传播，包括 Prefill 和 Decoding。其接受若干 q token 与 kv token，按照 indices 表的指示，让每个 q token 只关注部分“最重要的” kv token，从而在保证模型效果的同时大幅节约算力。</p>\n\n\n<h3>数学建模</h3>\n\n\n<p>在本算子中，不同的 q token 总是分开处理的。<strong>为了简便，我们后面只考虑单个 Q token。</strong></p>\n\n\n<p>给定：</p>\n\n\n<ul>\n<li>\n<p>Q: <code>[h_q, d_qk]</code></p>\n</li>\n<li>\n<p>KV: <code>[s_kv, d_qk]</code></p>\n</li>\n<li>\n<p>indices: <code>[topk]</code></p>\n</li>\n<li>\n<p>sm_scale: 一个标量</p>\n</li>\n</ul>\n\n\n<p>前向传播需要计算的是：</p>\n\n\n<ul>\n<li>\n<p><code>gathered_kv = KV.index_select(indices, dim=0)</code>, <code>[topk, d_qk]</code></p>\n</li>\n<li>\n<p><code>P = Q @ gathered_kv^T</code>, <code>[h_q, topk]</code></p>\n</li>\n<li>\n<p><code>S = softmax(P*sm_scale, dim=-1)</code>, <code>[h_q, topk]</code></p>\n</li>\n<li>\n<p><code>out = S @ gathered_kv[:, :d_v]</code>, <code>[h_q, d_v]</code></p>\n</li>\n</ul>\n\n\n<h3>计算流程</h3>\n\n\n<p>由于 softmax 具有全局依赖，我们使用 Flash Attention 同款的 online softmax 算法进行计算，动态更新当前的每行的 P 的最大值、每行的 lse (log sum exp)、以及迄今为止的输出累加器。具体步骤如下：</p>\n\n\n<ol>\n<li>\n<p>将 topk 个 indices 切成若干块，每块大小为 <code>B_TOPK</code>（<code>B_TOPK</code> 一般取 64 或 96）</p>\n</li>\n<li>\n<p>维护三个东西：<code>running_max</code>, <code>running_max_for_softmax</code> 和 <code>running_sumexp</code>，shape 均为 <code>[h_q]</code>，初始值为 $-\\infty$, $-\\infty$ 和 0。另维护一个 output accumulator <code>out_accum</code>, shape 为 <code>[h_q, d_v]</code>。这几个东西都是 float32 的。</p>\n</li>\n<li>\n<p>对于每个块：</p>\n<ol>\n<li>\n<p>根据 <code>indices[B_TOPK * k, B_TOPK * k + B_TOPK]</code> 稀疏地从 global memory 中读取 KV，得到这个块的 <code>gathered_kv</code>, <code>[B_TOPK, d_qk]</code></p>\n</li>\n<li>\n<p>计算 <code>P = Q @ gathered_kv^T</code>, <code>[h_q, B_TOPK]</code></p>\n</li>\n<li>\n<p>计算 <code>P</code> 的每行的最大值 <code>cur_max</code>, <code>[h_q]</code></p>\n</li>\n<li>\n<p>更新 <code>running_max</code>：<code>running_max = max(running_max, cur_max)</code>（也就是说 <code>running_max</code> 总是反映当前每行的最大值）</p>\n</li>\n<li>\n<p>检查是否有某一行 <code>i</code> 满足 <code>running_max[i] - running_max_for_softmax[i] &gt; RESCALE_THRES</code>，其中 <code>RESCALE_THRES</code> 为一超参数，在我们的 kernel 中一般取 $6$</p>\n</li>\n<li>\n<p>如果有某一行 <code>i</code> 触发了这个条件，进入 online softmax 更新流程</p>\n<ol>\n<li>\n<p><code>out_accum &lt;- out_accum * exp(running_max_for_softmax - running_max).unsqueeze(-1)</code></p>\n</li>\n<li>\n<p><code>running_sumexp &lt;- running_sumexp * exp(running_max_for_softmax - running_max)</code></p>\n</li>\n<li>\n<p><code>running_max_for_softmax &lt;- running_max</code></p>\n</li>\n<li>\n<p>这相当于更新了 online softmax 所使用的 max，因此 <code>exp(running_max - running_max_for_softmax)</code> 总是 $\\le \\exp(6)$ 的</p>\n</li>\n<li>\n<p>如果没有任何一行 <code>i</code> 触发了这个条件，就跳过这一步。该优化技术被称为“skip scale”</p>\n</li>\n</ol>\n</li>\n<li>\n<p>计算 <code>S = exp(P - running_max_for_softmax)</code>，并将 S cast 成 bfloat16，然后与 <code>gathered_kv</code> 相乘，加到 out_accum 上（<code>out_accum += S.to(torch.bfloat16) @ gathered_kv</code>）</p>\n</li>\n<li>\n<p>更新 <code>running_sumexp += S.sum(dim=-1)</code></p>\n</li>\n</ol>\n</li>\n</ol>\n\n\n<h2>讨论</h2>\n\n\n<p>在正式开始介绍算子的流水设计、优化技巧之前，我们先进行几个简单的讨论，确定算子的总体设计方向：</p>\n\n\n<h3>每个 AI Core 负责多少个 q head</h3>\n\n\n<p>第一个问题是：每个 AI Core 负责多少个 q head 合适呢？</p>\n\n\n<p>先来算一下算存比：按照 CUBE Core 打满（4096 FMA per cycle per AICore）、L2 总带宽 5 TB/s 计算：</p>\n\n\n<pre><code class=\"language-Python\">d = 512\nl2_total_bw = 5e12\nnum_cores = 32\nfreq = 1650e6\nl2_bw = l2_total_bw / num_cores / freq  # Per AI Core per cycle\n\nfor h_q in [16, 32, 64, 128]:\n    for topk in [512, 1024]:\n        cube_cycles = h_q * topk * (d+d) // 4096\n        qo_mem_vol = h_q * d * 2 * 2\n        kv_mem_vol = topk * d * 2\n        mem_cycles = (qo_mem_vol + kv_mem_vol) / l2_bw\n        print(f\"{h_q:3d}, {topk=:4d}, {cube_cycles=:6d}, {mem_cycles=:6.0f}\")\n</code></pre>\n\n\n<pre><code class=\"language-YAML\">16, topk= 512, cube_cycles=  2048, mem_cycles=  5883\n 16, topk=1024, cube_cycles=  4096, mem_cycles= 11419\n 32, topk= 512, cube_cycles=  4096, mem_cycles=  6229\n 32, topk=1024, cube_cycles=  8192, mem_cycles= 11765\n 64, topk= 512, cube_cycles=  8192, mem_cycles=  6921\n 64, topk=1024, cube_cycles= 16384, mem_cycles= 12457\n128, topk= 512, cube_cycles= 16384, mem_cycles=  8305\n128, topk=1024, cube_cycles= 32768, mem_cycles= 13841\n</code></pre>\n\n\n<p>可以看出 head &gt;= 64 才是 Compute bound。对于 head=64 的情况，compute 和 memory 大致均衡。</p>\n\n\n<p>同时，如果 per AI Core 的 head 取 128 的话，SRAM 容量方面会有诸多问题。具体来说，L0C 的容量会被 O（128 x 512, float32, 256KB）完全占满，因此 accumulator 必须放在 VECTOR Core 上面，因此必须用两个 AIV，以及必须要做细粒度 Pipeline（Pipeline 拷贝 - 累加），很难写。以及，根据 micro-benchmark 的结果，MMAD 的 M 取 64 就足以打满 CUBE Core 的吞吐，因此 head 取 128 是不必要的。</p>\n\n\n<h3>FA 的 output accumulator 在哪里做</h3>\n\n\n<p>Flash Attention 需要在 running max 和当前缩放使用的 scaling max 差异过大的时候，需要把 output 乘上 $\\exp(\\text{new_max} - \\text{old_scaling_max})$，称为“rescale”。但是，L0C 上的数据只能被 FixPipe 搬出或被 CUBE Core 用作累加器，无法原地乘以标量。可行的做法有两种：</p>\n\n\n<ol>\n<li>\n<p>在 VECTOR Core 上维护一个 accumulator，每次需要 rescale-O 的时候，把 CUBE 上的 accumulation 结果拿过来，并加在当前的 accumulator 上面</p>\n</li>\n<li>\n<p>accumulator 始终在 CUBE Core 上面，当需要 rescale 的时候，把 accumulator 拉到 vector 上面，rescale，并放回到 CUBE 上面（通过乘一个单位矩阵）</p>\n<ol>\n<li>\n<p>这种做法需要消耗额外的 CUBE 算力，有损性能。把一个 64x512 的矩阵从 UB 搬到 L0C 上，至少需要做一个 64x64x512 的 float 矩阵乘法</p>\n</li>\n<li>\n<p>并且，如果希望不损失精度，需要关闭 HF32 mode，此时 CUBE 算力只有 256 FMA / cycle / AI Core，64x64x512 的矩阵乘法需要 8192 周期，根本无法接受</p>\n</li>\n</ol>\n</li>\n</ol>\n\n\n<p>因此，最终选择了方案一。</p>\n\n\n<h3>能不能用 1C1V</h3>\n\n\n<p>下一个问题是，每个 CUBE Core 在计算时配合上多少个 VECTOR Core 比较合理呢？华为昇腾 950 的每个 AI Core 具有一个 CUBE Core 和两个 VECTOR Core，倘若能把每个 CUBE Core 所需的 VECTOR Core 数量控制在一个（1C1V），那么另一个 VECTOR Core 便可以跑一些其他的轻量操作（比如模型中的其它模块或跨卡通信），提高整体的 MFU。</p>\n\n\n<p>经过一些分析，答案是不能。原因如下：</p>\n\n\n<ol>\n<li>\n<p><strong>MTE2 Issue Queue Entry bound</strong>。在华为昇腾 950 NPU 上，单个 VECTOR Core 在同一时刻最多只能有 16 个“已发出但还未完成”的 MTE2 拷贝请求。哪怕用上了 gather2 技巧（见下文），一次也只能拷贝 32 个 token，太少了。</p>\n</li>\n<li>\n<p><strong>Dequantize bound</strong>。在 decoding 的时候，算子需要读取 FP8 或 FP4 格式的 KV Cache，将其反量化为 bfloat16 格式，再送入 CUBE Core 计算。根据微基准测试（micro-benchmark），使用 1C1V 时，反量化的速度赶不上 CUBE Core 计算的速度，导致反量化成为瓶颈。</p>\n</li>\n<li>\n<p><strong>FixPipe bound</strong>。当只使用一个 CUBE Core 和一个 VECTOR Core 的时候，FixPipe 向外搬运的速度只有 128 Byte/cycle/AI Core。此时每个块的 MMA 计算周期为 <code>MMA_M * B_TOPK * (512+512) / 4096 = B_TOPK * 16</code>，FixPipe 搬运所需的周期为 <code>(MMA_M * 512 + MMA_M * B_TOPK) * sizeof(float) / 128 = 1024 + B_TOPK * 2</code>。其中 <code>MMA_M</code> 代表每个 AI Core 处理的 q head 数量，根据上文的讨论，应该是 64；<code>B_TOPK</code> 为 Flash Attention 中，沿着 KV 方向循环时的 Tile size。如果希望 FixPipe 不要成为带宽瓶颈的话，需要 <code>B_TOPK * 16 &gt; 1024 + B_TOPK * 2</code>，得到 <code>B_TOPK &gt; 73.14</code>。为了留出足够的余量，<code>B_TOPK</code> 需要选取 96 或 128，这一方面使得 UB 空间更加紧张，另一方面也加重了上面提到的 MTE2 Issue Queue Entry Bound 的问题。</p>\n</li>\n</ol>\n\n\n<p>因此，最终我们还是决定为每个 CUBE Core 配备两个 VECTOR Core，以分摊 MTE2 发射、反量化、FixPipe 搬运、softmax 等操作的开销。</p>\n\n\n<h3>KV 的 ND2NZ Layout 转换何时进行</h3>\n\n\n<p>下一个问题：KV 的 ND2NZ Layout 转换何时进行呢？</p>\n\n\n<p>KV 在显存中是以 ND 格式存储的，shape 为 <code>[s_kv, d_qk]</code>，stride 为 <code>[d_qk, 1]</code>。但是，CUBE Core 要求输入的矩阵使用 NZ layout。正常来说，我们会在把数据从显存搬运到 L1 buffer 中时，随路完成 ND2NZ 转换，但我们的 KV 是使用 MTE2 一个一个 token 地“稀疏”的从显存上搬到片上存储上的，无法启用随路的 ND2NZ 转换。</p>\n\n\n<p>有一个思路是，在发起 GM -&gt; L1 拷贝时，将一个 token（512 个 bfloat16）视为 32 个 32B 的数据块，这 32 个数据块在显存上是连续的，在 L1 buffer 中则以 <code>B_TOPK * 32B</code> 为 stride 排布。但后续实验显示，AI Core 内部的 BIU（负责发送访存指令的单元）只会在<strong>源和目标都连续</strong>的时候才会触发访存合并，而像这里这种“只有源连续，而目的不连续”的情况是无法合并访存的，导致 L2 带宽利用率很低，整体瓶颈位于 L2 带宽。</p>\n\n\n<p>所以，唯一的做法就是将 KV 先从显存拷贝到 UB，使用 SIMD VF 将其从 ND Layout 转为 NZ Layout，然后再拷贝到 L1。</p>\n\n\n<h3>如何进行 skip-scale 的同步</h3>\n\n\n<p>上文“算法回顾”一章中提到过“skip-scale”这一技术，其思想为，只要现在用来做 online softmax 的 max 没有比真正的 max 小太多，就可以跳过本轮的 output 的更新与累加。</p>\n\n\n<p>这个操作在华为 NPU 上的意义更大 —— 因为 NPU 上 scale-O 很麻烦，需要使用 FixPipe 将 O 从 L0C 拷贝到 UB，然后通过 VF 累加到 UB 的 <code>out_accum</code> 上，浪费 FixPipe、UB 与 SIMD VF 的带宽。</p>\n\n\n<p>但是，想在 NPU 上实现这个操作有一个难点：“这轮要不要 skip-scale”的信号是 VECTOR Core 发起的，消费者却是 CUBE Core 与 VECTOR Core 二者（因为 CUBE Core 需要决定是否将 L0C 上的 O 清空）。最终，我们决定使用 SS buffer 与 cross core flag 完成这里的 skip-scale 信号传递。</p>\n\n\n<h2>流水线</h2>\n\n\n<p>至此，Kernel 的总体设计方向已经定稿：64 个 head / AI Core，1C2V，output accumulator 放在 UB 上，KV 经由 UB 和 SIMD VF 完成 ND2NZ 的中转。</p>\n\n\n<p>下一步便是流水线的设计了。鉴于这个 kernel 应该是 CUBE Core 的算力 bound，我们的目标就是：让 CUBE Core 上的矩阵乘法计算单元时时刻刻都能打满，并且不要让其他操作（比如 softmax）成为瓶颈。</p>\n\n\n<p>最基本的流水思路大致是这样（下面使用中括号中的数字来指代这是第几个 KV block 对应的操作）：</p>\n\n\n<ol>\n<li>\n<p>计算 <code>P[i] = Q @ K[i]^T</code>（<code>@</code> 代表矩阵乘法）</p>\n</li>\n<li>\n<p>计算 <code>O += S[i-1] @ V[i-1]</code></p>\n</li>\n<li>\n<p>计算 <code>P[i+1] = Q @ K[i+1]^T</code></p>\n</li>\n<li>\n<p>计算 <code>O += S[i] @ V[i]</code></p>\n</li>\n<li>\n<p>...</p>\n</li>\n</ol>\n\n\n<p>也即，相当于将前一个块的 <code>O += S @ V</code> 延后计算，以给 softmax 操作留出时间：<code>P[i]</code> 在 (1) 结束后就已就绪，直到 (4) 开始时才会被用到，期间有充足的时间（大约 1024 周期）供 FixPipe 将 <code>P[i]</code> 从 L0C 拷贝至 UB、softmax、以及将 <code>S[i]</code> 从 UB 拷贝至 L1 使用。</p>\n\n\n<p>index 的读取（从显存拷贝到 UB）、index 的预处理（预处理下文所说的 gather2 的 MTE 拷贝参数）、MTE2 拷贝的发起、以及 skip-scale 技术中的 SS buffer 信号同步则会让这个流水线变得复杂一些。CUBE Core 一侧的流水如上文所示，VECTOR Core 一侧的流水如下排布：</p>\n\n\n<ol>\n<li>\n<p>发起第 <code>i+5</code> 个 KV 块的 index 读取</p>\n</li>\n<li>\n<p>发起第 <code>i+3</code> 个 KV 块的 ND2NZ 转换与 UB -&gt; L1 的 MTE3 拷贝</p>\n</li>\n<li>\n<p>等待 <code>P[i+1] = Q @ k[i+1]^T</code> 完成，发起第 <code>i+1</code> 个 KV 块的 softmax 计算，并将结果</p>\n</li>\n<li>\n<p>发起第 <code>i+5</code> 个 KV 块的 index 预处理</p>\n</li>\n<li>\n<p>发起第 <code>i</code> 个 KV 块的 O scale，如果这一块没有 skip-scale O 的话</p>\n</li>\n<li>\n<p>和 SIMD VF 同步，获取第 <code>i+1</code> 个块是否需要 skip-scale O，将其写入 SS buffer</p>\n</li>\n<li>\n<p>发起第 <code>i+5</code> 个 KV 块的 MTE2 拷贝，将 KV 从显存拷贝至 UB</p>\n</li>\n</ol>\n\n\n<p>为何这个流水如此复杂？</p>\n\n\n<ul>\n<li>\n<p>一是因为，算子依靠 SS buffer 传递 skip-scale 的信号，但能读写 SS buffer 的只有 scalar core，而 skip-scale 的信号由 SIMD VF 生成，因此这会导致 SIMD VF -&gt; Scalar Core 的阻塞式同步。倘若此处没有处理好，便会导致 scalar core 等待 SIMD VF 完成、其他单元出现空闲的情况。</p>\n</li>\n<li>\n<p>二是因为，华为的各个硬件管线（PIPE）都是顺序发射、顺序执行的，比如对于 <code>PIPE_V</code> 来说，发射 SIMD VF 的顺序与执行的顺序必须完全一致，如果前面的 SIMD VF 由于某些条件不满足（比如 <code>asc_sync_wait</code> 条件尚不满足）而不能发射的话，就会阻塞整条硬件管线。</p>\n</li>\n</ul>\n\n\n<p>因此，我们需要谨慎设计各个操作的发起顺序，以让各种硬件资源得到充分的利用。</p>\n\n\n<h2>优化技巧</h2>\n\n\n<h3>gather2</h3>\n\n\n<p>本算子需要从显存中以 token 为粒度读取 KV。倘若我们为每个 KV 都发起一次 MTE2 拷贝请求，那么总拷贝请求数就会过多，超过 MTE2 的 Issue Queue 队列深度（16）。为此，我们使用了一种技巧：设置 MTE2 请求的 <code>burst_count=2</code>，<code>src_stride</code> 为两个 token 开始地址之差，这样就可以一次性拷贝两个 KV token 了，节约 MTE2 拷贝请求数量并降低发射 overhead。MTE2 拷贝的各个参数使用 SIMD VF 计算得到，避免阻塞 scalar 核心。</p>\n\n\n<h3>Decoding KV Cache Layout 优化</h3>\n\n\n<p>在 <a href=\"https://github.com/deepseek-ai/FlashMLA/tree/ba89a3466e9470ad08ab39738d4e7bb66989e1e7\">先前的 Flash MLA</a> 中，KV Cache 中的每个块（KV Block）的前面是该块中所有 token 的 data（也即量化得到的 FP8 或 FP4），然后才是所有 token 的 scale。但是这种设计对于华为昇腾来说并不友好：每个 token 需要两次 MTE2 拷贝才能拿到 data 和 scale。所以，在本算子中，我们将一个 token 的 data 和 scale 相邻放置，这样就不必分别拷贝 data 和 scale 了。</p>\n\n\n<h3>高速 ND2NZ</h3>\n\n\n<p>前文提到，我们需要一个 SIMD VF 来完成 KV 的 ND2NZ layout 转换。这个 SIMD VF 的效率直接关系到整个算子的效率，特别是启动第一个 QK 矩阵乘法之前的“空窗期”的长度。为此，我们对该 SIMD VF 做出了如下优化：</p>\n\n\n<ul>\n<li>\n<p>在 SIMD VF 中，使用 <code>asc_loadalign</code> 读取 ND 格式的 KV，并使用 <code>vsstb</code> 将其中的每个 32B 数据块以一定间隔写回 UB，如此便完成了 ND2NZ 的转换。</p>\n</li>\n<li>\n<p>在输出的 NZ buffer 中，额外 pad 一行，以保证写回时没有 UB 的 bank conflict。</p>\n</li>\n<li>\n<p>使用 <code>asc_loadalign_postupdate</code> 与 <code>vsstb</code> 自带的“自增 pointer”的功能，免除更新指针的开销，防止 SIMD VF 的小 Scalar Core 成为新的瓶颈。</p>\n</li>\n<li>\n<p>一次性处理一对相邻的 256B 元素，以利用满 UB 的所有 bank 的带宽。</p>\n</li>\n</ul>\n\n\n<p>最终该 VF 可以打满 UB 的读、写吞吐。</p>\n\n\n<h3>icache miss 问题</h3>\n\n\n<p>华为昇腾 NPU 上的 Instruction Cache (icache) 大小相对有限，只有 32K (CUBE Core)、16K (VECTOR Core) 或 8K (SIMD VF)，因此需要注意控制代码的总体积，防止因为代码过大而导致指令缓存出现频繁的换入换出。值得一提的技巧包括在 SIMD VF 中使用硬件循环指令（<code>VLOOP</code>）而不是 <code>#pragma unroll</code> 展开循环、以及需要小心函数的内联会导致代码体积成倍数地增长（因此在 VECTOR Core 的结尾把 Systolic array 的 main loop 和 drain loop 给 fuse 在了一起）。</p>\n\n\n<h3>L1 bank 配平</h3>\n\n\n<p>Ascend 950 NPU 的 L1 分为两个 bank，分别掌控着 0 - 256K 以及 256K - 512K 两段地址空间。为了充分利用这两个 bank 的带宽，我把每个 Tensor（比如 Q、量化好的 K 等）都切成两份，分别放在两个 bank 中，以随时随地地打满两个 bank 的带宽。</p>\n\n\n<h3>skip-scale</h3>\n\n\n<p>Skip scale 技术具有许多好处，包括：</p>\n\n\n<ul>\n<li>\n<p>减少 FixPipe 的拷贝量与 VF 计算量</p>\n</li>\n<li>\n<p>降低对 UB 读、写带宽的压力</p>\n</li>\n<li>\n<p>通过减少计算与数据搬运量，降低算子运行时所需的功率，进而获得更高的频率并提高性能</p>\n</li>\n</ul>"
+    },
+    {
+      "id": "official-6",
+      "title": "官方原文 · Hopper FP8 Sparse Decode（英文）",
+      "html": "<aside><p>官方开源技术文章原文，MIT 许可。本在线排版保留原文正文和固定来源，图片改为上游固定来源链接；前面的中文机制手册为本站个人解读，而非上游新发布的白皮书。</p></aside>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20250929-hopper-fp8-sparse-deep-dive.md\">官方原始技术文章</a>。</p>\n<h2>A Deep Dive Into The Flash MLA FP8 Decoding Kernel on Hopper</h2>\n\n\n<p>With the release of DeepSeek-V3.2, we have doubled the context length of our models from 64K tokens to 128K tokens. This puts significant pressure on GPU memory (a single request with 128K tokens requires a KVCache of size $576 \\times 2 \\times 62 \\times 128 \\times 1024 = 8.72\\ \\mathrm{GiB}$), which can lead to out-of-memory (OOM) errors or under-utilized GPUs due to small batch sizes. To address this, we introduced FP8 KVCache for DeepSeek-V3.2.</p>\n\n\n<p>However, writing a high-performance decoding kernel is challenging due to the need for dequantization and its sparse memory access patterns. In this blog, we share the story behind our new FP8 sparse decoding kernel for Hopper GPUs. We will first explain our FP8 KVCache format, then provide a theoretical analysis of clock cycles, and finally detail the techniques used in our new kernel.</p>\n\n\n<h2>The FP8 KVCache Format</h2>\n\n\n<p>Recall that the decoding phase of the Multi-head Latent Attention (MLA) algorithm operates similarly to Multi-Query Attention (MQA), with 128 query heads and 1 key head, where <code>head_dim_k = 576</code> and <code>head_dim_v = 512</code> respectively. To reduce the size of the KVCache while maintaining accuracy, we use a fine-grained quantization method. Specifically, we apply tile-level quantization (with a tile size of $1 \\times 128$) to the first 512 elements in each token's KV Cache. This results in 512 <code>float8_e4m3</code> values and 4 <code>float32</code> scale factors. For the remaining 64 elements (the RoPE part), we do not apply quantization as they are sensitive to precision loss. Therefore, in GPU memory, each token's KVCache occupies 656 bytes, consisting of 512 <code>float8_e4m3</code>s, 4 <code>float32</code>s, and 64 <code>bfloat16</code>s.</p>\n\n\n<p>Inside the kernel, we first dequantize the 512 <code>float8_e4m3</code> values into 512 <code>bfloat16</code>s. We then concatenate them with the 64 original <code>bfloat16</code> values from the RoPE part. Finally, we perform the MQA calculation using matrix multiplication-add (MMA) operations in <code>bfloat16</code> precision (i.e., the inputs to the MMAs are in <code>bfloat16</code> and the outputs are in <code>float32</code>. This applies to both the QK gemm and the attention-score-V gemm).</p>\n\n\n<h2>Theoretical Analysis of Clock Cycles</h2>\n\n\n<p>The main challenge is that Tensor Cores (which handle MMA calculations) are extremely fast, while the dequantization process, performed on CUDA Cores, struggles to keep up.</p>\n\n\n<p>The basic unit on an NVIDIA GPU is the Stream Multiprocessor (SM). You can think of each SM as an independent core on the GPU. For simplicity, let's focus on a single SM. Each SM can process 4096 MMA Flops per clock cycle (calculated as <code>989 TFlops / 1830 MHz / 132 SMs</code> on H800). In our kernel, each CTA runs on one SM, and each SM is only mapped to one CTA. If we assign each CTA (CUDA Thread Block) to process 64 query heads, it only requires $64 \\times (576+512) \\times 2 / 4096 \\approx 34$ cycles for MMA operations per K/V token.</p>\n\n\n<p>However, because the H800 cannot directly cast <code>float8_e4m3</code> to <code>bfloat16</code>, dequantizing the KVCache for one token requires the following steps:\n1.  Convert <code>float8_e4m3</code> to <code>half</code>\n2.  Convert <code>half</code> to <code>float32</code>\n3.  Convert <code>float32</code> to <code>bfloat16</code>\n4.  Multiply the converted <code>bfloat16</code> value by the <code>float32</code> scale factor</p>\n\n\n<p>According to <a href=\"https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#throughput-of-native-arithmetic-instructions\">NVIDIA's documentation</a>, we need at least $(\\frac{1}{64} + \\frac{1}{64} + \\frac{1}{16} + \\frac{1}{256}) \\times 512 \\approx 50$ cycles for dequantizing each token! This is significantly more than the 34 cycles required for the MMA operations, meaning the kernel is <strong>dequantization-bound</strong>. If left unaddressed, dequantization would become the performance bottleneck, leaving the powerful Tensor Cores underutilized.</p>\n\n\n<h2>Crossover</h2>\n\n\n<p>Before we continue, it's important to note a key fact: every query head within the same query token attends to the same key heads, because this is Multi-Query Attention (MQA).</p>\n\n\n<p>Recall that each CTA processes 64 query heads, while DeepSeek-V3.2 has a total of 128 query heads. If we can find a way to \"share\" the dequantized K/V values between two CTAs that are processing different sets of query heads, then each CTA would only need to dequantize <strong>half</strong> of the KV cache – which is fantastic! We call this method \"crossover\", since the idea was actually inspired by <a href=\"https://en.wikipedia.org/wiki/Chromosomal_crossover\">Chromosomal crossover</a> during <a href=\"https://en.wikipedia.org/wiki/Meiosis\">Meiosis</a>.</p>\n\n\n<p>The next question is, how do we implement this in CUDA? Before NVIDIA's Hopper architecture, the only options for data exchange between CTAs were global memory or the L2 cache, which are slow. However, the powerful Distributed Shared Memory gave us a new solution.</p>\n\n\n<h2>Distributed Shared Memory to the Rescue</h2>\n\n\n<p>Distributed Shared Memory (DSM) is a new feature introduced with the Hopper architecture, alongside the CTA Cluster (thread block cluster). CTAs within the same cluster can directly access each other's shared memory. For more details, you can refer to <a href=\"https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/\">NVIDIA Hopper Architecture In-Depth</a>.</p>\n\n\n<p>Here is how we use it: We launch CTAs in clusters of size 2. Each CTA within a cluster is responsible for 64 query heads from the same query token. Each CTA performs the following steps:\n1.  Loads <em>half</em> of the quantized K/V from global memory. We use a wide <code>__ldg</code> load with a width of 128 bits to improve performance.\n2.  Dequantizes its assigned half on the CUDA Cores.\n3.  Stores the dequantized K/V into its own shared memory.\n4.  Simultaneously uses <code>st.async</code> to write the dequantized K/V into the shared memory of the other CTA in the cluster.</p>\n\n\n<p>For synchronization between these operations, we rely on the <a href=\"https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/\">cluster transaction barrier</a>, another powerful programming primitive available in CTA Clusters. After the data exchange is complete, each CTA has the <em>full</em> set of dequantized K and V values available in its own shared memory, which it can then use to perform the MMA operations.</p>\n\n\n<h2>Performance</h2>\n\n\n<p>Using these techniques, we achieved 410 TFLOPS in a compute-bound configuration (batch_size=128, num_heads=128, s_q=2, topk=2048) on H800 SXM5 GPUs. This is a significant improvement over the 250 TFLOPS achieved by our previous FP8 sparse decoding kernel without the crossover technique. </p>\n\n\n<p>Although this number is still below the 640 TFLOPS peak of our previous bfloat16 dense decoding kernel, one reason is that it's a <strong>sparse</strong> kernel, and its topk is only 2048. With a smaller topk, the relative overhead of the kernel's prologue and epilogue becomes larger compared with dense decoding with long context length. If we set topk to a larger value, such as 32768, this kernel can achieve up to 460 TFLOPS.</p>\n\n\n<p>From another perspective, the execution time of this kernel in the configuration mentioned above is comparable to that of the dense decoding kernel when the sequence length is around 3000. When the sequence length exceeds 3000, the performance advantage of our new kernel becomes even more significant. This also highlights the effectiveness of our DeepSeek Sparse Attention algorithm.</p>"
+    },
+    {
+      "id": "official-7",
+      "title": "官方原文 · FlashMLA New Kernel（英文）",
+      "html": "<aside><p>官方开源技术文章原文，MIT 许可。本在线排版保留原文正文和固定来源，图片改为上游固定来源链接；前面的中文机制手册为本站个人解读，而非上游新发布的白皮书。</p></aside>\n<p>出处：<a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/20250422-new-kernel-deep-dive.md\">官方原始技术文章</a>。</p>\n<h2>A Deep-Dive Into the New Flash MLA Kernel</h2>\n\n\n<p>In the <a href=\"https://github.com/deepseek-ai/FlashMLA/tree/b31bfe72a83ea205467b3271a5845440a03ed7cb\">previous version</a> of the Flash MLA kernel, we have achieved impressive performance: 3000 GB/s in memory-intensive settings and 580 TFlops in compute-bound settings. Now, we're pushing these numbers even further, reaching up to 660 TFlops.</p>\n\n\n<p>In this blog, we present a deep dive into the new kernel, explaining the optimizations and techniques behind this performance boost. We'll first explain why the MLA kernel is compute-bound despite being a decoding-stage attention kernel, then discuss our high-level kernel schedule design, and finally cover the technical details of the new kernel.</p>\n\n\n<h2>A Theoretical Analysis of the MLA Algorithm</h2>\n\n\n<p>GPU kernels can be classified as either compute-bound (limited by floating-point operations per second, FLOPs) or memory-bound (limited by memory bandwidth). To identify the kernel's bottleneck, we calculate the ratio of FLOPs to memory bandwidth (FLOPs/byte) and compare it with the GPU's capacity.</p>\n\n\n<p>Assume the number of q heads is $h_q$, the number of q tokens per request is $s_q$ (should be 1 if MTP / speculative decoding is disabled), the number of kv tokens per request is $s_k\\ (s_k \\gg h_q s_q)$, and the head dimensions of K and V are $d_k$ and $d_v$ respectively. The number of FLOPs is roughly $2 (h_q s_q \\cdot d_k \\cdot s_k + h_q s_q \\cdot s_k \\cdot d_v) = 2 h_q s_q s_k (d_k+d_v)$, and the memory access volume (in bytes) is $\\mathop{\\text{sizeof}}(\\text{bfloat16}) \\times (h_q s_q d_k + s_k d_k + h_q s_q d_v) \\approx 2s_k d_k$. Thus, the compute-memory ratio is $h_q s_q \\cdot \\frac{d_k+d_v}{d_k} \\approx 2 h_q s_q$.</p>\n\n\n<p>An NVIDIA H800 SXM5 GPU has a peak memory bandwidth of 3.35 TB/s and peak FLOPs of 990 TFlops. However, due to throttling (reducing to ~1600 MHz in our case), the practical peak FLOPs drops to ~865 TFlops. Therefore, when $h_qs_q \\ge \\frac{1}{2} \\cdot \\frac{865}{3.35} = 128$, the kernel is compute-bound; otherwise, it's memory-bound.</p>\n\n\n<p>According to <a href=\"https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md\">the overview of DeepSeek's Online Inference System</a>, we don't use Tensor Parallel for decoding instances, meaning $h_q$ is 128 and the kernel is compute-bound. Thus, we need to optimize the kernel for compute-bound settings.</p>\n\n\n<h2>High-Level Design of the New Kernel</h2>\n\n\n<p>To fully utilize GPU compute resources, we need to overlap CUDA Core operations with Tensor Core operations and memory access with computation, keeping the Tensor Core constantly busy. This requires redesigning the kernel's \"schedule.\"</p>\n\n\n<p><a href=\"https://arxiv.org/abs/2407.08608\">FlashAttention-3's paper</a> introduces ping-pong scheduling and intra-warpgroup GEMM-softmax pipelining to overlap block-wise matmul and CUDA Core operations. However, these techniques can't be directly applied here due to resource constraints. The output matrix (scaled and accumulated during each mainloop round, similar to <a href=\"https://arxiv.org/abs/2205.14135\">FlashAttention's algorithm</a>) must be stored in registers due to <a href=\"https://docs.nvidia.com/cuda/parallel-thread-execution/#asynchronous-warpgroup-level-matrix-instructions\">WGMMA instruction</a> requirements. Each $64 \\times 512$ output matrix occupies 32,768 32-bit registers. With only 65,536 32-bit registers per SM, we can store only one output matrix per SM. This eliminates the possibility of having two output matrices and letting them use CUDA Core and Tensor Core in a interleaved manner. We need to find another clever way to overlap CUDA Core and Tensor Core computation.</p>\n\n\n<p>(You might pause here to ponder - perhaps you can find a better solution than ours!)</p>\n\n\n<p>Our solution involves an additional mathematical transformation beyond FlashAttention's online softmax and accumulation approach. In each step, we take two KV blocks (called $K_0$, $K_1$, $V_0$, and $V_1$). Since the output matrix occupies 32,768 registers (too many for one warpgroup), we split it vertically into $O_L$ and $O_R$ (each $64 \\times 256$). We similarly split $V_0$ and $V_1$ into $V_{0L}$, $V_{0R}$, $V_{1L}$, and $V_{1R}$ (each $64 \\times 256$). The output matrix is then computed as follows:</p>\n\n\n<ol start=\"0\">\n<li>Maintain a running max $m$ (initialized to $-\\infty$, shared between the two warpgroups) and output matrices $\\vec o_L, \\vec o_R$ (initialized to 0).</li>\n<li>[0] Compute $<code>\\vec p_0 = \\vec q K_0^\\intercal / qk\\_scale</code>$.</li>\n<li>[1] Compute $<code>\\vec p_1 = \\vec q K_1^\\intercal / qk\\_scale</code>$.</li>\n<li>[0] Compute $mp_0 = \\max(\\vec p_0)$, $<code>m\\_new_0 = \\max(m, mp_0)</code>$, and $<code>scale_0 = \\exp(m\\_new_0 - m)</code>$. Update $<code>m \\gets m\\_new_0</code>$.</li>\n<li>[0] Perform softmax on $\\vec p_0$: $<code>\\vec p_0 \\gets \\exp(\\vec p_0 - m\\_new_0)</code>$.</li>\n<li>[0] Update $\\vec o_L \\gets \\vec o_L \\cdot scale_0 + \\vec p_0 V_{0L}$.</li>\n<li>[1] Compute $mp_1 = \\max(\\vec p_1)$, $<code>m\\_new_1 = \\max(m, mp_1)</code>$, and $<code>scale_1 = \\exp(m\\_new_1 - m)</code>$. Update $<code>m \\gets m\\_new_1</code>$.</li>\n<li>[1] Perform softmax on $\\vec p_1$: $<code>\\vec p_1 \\gets \\exp(\\vec p_1 - m\\_new_1)</code>$.</li>\n<li>[1] Update $\\vec o_R \\gets \\vec o_R \\cdot (scale_0 \\cdot scale_1) + \\vec p_1 V_{1R}$.</li>\n<li>[0] Update $\\vec p_0 \\gets \\vec p_0 \\cdot scale_1$.</li>\n<li>[1] Update $\\vec o_R \\gets \\vec o_R + \\vec p_0 V_{0R}$.</li>\n<li>[0] Update $\\vec o_L \\gets \\vec o_L \\cdot scale_1 + \\vec p_1 V_{1L}$.</li>\n</ol>\n\n\n<p>Note: We assume one q head for simplicity, so $\\vec q$ and $\\vec o$ are vectors. Bracketed numbers indicate the warpgroup performing the operation. Assume $\\vec o_L$ resides in warpgroup 0's register and $\\vec o_R$ resides in warpgroup 1's register.</p>\n\n\n<p>This schedule can be viewed as a \"ping-pong\" variant using one output matrix—we call it \"seesaw\" scheduling. It's mathematically equivalent to FlashAttention's online softmax algorithm. This schedule allows us to overlap CUDA Core and Tensor Core operations by interleaving the two warpgroups, and also allows us to overlap memory access with computation since we can launch the corresponding Tensor Memory Accelerator (TMA) instructions right after data is no longer needed.</p>\n\n\n<p>The complete schedule is shown below (remember that in MLA, $K$ and $V$ are the same with different names):</p>\n\n\n<p><a href=\"https://github.com/deepseek-ai/FlashMLA/blob/2e5429fc5653bab6e081f09477126f731882a6a9/docs/assets/MLA%20Kernel%20Sched.drawio.svg\">查看官方原图：MLA Kernel Sched</a></p>\n\n\n<h2>Discussion of Technical Details</h2>\n\n\n<p>This section covers technical details of the new kernel.</p>\n\n\n<p>First, although the kernel targets compute-bound scenarios (where memory bandwidth isn't the bottleneck), we can't ignore memory latency. If the data is not ready when we want to use it, we have to wait. To solve this problem, we employ the following techniques:</p>\n\n\n<ul>\n<li><strong>Fine-grained TMA copy - GEMM pipelining:</strong> For a $64 \\times 576$ K block, we launch 9 TMA copies (each moving a $64 \\times 64$ block). GEMM operations begin as soon as each TMA copy completes (When the first TMA copy is done, we can start the first GEMM operation, and so on), improving memory latency tolerance.</li>\n<li><strong>Cache hints:</strong> Using <code>cute::TMA::CacheHintSm90::EVICT_FIRST</code> for TMA copies improves L2 cache hit rates, as shown by experiments.</li>\n</ul>\n\n\n<p>These optimizations achieve up to 80% Tensor Core utilization (of the throttled theoretical peak) and 3 TB/s memory bandwidth on an H800 SXM5 GPU. While slightly slower (~2%) than the old ping-pong buffer version in memory-bound settings, this is acceptable.</p>\n\n\n<p>Other performance improvements include:\n- <strong>Programmatic Dependent Launch.</strong> We use <a href=\"https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#programmatic-dependent-launch-and-synchronization\">programmatic dependent launch</a> to overlap <code>splitkv_mla</code> and <code>combine</code> kernels.\n- <strong>Tile Scheduler.</strong> We implement a tile scheduler to allocate jobs (requests and blocks) to SMs. This ensures a balanced load across SMs.</p>\n\n\n<h2>Acknowledgements</h2>\n\n\n<p>FlashMLA's algorithm and scheduling are inspired by <a href=\"https://github.com/dao-AILab/flash-attention/\">FlashAttention</a>, <a href=\"https://crfm.stanford.edu/2023/10/12/flashdecoding.html\">Flash-Decoding</a>, and <a href=\"https://github.com/nvidia/cutlass\">CUTLASS</a>, as well as many projects behind them. We thank the authors for their great work.</p>\n\n\n<h2>Citation</h2>\n\n\n<pre><code class=\"language-bibtex\">@misc{flashmla2025,\n      title={FlashMLA: Efficient MLA decoding kernels},\n      author={Jiashi Li and Shengyu Liu and Yuanhang Sun},\n      year={2025},\n      publisher = {GitHub},\n      howpublished = {\\url{https://github.com/deepseek-ai/FlashMLA}},\n}\n</code></pre>"
+    }
+  ],
+  "diagram": {
+    "title": "稀疏 Attention：索引是输入，Attention 是真正读取 KV 的算子",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "Q / indices",
+        "detail": "每个 Q token 获得合法历史位置列表",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "Gather KV",
+        "detail": "从稀疏历史位置读取缓存并处理布局/精度",
+        "column": 1,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n2",
+        "label": "QK / online softmax",
+        "detail": "按块处理 scores 与全局归一化",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "SV / 输出",
+        "detail": "累加被选 V 并生成 attention 结果",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "按位置选择"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "合法 KV"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "归一化后的权重"
+      }
+    ]
+  }
+}

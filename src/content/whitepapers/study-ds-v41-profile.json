@@ -1,0 +1,580 @@
+{
+  "kind": "model-study",
+  "id": "study-ds-v41-profile",
+  "title": "DeepSeek-V4.1-Flash 架构 Profile",
+  "summary": "CED、CSA2、分层 KV、Engram、MoE、mHC 与原生视觉。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT）",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "DeepSeek",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "ds-v41-profile",
+    "DeepSeek",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "结论先行",
+      "html": "<p>DeepSeek V4.1 Flash 最值得关注的不是“552B”，而是它把 <strong>Agent 工作负载的三个主成本——长输入预填充、KV 存储、长轨迹输出——分别交给 CED、CSA2 / Bounded Replay、Reasoning Effort + DSpark 处理</strong>。这使模型规模增大后，单请求有效计算和长上下文存储仍能落在 Flash 产品档。</p>\n\n\n<p>四个结论可以直接带走：</p>\n\n\n<ol>\n<li><strong>它是新架构家族的最小型号。</strong> 40 层 Transformer 被拆成 20 层因果编码器和 20 层解码器；长序列主要只穿过前半段，解码器全局 KV 从编码器末层状态投影而来。</li>\n<li><strong>“大参数、低激活”包含两个口径。</strong> 官方给出 552B backbone 和独立的 196B Engram；Prefill / Decode 分别激活 8B / 16B。两者相加可以帮助估算存储规模，但官方没有把 748B 作为正式“总参数”口径。</li>\n<li><strong>权重是真正开源，不只是 API 上线。</strong> 官方仓库采用 MIT 许可证，48 个 Safetensors 分片共 510.30 GB（475.25 GiB），并附配置、Tokenizer、Prompt Encoding、视觉预处理、最小推理实现与技术报告。</li>\n<li><strong>生产 serving 仍在 Day-0 阶段。</strong> 官方最小实现强调可读性而非吞吐；SGLang 已合入 cookbook，但依赖预览镜像；vLLM 完整适配和 SWA Bounded Replay 仍是开放 PR。现阶段适合做架构验证和小流量验收，不宜把“有代码”理解成“稳定版开箱即用”。</li>\n</ol>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-001.svg\" alt=\"DeepSeek V4.1 Flash 总体架构\"></p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "å æç¼ç å¨",
+            "detail": "20 å± Â· åä¸¤å±çº¯ SWA",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "è§£ç å¨",
+            "detail": "20 å± Â· CSA2",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ææ¬è¾å ¥",
+            "detail": "Tokenizer",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "èååºå",
+            "detail": "ææ¬ + è§è§ token",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "è¾åº",
+            "detail": "ææ¬",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "å¾åè¾å ¥",
+            "detail": "ä»»æåè¾¨ç",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "DeepSeek-ViT",
+            "detail": "32 å± Â· Patch 14",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "è§è§æå½±",
+            "detail": "3Ã3 åç¼© Â· MLP",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n8",
+            "label": "Engram",
+            "detail": "196B Â· å± 1 / 14",
+            "column": 0,
+            "row": 2,
+            "tone": "control"
+          },
+          {
+            "id": "n9",
+            "label": "DeepSeekMoE",
+            "detail": "384 è·¯ç± Â· Top-6",
+            "column": 1,
+            "row": 2,
+            "tone": "control"
+          },
+          {
+            "id": "n10",
+            "label": "DSpark",
+            "detail": "3 å± Â· 5 èç¨¿ä½",
+            "column": 2,
+            "row": 2,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n7",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n7",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n8",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n9",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n10",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "一页 Profile",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>维度</strong></th>\n<th><strong>DeepSeek V4.1 Flash</strong></th>\n<th><strong>工程含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>发布日期</td>\n<td>2026-09-10</td>\n<td>正式发布并开放权重</td>\n</tr>\n<tr>\n<td>许可证</td>\n<td>MIT</td>\n<td>可商用、修改与再分发，仍需保留许可声明</td>\n</tr>\n<tr>\n<td>模态</td>\n<td>图像 + 文本输入，文本输出</td>\n<td>原生多模态，不是外挂 OCR</td>\n</tr>\n<tr>\n<td>Backbone</td>\n<td>552B 参数</td>\n<td>不含官方单列的 196B Engram 口径</td>\n</tr>\n<tr>\n<td>激活参数</td>\n<td>Prefill 8B / Decode 16B</td>\n<td>输入重的 Agent 流量更受益</td>\n</tr>\n<tr>\n<td>主干</td>\n<td>40 层，Hidden Size 5120</td>\n<td>20 层 Encoder + 20 层 Decoder</td>\n</tr>\n<tr>\n<td>注意力</td>\n<td>SWA + CSA2</td>\n<td>前两层纯 SWA，其余采用 Full / Reindex / Reuse</td>\n</tr>\n<tr>\n<td>MoE</td>\n<td>1 个共享专家 + 384 个路由专家，Top-6</td>\n<td>每层都是 MoE；专家中间维 2304</td>\n</tr>\n<tr>\n<td>条件记忆</td>\n<td>Engram 196B</td>\n<td>两个模块位于第 1、14 层（从 0 计数）</td>\n</tr>\n<tr>\n<td>视觉编码器</td>\n<td>32 层、1024 维、16 Head、Patch 14</td>\n<td>2D RoPE；3×3 Pixel Unshuffle</td>\n</tr>\n<tr>\n<td>图像预算</td>\n<td><code>max_image_tokens=1024</code></td>\n<td>每图上限；训练分辨率最高约 1344×1344</td>\n</tr>\n<tr>\n<td>上下文</td>\n<td>1,048,576 token</td>\n<td>YaRN 由 65,536 扩展 16 倍</td>\n</tr>\n<tr>\n<td>SWA Window</td>\n<td>128 token</td>\n<td>Replay 成本被固定在最近 128 token</td>\n</tr>\n<tr>\n<td>全局 KV</td>\n<td>890 B/token，Main KV 使用 FP4</td>\n<td>约为 V4 Flash 的 1/4</td>\n</tr>\n<tr>\n<td>持久 KV</td>\n<td>约为 V4 Flash 的 1/8</td>\n<td>不再将 SWA KV 写入 SSD 持久缓存</td>\n</tr>\n<tr>\n<td>推测解码</td>\n<td>DSpark，3 层、5 个草稿位</td>\n<td>置信度调度验证长度</td>\n</tr>\n<tr>\n<td>预训练</td>\n<td>45T 多模态 token</td>\n<td>64K 稀疏训练；34T 时扩到 1M</td>\n</tr>\n<tr>\n<td>权重</td>\n<td>48 分片，510.30 GB / 475.25 GiB</td>\n<td>两个 Engram 分片各约 101.5 GB</td>\n</tr>\n<tr>\n<td>API 模型名</td>\n<td><code>deepseek-flash</code></td>\n<td>旧 Flash / Vision-Exp 名称临时兼容路由</td>\n</tr>\n</tbody>\n</table>"
+    },
+    {
+      "id": "chapter-03",
+      "title": "架构主线一：CED 为什么能省掉近一半 Prefill",
+      "html": "<p>传统 decoder-only Transformer 在预填充阶段让 N 个输入 token 依次穿过 L 层，并在每层生成 KV，复杂度近似 <code>O(NL)</code>。这对 Agent 尤其昂贵：工具结果、代码、日志会不断形成长前缀，一旦缓存未命中就要重复做全层 Prefill。</p>\n\n\n<p>V4.1 的 Causal Encoder-Decoder（CED）把 40 层拆成：</p>\n\n\n<ul>\n<li><strong>因果编码器 0–19 层</strong>：处理完整输入序列，并生成完整的全局 KV。</li>\n<li><strong>解码器 20–39 层</strong>：每层仍有自己的 Query 和 SWA KV，但全局 KV 不再由该层隐藏状态生成，而是从编码器末层 <code>H20</code> 通过层专属投影得到。</li>\n</ul>\n\n\n<p>因此，在长序列场景中，绝大多数 token 不需要穿过解码器。解码器只为 SWA 状态回放最近 <code>n_win=128</code> 个 token，复杂度变为：</p>\n\n\n<p><code>O(NL/2 + n_win × L/2) ≈ O(NL/2)</code>，其中 <code>N ≫ n_win</code>。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-002.svg\" alt=\"CED 预填充流程\"></p>\n\n\n<p>这里有一个容易忽略的精度边界：Bounded Replay 恢复的是<strong>近似 SWA 状态</strong>，并不与完整回放数学等价。DeepSeek 的处理不是声称它完全等价，而是在后训练阶段模拟同样的截断回放，让模型对部署路径形成 train-aware 适配。它是用可控近似换取系统效率。</p>",
+      "diagram": {
+        "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "已有前缀 token",
+            "detail": "输入模板、文本与视觉位置",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "20 层 Encoder",
+            "detail": "因果编码前缀，生成共享历史状态",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "KV 来源层",
+            "detail": "全局 KV 与索引状态，后续层可引用",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "20 层 Decoder",
+            "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "token IDs"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "写共享状态"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "查询/读取历史"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "架构主线二：CSA2 同时压缩三个维度",
+      "html": "<p>CSA2（Compressed Sparse Attention 2）同时处理三类成本：</p>\n\n\n<ul>\n<li><strong>Entry Size</strong>：Main KV 使用压缩 latent 与 FP4 表示。</li>\n<li><strong>Sequence</strong>：Encoder 以 2:1 比例压缩位置；Decoder 的压缩比为 1，但仍做稀疏 Top-K 选择。</li>\n<li><strong>Layer</strong>：跨层共享 Main KV、Indexer K，并在部分层复用 Top-K 索引。</li>\n</ul>\n\n\n<p>每个 CSA2 层在模型构建时静态选择一种模式：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>模式</strong></th>\n<th><strong>Main KV</strong></th>\n<th><strong>Indexer K</strong></th>\n<th><strong>Top-K</strong></th>\n<th><strong>职责</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Full</td>\n<td>本层新算</td>\n<td>从本层 Main KV 投影</td>\n<td>本层新算</td>\n<td>生成一组可供后续层共享的完整状态</td>\n</tr>\n<tr>\n<td>Reindex</td>\n<td>复用</td>\n<td>复用</td>\n<td>本层新算</td>\n<td>保留共享 KV，但允许注意位置随深度变化</td>\n</tr>\n<tr>\n<td>Reuse</td>\n<td>复用</td>\n<td>复用</td>\n<td>复用</td>\n<td>跳过索引器，只执行本层 Query、SWA 与稀疏注意力</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>40 层的固定排布非常规整：0–1 层是纯 SWA；Encoder 的 2–19 层分为三组六层，每组 <code>Full + 5×Reuse</code>；Decoder 的 20–23 层为 <code>Full + 3×Reuse</code>，24–39 层分四组，每组 <code>Reindex + 3×Reuse</code>。配置中的 KV Source 层为 <code>[2, 8, 14, 20]</code>，Index Source 层为 <code>[2, 8, 14, 20, 24, 28, 32, 36]</code>。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-003.svg\" alt=\"CSA2 三种模式与层级排布\"></p>\n\n\n<p>Decoder 还加入 Hierarchical Sparse Indexer：第 20 层 Full 模式先扫全部可见位置，挑选 2,048 个 block，每块 8 个位置，形成最多 16,384 个位置的候选池；后续 Reindex 层只在候选池中选 Top-512。候选池大小固定后，更深层索引器的成本不再随完整上下文长度线性增长。</p>\n\n\n<p>与 V4 的 CSA 相比，CSA2 还去掉了相邻压缩窗口的重叠和压缩阶段的绝对位置编码，并直接从 Main KV 投影 Indexer K。它不只是少算，而是把状态共享关系做成更容易训练和实现的规则结构。</p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "架构主线三：KV Cache 从“全都长期存”变成分层生命周期",
+      "html": "<p>V4 部署中，全局 KV 与 SWA KV 都会进入持久缓存；但两者的价值周期完全不同：全局 KV 有跨会话的长尾复用价值，SWA KV 只在活跃会话的分钟级窗口内有用。V4.1 因此把它们拆开管理。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-004.svg\" alt=\"KV Cache 生命周期\"></p>\n\n\n<ul>\n<li><strong>全局 KV</strong>：Main KV 用 E2M1 FP4，每 16 个通道一个 E4M3 Scale；单 token 全局 KV 占 890 B，继续进入 SSD 持久缓存，官方生产系统保证至少 72 小时生命周期。</li>\n<li><strong>SWA KV</strong>：为保持量化敏感性仍用 FP8，不写入持久缓存，只进入每台机器约 10% Host DRAM 构成的分布式短期池，生命周期以分钟计。</li>\n<li><strong>SWA Miss</strong>：Encoder 和 Decoder 都只回放最近 128 token。前者让 Prefix Cache 仅依赖全局 KV，后者避免完整运行后 20 层处理整个长前缀。</li>\n</ul>\n\n\n<p>两个乘法因素共同把持久 KV 压到 V4 的约 1/8：不存 SWA KV 近似减半，全局 KV 又被压到约 1/4。对 1M Context 的真实系统，这通常比单纯减少模型 FLOPs 更直接地影响并发、SSD 容量和缓存命中成本。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "å ¨å± KV",
+            "detail": "FP4 Â· 890 B/token",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "æä¹ ç¼å­",
+            "detail": "SSD Â· è³å° 72 å°æ¶",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ç´æ¥å¤ç¨",
+            "detail": "è·¨ä¼è¯é¿å°¾åç¼",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "è¯·æ±åç¼",
+            "detail": "ç¼å­å½ä¸­æé¨åå½ä¸­",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "SWA KV",
+            "detail": "FP8 Â· çªå£ 128",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "ç­æå å­æ±",
+            "detail": "æ¯æº 10% DRAM Â· åéçº§",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "Bounded Replay",
+            "detail": "miss æ¶ä» åæ¾ 128 token",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n3",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-06",
+      "title": "Engram、MoE、mHC 与 DSpark 各做什么",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-005.svg\" alt=\"四个效率模块\"></p>\n\n\n<h3>Engram：把记忆容量与逐 token 计算解耦</h3>\n\n\n<p>V4.1 在第 1、14 层放置两个 Engram 模块，共 196B 参数。每个模块使用 2/3/4-gram、8 个 Hash Head，每个 n-gram 阶数总 Embedding 维度 2048；地址只依赖 Token 序列，因此可以在 Transformer 计算前确定并预取。</p>\n\n\n<p>训练时，Embedding Table 按行切分到专用进程组；推理时可从 Host Memory 通过后台 RDMA 预取，第一组 Engram 的预取还能与第一层 Transformer 重叠。权重索引也印证了它的存储特征：第 47、48 个 Safetensors 分片分别只包含第 1、14 层 Engram Tensor，却各自达到约 101.5 GB。</p>\n\n\n<p>这正是 Engram 的核心取舍：用巨大的、稀疏寻址的条件记忆表增强知识容量，但不让全部参数参与每 token 的矩阵计算。代价则转移到了 Host Memory 容量、RDMA、预取命中率和表分片策略。</p>\n\n\n<h3>DeepSeekMoE：每层稀疏激活</h3>\n\n\n<p>40 个 Transformer Block 都使用 MoE：1 个共享专家、384 个路由专家，每 token 选择 6 个路由专家。图像与文本 token 共用专家池，但使用分开的无辅助损失路由校正偏置，避免两种模态的负载分布互相干扰；真正的专家输出权重仍使用原始路由分数。</p>\n\n\n<h3>Single-Pass mHC：把残差混合压进一个 Kernel</h3>\n\n\n<p>Single-Pass mHC 将输入混合系数滞后一层，解除“必须先遍历完整隐藏维才能得到系数”的依赖。部署使用 Mega-mHC 将残差更新、输入混合、系数预测、Pre-Norm 和 FP8 转换融合；激活读写量从原实现的 <code>(4n+4)d</code> 降到理论下界 <code>(2n+2)d</code>，官方表述为激活内存流量减半。</p>\n\n\n<h3>DSpark：根据置信度动态决定验证多长</h3>\n\n\n<p>DSpark 由 3 个带 128 窗口的 Transformer Block 组成，一次并行生成 5 个草稿位置；Markov Head 建模草稿 token 之间的依赖，Confidence Head 估计逐位置接受概率，再结合引擎吞吐曲线动态选择验证长度。它在预训练后单独训练，Backbone 冻结；后训练期间继续对齐，但 DSpark Loss 不反传到 Backbone。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æ¡ä»¶è®°å¿",
+            "detail": "Engram",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "ç¨çè®¡ç®",
+            "detail": "DeepSeekMoE",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "æ®å·®æ··å",
+            "detail": "Single-Pass mHC",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "æ¨æµè§£ç ",
+            "detail": "DSpark",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "原生视觉：不是在语言模型前面接一个黑盒 OCR",
+      "html": "<p>DeepSeek-ViT 从头训练，使用 32 层、1024 Hidden Size、16 个 Attention Head、Patch Size 14 和 2D RoPE。视觉特征经过 3×3 Pixel Unshuffle 做空间降采样，再经 2 层 MLP 投影到 5120 维语言空间；配置给出的单图上限是 1,024 个视觉 token。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-006.svg\" alt=\"原生视觉路径\"></p>\n\n\n<p>视觉训练分三段：</p>\n\n\n<ol>\n<li>在约 47B 图文对上做 SigLIP 式对比预训练，分辨率限制到 224×224，以最低成本学习大规模视觉表征。</li>\n<li>连接一个 4B MoE LLM，在 236B token 的 Caption、Alt Text、Chart、OCR 数据上做自回归微调，分辨率控制在 544×544 到 1344×1344。</li>\n<li>丢弃临时 4B LLM，把视觉编码器接入 V4.1 主干，参与 45T 多模态预训练；文本与多模态 token 比例约 7:1，并加入图像代码对、Computer Use 轨迹、视觉 Grounding 和 OCR 数据。</li>\n</ol>\n\n\n<p>“任意分辨率”不等于无限分辨率。部署中的有效分辨率由预处理缩放、3×3 降采样和 <code>max_image_tokens=1024</code> 共同决定；极端长宽比、超大图、多图拼接仍需实测 Token 膨胀和细节丢失。</p>"
+    },
+    {
+      "id": "chapter-08",
+      "title": "训练：算法没有炫技，数据与系统在扩张",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-profile/figures/figure-007.svg\" alt=\"训练与后训练流水线\"></p>\n\n\n<h3>45T 预训练</h3>\n\n\n<p>模型从头在 45T 多模态 token 上训练，Batch Size 固定为 100.6M token。学习率前 2,000 Step Warmup，保持 <code>2.6e-4</code> 到 28T token，28T–40T 余弦下降到 <code>2.6e-5</code>，之后保持到 45T。模型一开始就在 64K 序列上训练稀疏注意力，在 34T token 时把上下文扩到 1M。</p>\n\n\n<p>优化器按参数性质拆分：线性矩阵用 Muon，Q/K 使用 Head-wise Muon；Norm、Bias、Scale 等非矩阵参数用 AdamW；超大的 Engram / Token Embedding / Prediction Head 用带动量的 Sinkhorn-balanced Update，以一个 Momentum Buffer 替代 Adam 的两份状态。</p>\n\n\n<h3>SFT → RL → OPD</h3>\n\n\n<p>后训练算法本身仍是 SFT、RL、On-Policy Distillation，没有声称新的核心优化算法。增量主要来自数据基础设施：把每个 Agent 任务定义为“问题、环境、验证系统”三元组，自动合成、执行、过滤、去重并做难度校准；异步 Rollout 用样本级调度维持并发，支持 Token 级中断和跨 Checkpoint 恢复；最终 OPD 同时使用 40 多个异构教师模型。</p>\n\n\n<h3>Reasoning Effort 是训练进模型的标量</h3>\n\n\n<p>模型接受 1–100 的连续 Effort 标量，并通过随 Effort 变化的长度惩罚学习 Cost–Quality Frontier。技术报告显示：Effort 从 25 提升到 100，八个推理密集 Benchmark 平均 Pass@1 从 67.1% 增到 76.3%，DeepSWE v1.1 从 66.0% 增到 74.2%，Terminal-Bench 2.1 从 82.4% 增到 90.6%，但输出 token 约增至 2.5 倍；60–80 已获得大部分收益。</p>\n\n\n<p>这里有两个不同的别名映射，接入时不要混用：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>接口</strong></th>\n<th><strong>low</strong></th>\n<th><strong>high</strong></th>\n<th><strong>xhigh</strong></th>\n<th><strong>max</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>技术报告中的公共 API 档位</td>\n<td>50</td>\n<td>75</td>\n<td>—</td>\n<td>100</td>\n</tr>\n<tr>\n<td>开源 <code>encoding.py</code> 字符串别名</td>\n<td>25</td>\n<td>50</td>\n<td>75</td>\n<td>100</td>\n</tr>\n</tbody>\n</table>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æ°æ®æå»º",
+            "detail": "ææ¬ + å¾æ + ç¯å¢",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "45T é¢è®­ç»",
+            "detail": "64K ç¨çæ³¨æå",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "34T èç¹",
+            "detail": "ä¸ä¸ææ©å° 1M",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "SFT",
+            "detail": "çç£å¾®è°",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "RL",
+            "detail": "ä»»å¡ + ç¯å¢ + å¥å±",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "OPD",
+            "detail": "40+ æå¸æ¨¡å",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-09",
+      "title": "能力画像：Agent 是最大增量，视觉仍落后于最强闭源模型",
+      "html": "<p>官方 Instruct 评测统一使用 <code>reasoning_effort=100</code>、<code>temperature=1.0</code>、<code>top_p=0.95</code>。代码 Agent 主要使用 DeepSeek Harness Minimal 和 1M Context；视觉 Agent 使用 Claude Code Harness 和 512K Context。以下数值来自技术报告 Table 3：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>Benchmark</strong></th>\n<th><strong>V4 Flash</strong></th>\n<th><strong>V4 Pro</strong></th>\n<th><strong>V4.1 Flash</strong></th>\n<th><strong>相对 V4 Flash</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>GPQA Diamond Pass@1</td>\n<td>89.9</td>\n<td>92.4</td>\n<td>90.9</td>\n<td>+1.0</td>\n</tr>\n<tr>\n<td>HLE Pass@1</td>\n<td>37.8†</td>\n<td>42.7†</td>\n<td>36.8（39.1†）</td>\n<td>+1.3†</td>\n</tr>\n<tr>\n<td>Codeforces Rating</td>\n<td>3289</td>\n<td>3348</td>\n<td>3471</td>\n<td>+182</td>\n</tr>\n<tr>\n<td>MathArena Apex Pass@1</td>\n<td>58.6</td>\n<td>65.3</td>\n<td>65.6</td>\n<td>+7.0</td>\n</tr>\n<tr>\n<td>Terminal-Bench 2.1</td>\n<td>82.7</td>\n<td>87.9</td>\n<td>90.6</td>\n<td>+7.9</td>\n</tr>\n<tr>\n<td>Terminal-Bench 3.0</td>\n<td>7.6</td>\n<td>11.8</td>\n<td>30.0</td>\n<td>+22.4</td>\n</tr>\n<tr>\n<td>Terminal-Bench 4.0</td>\n<td>7.0</td>\n<td>12.4</td>\n<td>31.2</td>\n<td>+24.2</td>\n</tr>\n<tr>\n<td>DeepSWE v1.1</td>\n<td>54.4</td>\n<td>62.7</td>\n<td>74.2</td>\n<td>+19.8</td>\n</tr>\n<tr>\n<td>ProgramBench Almost@1</td>\n<td>—</td>\n<td>15.5</td>\n<td>20.3</td>\n<td>—</td>\n</tr>\n<tr>\n<td>NL2Repo-Bench</td>\n<td>54.2</td>\n<td>61.5</td>\n<td>65.4</td>\n<td>+11.2</td>\n</tr>\n<tr>\n<td>CyberGym Pass@1</td>\n<td>76.7</td>\n<td>83.3</td>\n<td>88.1</td>\n<td>+11.4</td>\n</tr>\n<tr>\n<td>SEC-Bench Pro Pass@1</td>\n<td>30.9</td>\n<td>56.4</td>\n<td>62.8</td>\n<td>+31.9</td>\n</tr>\n<tr>\n<td>ExploitGym Pass@1</td>\n<td>1.8</td>\n<td>5.4</td>\n<td>15.3</td>\n<td>+13.5</td>\n</tr>\n<tr>\n<td>HLE with Tools</td>\n<td>51.5</td>\n<td>60.0</td>\n<td>63.9</td>\n<td>+12.4</td>\n</tr>\n<tr>\n<td>Automation-Bench</td>\n<td>37.7</td>\n<td>43.2</td>\n<td>54.8</td>\n<td>+17.1</td>\n</tr>\n<tr>\n<td>Agents’ Last Exam</td>\n<td>25.2</td>\n<td>25.7</td>\n<td>31.8</td>\n<td>+6.6</td>\n</tr>\n<tr>\n<td>Chartography with Tools</td>\n<td>—</td>\n<td>—</td>\n<td>78.9</td>\n<td>—</td>\n</tr>\n<tr>\n<td>BabyVision with Tools</td>\n<td>—</td>\n<td>—</td>\n<td>89.6</td>\n<td>—</td>\n</tr>\n<tr>\n<td>ZeroBench-main with Tools Pass@5</td>\n<td>—</td>\n<td>—</td>\n<td>49.0</td>\n<td>—</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>† 纯文本子集。报告保留原 Benchmark 的量纲；Rating 与百分制指标不能横向比较。</p>\n\n\n<p>最显著的变化集中在软件工程、终端、网络安全与工具 Agent。V4.1 的 Terminal-Bench 2.1、DeepSWE v1.1、Automation-Bench 等已经超过报告中的若干闭源对照；但在 Chartography、BabyVision 等视觉 Agent 任务上，官方也明确承认与最强闭源模型仍有可测差距。</p>\n\n\n<p>官方材料本身存在一处发布日不一致：技术报告和 API Change Log 的 NL2Repo-Bench 都是 65.4，而 Hugging Face README 表格当前写成 64.0。本文采用两份相互一致的技术报告 / Change Log 数值 65.4，并把 README 视为待修正文档，而不是静默抹平差异。</p>"
+    },
+    {
+      "id": "chapter-11",
+      "title": "社区适配源码：有 Day-0 代码，但成熟度不同",
+      "html": "<h3>vLLM</h3>\n\n\n<p><a href=\"https://github.com/vllm-project/vllm/pull/56201\">vLLM PR #56201</a> 是完整 V4.1 运行时适配，当前仍为 Open。下载的 Patch Series 固定到 5 个提交，覆盖 158 个文件路径，包含：</p>\n\n\n<ul>\n<li><code>deepseek_v4_1</code> 文本 / 多模态模型、Vision Preprocess 与 Config；</li>\n<li>CSA2 Compressor、Sparse MLA、候选池过滤；</li>\n<li>Engram、Single-Pass mHC、MegaMoE、FP4/FP8 量化；</li>\n<li>DSpark、Reasoning / Tool Parser、V4.1 Tokenizer 与 Rust Renderer；</li>\n<li>NVIDIA / AMD 两套执行路径与大量 Kernel / Model Test。</li>\n</ul>\n\n\n<p><a href=\"https://github.com/vllm-project/vllm/pull/56205\">vLLM PR #56205</a> 单独补 SWA Bounded Replay，目前是 Draft；作者给出 GPQA 0.91 的测试结果，但 Test Plan 仍不完整。也就是说，V4.1 不只是“注册一个新 Architecture Name”，而是会穿透 KV Cache Manager、Scheduler、Block Table、Sparse Attention、Parser 和 Multimodal Pipeline。</p>\n\n\n<h3>SGLang</h3>\n\n\n<p><a href=\"https://github.com/sgl-project/sglang/pull/38802\">SGLang PR #38802</a> 已于发布日合入，但 PR 本身是 6 个文档 / 配置文件，没有运行时代码变更。Cookbook 提供 GB300、H200、B200、B300、MI350X 两种 Operating Point：低延迟模式采用 TP + EP + DSpark，高吞吐模式关闭推测解码并扩大并发。</p>\n\n\n<p>其验证边界写得很清楚：GB300 和 MI350X 有真权重记录，H200 / B200 / B300 是 Final Verification In Progress；所有配置仍指向 <code>lmsysorg/sglang:dev-dsv41</code> 等预览镜像，尚未进入正式 Release Tag；页面也刻意不公布吞吐数字，避免引用移动代码与未固定镜像上的中间结果。</p>\n\n\n<p>因此当前部署优先级应是：</p>\n\n\n<ol>\n<li>需要读懂模型或做 Kernel 对齐：使用官方 Minimal Inference。</li>\n<li>需要尽快跑真权重：优先沿 SGLang 已验证硬件矩阵做隔离实验，但锁死 Preview Image Digest。</li>\n<li>需要进入既有 vLLM 平台：等待 #56201 / #56205 合入并发布，或自行维护 Patch 分支和完整回归，不要把开放 PR 当成稳定依赖。</li>\n</ol>"
+    },
+    {
+      "id": "chapter-12",
+      "title": "API 迁移与价格",
+      "html": "<p>正式 API 模型名已经改为 <code>deepseek-flash</code>。旧的 <code>deepseek-v4-flash</code> 与 <code>deepseek-v4-flash-vision-exp</code> 已退休，但暂时兼容并路由到 V4.1 Flash。北京时间 2026-09-14 12:00 之后、V4.1 Pro 发布之前，<code>deepseek-v4-pro</code> 也将路由到 V4.1 Flash，并按 Flash 价格计费。</p>\n\n\n<p>官方美元价格按每百万 token 计：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>计费项</strong></th>\n<th><strong>Off-Peak</strong></th>\n<th><strong>Peak</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>输入，缓存命中</td>\n<td>$0.003</td>\n<td>$0.006</td>\n</tr>\n<tr>\n<td>输入，缓存未命中</td>\n<td>$0.15</td>\n<td>$0.30</td>\n</tr>\n<tr>\n<td>输出</td>\n<td>$0.60</td>\n<td>$1.20</td>\n</tr>\n</tbody>\n</table>"
+    },
+    {
+      "id": "chapter-13",
+      "title": "生产落地的验收门",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>验证面</strong></th>\n<th><strong>最低覆盖</strong></th>\n<th><strong>阻断条件</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>权重完整性</td>\n<td>48 分片 SHA-256、Index 一致性、TP 转换后 Tensor 数</td>\n<td>缺片、Hash 不一致、转换静默跳过 Tensor</td>\n</tr>\n<tr>\n<td>数值一致性</td>\n<td>官方 Encoding Golden、短文本 Logits、图文 Token 序列</td>\n<td>Parser / Token ID / 图像顺序不一致</td>\n</tr>\n<tr>\n<td>KV 路径</td>\n<td>Full / Reindex / Reuse、Prefix Hit、Encoder / Decoder Replay</td>\n<td>Cache 命中后结果异常漂移或内存泄漏</td>\n</tr>\n<tr>\n<td>长上下文</td>\n<td>64K / 256K / 512K / 1M；短后缀多轮 Agent</td>\n<td>TTFT 失控、Replay 放大、Prefix Cache 抖动</td>\n</tr>\n<tr>\n<td>多模态</td>\n<td>OCR、Chart、UI、多图、极端长宽比</td>\n<td>图像被忽略、1024 Token 上限处理错误</td>\n</tr>\n<tr>\n<td>MoE / Engram</td>\n<td>TP / EP、Host RDMA、表预取、模态负载</td>\n<td>Engram Stall、专家热点、Host Memory OOM</td>\n</tr>\n<tr>\n<td>DSpark</td>\n<td>开 / 关对照、不同并发与接受率</td>\n<td>吞吐反降、尾延迟扩大、输出不一致</td>\n</tr>\n<tr>\n<td>Agent 稳定性</td>\n<td>Tool Call、长轨迹、不同 Effort</td>\n<td>Thinking 低熵循环、零工具零文本、无法熔断</td>\n</tr>\n<tr>\n<td>API 路由</td>\n<td>新旧 Model ID、返回 Metadata、账单</td>\n<td>实际模型不可追踪、回滚和成本审计失效</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>最终判断：<strong>V4.1 Flash 已经具备“可研究、可移植、可做 Day-0 部署”的开源完整度，但还没有达到“主流 Serving 稳定版直接上线”的成熟度。</strong> 真正的工程门槛不在 48 个权重文件，而在 CSA2 跨层状态、双生命周期 KV、SWA Replay、Engram Host Prefetch、DSpark 和新 Prompt Protocol 的联合正确性。</p>"
+    },
+    {
+      "id": "chapter-14",
+      "title": "参考资料",
+      "html": "<ul>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash\">DeepSeek-V4.1-Flash 官方 Hugging Face 仓库</a></li>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf\">DeepSeek-V4.1 Technical Report（仓库内 PDF）</a></li>\n<li><a href=\"https://api-docs.deepseek.com/updates/\">DeepSeek API Change Log：2026-09-10 发布说明</a></li>\n<li><a href=\"https://api-docs.deepseek.com/quick_start/pricing/\">DeepSeek API Models &amp; Pricing</a></li>\n<li><a href=\"https://github.com/vllm-project/vllm/pull/56201\">vLLM PR #56201：Support DeepSeek V4.1</a></li>\n<li><a href=\"https://github.com/vllm-project/vllm/pull/56205\">vLLM PR #56205：SWA Bounded Replay</a></li>\n<li><a href=\"https://github.com/sgl-project/sglang/pull/38802\">SGLang PR #38802：DeepSeek V4.1 Flash Cookbook</a></li>\n</ul>\n\n\n<blockquote>\n<p>证据说明：参数、架构与训练结论以固定 Revision 的模型卡、配置和技术报告为准；权重大小与 Hash 来自 Hugging Face API 的 Blob 元数据；社区适配状态以 2026-09-10 当天 PR 状态为快照。本文未完成 475.25 GiB 权重的本地下载和真机推理，不把静态源码审阅写成运行验证。</p>\n</blockquote>"
+    }
+  ],
+  "diagram": {
+    "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "已有前缀 token",
+        "detail": "输入模板、文本与视觉位置",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "20 层 Encoder",
+        "detail": "因果编码前缀，生成共享历史状态",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "KV 来源层",
+        "detail": "全局 KV 与索引状态，后续层可引用",
+        "column": 2,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n3",
+        "label": "20 层 Decoder",
+        "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "token IDs"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "写共享状态"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "查询/读取历史"
+      }
+    ]
+  }
+}

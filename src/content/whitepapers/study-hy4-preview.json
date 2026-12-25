@@ -1,0 +1,561 @@
+{
+  "kind": "model-study",
+  "id": "study-hy4-preview",
+  "title": "Hy4 Preview 技术解读",
+  "summary": "早期 Hy4 权重：Gated DSA、IndexCache、iHC、MTP 和社区适配。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（Apache-2.0）",
+    "url": "https://huggingface.co/tencent/Hy4-preview"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "腾讯混元",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "hy4-preview",
+    "腾讯混元",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "Apache-2.0",
+  "licenseUrl": "https://huggingface.co/tencent/Hy4-preview",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "结论先行",
+      "html": "<p>Hy4 preview 是腾讯混元在 2026 年 8 月开源的文本 MoE 旗舰：主干 <strong>770B 总参数、每 token 激活 49B、78 层、1M 上下文</strong>，另有一层 10B 的 MTP 草稿层。它不是单纯扩参，核心变化覆盖 Transformer 的三条主路径：注意力采用 <strong>Gated DSA + MLA</strong>，稀疏索引用 <strong>IndexCache</strong> 跨层复用；残差路径扩成 <strong>4 条 iHC 残差流</strong>；77 个 MoE 层采用 <strong>256 个路由专家 + 1 个共享专家、sigmoid top-8 路由</strong>。</p>\n\n\n<p>从工程交付看，这次开源比较完整：BF16、MXFP8 两档权重，vLLM 与 SGLang 首日适配，DeepSpeed、LLaMA-Factory、ms-swift 三套微调方案，以及 AngelSlim 量化工具都已给出。真正的使用门槛不是接口，而是资源：BF16 权重索引精确合计 <strong>1,559,983,809,380 字节</strong>，FP8 合计 <strong>813,766,152,348 字节</strong>；即使 LoRA，官方建议的起步配置仍是 8 机 64 卡。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-001.svg\" alt=\"Hy4 preview 整体架构总览\"></p>\n\n\n<p>Hy4 的结构可以概括为：Embedding → 78 层主干 → MTP 草稿层/LM Head。第 0 层使用 Dense FFN，第 1–77 层使用 MoE；Gated DSA、iHC 和 IndexCache 贯穿主干。图中的模块关系来自官方 <code>config.json</code> 与 vLLM/SGLang 实现，不是仅按新闻稿重画。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Token Embedding",
+            "detail": "vocab 120832 Â· RoPE Î¸=1e7",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "ä¸»å¹² Transformer Â· 78 å±",
+            "detail": "ç¬¬ 0 å±ä¸º Dense FFNï¼ç¬¬ 1â77 å±ä¸º MoE",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "MTP å± Ã1",
+            "detail": "10B æ»å Â· 0.7B æ¿æ´» Â· ææºè§£ç ",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "模型定位与精确规格",
+      "html": "<p>腾讯将 Hy4 preview 定位为生产力模型，重点覆盖长程软件工程、办公分析、游戏原型和科学研究。相比 Hy3 的 295B/21B、256K 上下文，Hy4 preview 扩到 770B/49B、1M 上下文；能力提升数字仍需与独立评测分开看待。</p>\n\n\n<p>以下参数取自 BF16 仓库 commit <code>705d81e</code> 的 <code>config.json</code>，属于<strong>官方核实</strong>：</p>\n\n\n<p>这里有一个容易误读的细节：配置里的 <code>num_attention_heads=64</code>、<code>num_key_value_heads=8</code> 是兼容字段，不能据此把 MLA 写成普通 GQA 的“64 头、每头 64 维”。实际实现中，Q/K 头由 192 维 NoPE 与 64 维 RoPE 拼成 256 维，V 头也是 256 维；推理缓存保存的是 512 维 KV latent 加 64 维 RoPE 分量。</p>"
+    },
+    {
+      "id": "chapter-03",
+      "title": "MoE：大参数量如何保持 49B 激活",
+      "html": "<p>78 层里，第 0 层是 Dense FFN，其余 77 层都是 MoE。每个 MoE 层包含 <strong>256 个路由专家和 1 个共享专家</strong>：Router 对各路由专家独立做 sigmoid 打分，选 top-8 后归一化，并乘 <code>routed_scaling_factor=2.827</code>；共享专家则对每个 token 恒激活。专家中间维为 2048，SwiGLU 设有 <code>swiglu_limit=10.0</code>。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-002.svg\" alt=\"Hy4 MoE 路由与聚合\"></p>\n\n\n<p>vLLM 的适配源码在 <code>vllm/models/hy_v4/nvidia/moe.py</code> 中明确传入 <code>scoring_func=\"sigmoid\"</code>、<code>top_k=8</code> 和 routed scaling。<code>n_group=1</code>、<code>topk_group=1</code> 意味着当前配置没有额外的分组筛选层，实际就是全体路由专家上的 top-8。</p>\n\n\n<p>49B 是<strong>每个 token 的激活参数口径</strong>，不等于 770B 的固定百分比。大部分参数都位于当前 token 未被选中的专家里；这降低了单 token 的计算量，但部署时仍要容纳完整权重，并承担跨卡专家通信。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "â¦",
+            "detail": "routed_scaling_factor 2.827；SwiGLU ä¸å®¶ Â· swiglu_limit 10.0；å ± 256 ä¸ªè·¯ç±ä¸å®¶ Â· æ¯ token æ¿æ´» 8 ä¸ª",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Router é¨æ§",
+            "detail": "sigmoid Â· norm_topk；top-8 è·¯ç±",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "token hidden",
+            "detail": "6144 ç»´",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "å ææ±å",
+            "detail": "8 è·¯ç± + 1 å ±äº«；Ã routed_scaling 2.827",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "FFN è¾åº",
+            "detail": "ä¸æ®å·®æµå å",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "Gated DSA：先选位置，再做稀疏注意力",
+      "html": "<p>Hy4 每层都使用 Gated DSA。它由 MLA 低秩压缩、Lightning Indexer、稀疏注意力算子和输出门控四部分组成：</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-003.svg\" alt=\"Gated DSA 数据流\"></p>\n\n\n<ul>\n<li><strong>MLA 压缩</strong>：Q 先压到 2048 维，KV 压到 512 维；推理时以 latent 形式保存 KV cache，降低长上下文缓存压力。SGLang cookbook 给出的工程估算是 <strong>KV 与索引缓存合计约 95KB/token/TP rank</strong>。</li>\n<li><strong>Lightning Indexer</strong>：32 个索引头、每头 128 维，为历史位置打分并选出 top-2048。</li>\n<li><strong>稀疏注意力</strong>：真正的 MLA 注意力只在选中的 2048 个位置上执行。核心注意力从全量位置收缩到固定 top-k，但索引器本身仍需扫描或维护候选，不能简单写成“整层复杂度与长度完全无关”。</li>\n<li><strong>门控与 sink</strong>：<code>gated_mla=true</code>、<code>gating_type=elementwise</code>。vLLM 在输出投影后用 sigmoid 做逐元素门控；<code>learnable_sink=true</code> 对应每个注意力头的可学习 sink，并要求后端在 prefill 和 decode 两阶段都正确应用。</li>\n</ul>\n\n\n<p>DSA 的技术来源是 <a href=\"https://arxiv.org/abs/2512.02556\">DeepSeek Sparse Attention</a>。Hy4 在此基础上加入 Gated MLA、learnable attention sink 和 IndexCache。它们在 checkpoint 与推理实现中都能找到对应权重或执行路径，因此属于<strong>官方核实</strong>。</p>",
+      "diagram": {
+        "title": "Hy4 Gated DSA + IndexCache：共享索引不等于共享全部注意力",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "历史 KV latent",
+            "detail": "MLA 以低秩潜在表示保留历史",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "Lightning Indexer",
+            "detail": "计算候选位置的相关性",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "IndexCache",
+            "detail": "指定层复用索引结果，其他层仍计算查询",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "Gated Sparse MLA",
+            "detail": "按选中历史做主注意力及输出门控",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "索引输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "保存 / 复用索引"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "稀疏读取"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "IndexCache：减少 73.1% 的逐层索引器执行",
+      "html": "<p>索引器本身并不便宜。Hy4 的 <code>indexer_types</code> 精确列出 78 层的执行方式：第 0、1、5、9、13……77 层为 <code>full</code>，共 21 层；其余 57 层为 <code>shared</code>，直接复用最近一个 full 层算出的 top-2048 位置。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-004.svg\" alt=\"IndexCache 的 full/shared 分布\"></p>\n\n\n<p>这意味着只有 <strong>21/78=26.9%</strong> 的层执行自己的索引器，<strong>57/78=73.1%</strong> 的层跳过本层索引器。正确的理解是“减少逐层索引器的执行次数”，而不是把某个单层索引器的渐进复杂度从 O(L) 改成 O(L/4)。vLLM 的 <code>compute_skip_topk_layers()</code> 也会直接跳过 shared 层的 indexer 权重，并让它们消费最近 full 层的 <code>topk_indices_buffer</code>。</p>\n\n\n<p>IndexCache 的论文报告了 30B DSA 模型上的索引器计算与吞吐收益，但这些数字不能直接套到 Hy4 770B 上。Hy4 当前只公开了结构配置，没有给 IndexCache、Gated MLA、iHC 各自的消融实验；因此“为什么这样设计”可以从源码解释，“分别带来多少能力或速度增益”仍是<strong>推断待证</strong>。</p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "iHC：把单残差流扩成四条",
+      "html": "<p>标准 Transformer 只有一条残差流。Hy4 启用 <code>enable_ihc=true</code>，把残差状态扩成 4 条通道：每个子模块前，<code>HYV4HCPreLayer</code> 先对 4 条流归一化并通过 sigmoid gate 聚合成一个隐藏态；注意力或 MLP 计算后，<code>HYV4HCPostLayer</code> 再通过 post gate 把输出写回 4 条残差流。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-005.svg\" alt=\"iHC 四残差流\"></p>\n\n\n<p>vLLM 的 <code>hc.py</code> 显示，pre gate 的初始偏置使四条流各占约 1/4，post gate 在 <code>hc_magnitude=2.0</code> 下初始值约为 1，因此网络初始行为接近恒等残差，再由训练学习通道权重。配置还给出 <code>hc_eps=1e-6</code>。</p>\n\n\n<p>需要与 DeepSeek-V4 的 mHC 区分：SGLang 适配说明指出，iHC 没有 combination step，也不做 Sinkhorn 归一化，两者不能互换。腾讯对 iHC 的公开说明强调“扩展层间信息通路”，但尚未公布单独消融收益，属于<strong>自报未佐证</strong>。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "è¾å ¥",
+            "detail": "è¾å ¥",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "è¾å ¥ Ã4 æ¡æ®å·®æµ",
+            "detail": "identity åå§å",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "çº¿æ§åæ¢ + æ¿æ´»",
+            "detail": "çº¿æ§åæ¢ + æ¿æ´»",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "ååæ®å·®é¨æ§ + å±åæ¢",
+            "detail": "hc_magnitude 2.0 Â· hc_eps 1e-6",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "è¾åºï¼åä¸éè·¯ï¼",
+            "detail": "è¾åºï¼åä¸éè·¯ï¼",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "è¾åºï¼æ©å±å° 4 æ¡éè·¯ï¼",
+            "detail": "è¾åºï¼æ©å±å° 4 æ¡éè·¯ï¼",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "MTP：内置草稿层服务投机解码",
+      "html": "<p>主干之外，checkpoint 原生带一层 MTP（Multi-Token Prediction），总参数约 10B、激活约 0.7B，训练损失权重 <code>mtp_loss_factor=0.1</code>。部署时它充当草稿层，先提出后续 token，再由主模型验证；草稿不一致时回退，从而不牺牲生成分布的正确性。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-006.svg\" alt=\"MTP 投机解码流程\"></p>\n\n\n<p>官方 vLLM recipe 使用 <code>num_speculative_tokens=3</code>、<code>method=mtp</code>；SGLang 使用 NEXTN，推荐 <code>steps=3</code>、<code>draft_tokens=4</code>、<code>topk=1</code>。SGLang cookbook 还给出一个实用判断：低并发、重视单请求时延时开启 MTP；服务达到饱和、以总吞吐为目标时，草稿与验证开销可能得不偿失，宜关闭后实测。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "ä¸»å¹² Transformerï¼78 å±ï¼",
+            "detail": "ç¬¬ 77 å±æåä¸å±éèæ；h_last；770B æ»å",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "MTP å±ï¼model.mtp_layers.0ï¼",
+            "detail": "å ±äº«ä¸»å¹²åµå ¥ + é¢å¤ head；åºäº h_last é¢æµ token t+1 èµ·；10B æ»å Â· 0.7B æ¿æ´»",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ä¸» Headï¼LM Headï¼",
+            "detail": "é¢æµå½å token t",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "MTP Head",
+            "detail": "ä¸æ¬¡é¢æµå¤ä¸ªåç»­ token",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "ä¸»æ¨¡åéªè¯èç¨¿ token",
+            "detail": "ä¸ä¸è´ååéï¼ä¿ç²¾åº¦",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-09",
+      "title": "vLLM 与 SGLang：适配不是只有模型注册",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-007.svg\" alt=\"开源交付与社区适配全景\"></p>\n\n\n<p>本次拉取并核对的 vLLM commit 为 <code>cacc429f62c3</code>，SGLang commit 为 <code>a328c19c8189</code>。两边的适配深度都超过“加一个 config”：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>环节</strong></th>\n<th><strong>vLLM 实现</strong></th>\n<th><strong>SGLang 实现</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>模型主体</strong></td>\n<td><code>models/hy_v4/nvidia/model.py</code></td>\n<td><code>models/hunyuan_v3.py</code></td>\n</tr>\n<tr>\n<td><strong>稀疏注意力</strong></td>\n<td><code>attention.py</code>、<code>flashmla_sparse.py</code>，含 sink 与 FP8 index cache</td>\n<td><code>triton_sparse_mla.py</code>、DSA/index cache kernels</td>\n</tr>\n<tr>\n<td><strong>iHC</strong></td>\n<td><code>hc.py</code>，含 eager 与可选 HPC fused op</td>\n<td>主模型中的 iHC 路径</td>\n</tr>\n<tr>\n<td><strong>MoE</strong></td>\n<td><code>moe.py</code>，sigmoid top-8 与 scaling</td>\n<td>fused MoE/DeepGEMM 路径</td>\n</tr>\n<tr>\n<td><strong>MTP</strong></td>\n<td><code>mtp.py</code>，内置 draft model</td>\n<td><code>hunyuan_v3_nextn.py</code>，NEXTN runtime</td>\n</tr>\n<tr>\n<td><strong>结构化输出</strong></td>\n<td><code>hy_v4_reasoning_parser.py</code>、<code>hy_v4_tool_parser.py</code>，另有 Rust parser</td>\n<td><code>hunyuan_detector.py</code>，后缀感知 parser</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>Hy4 的结构 token 带 <code>:opensource</code> 后缀，例如 <code>&lt;think:opensource&gt;</code>、<code>&lt;tool_calls:opensource&gt;</code>。两套框架都不是硬编码旧版混元 token，而是在运行时从 tokenizer 解析实际词表；这对 thinking、工具调用和停止条件都很关键。</p>\n\n\n<pre><code># vLLM，FP8 / Blackwell\nvllm serve tencent/Hy4-preview-FP8 \\\n  --tensor-parallel-size 8 \\\n  --speculative-config '{\"num_speculative_tokens\":3,\"method\":\"mtp\"}' \\\n  --attention-backend FLASHMLA_SPARSE \\\n  --tool-call-parser hy_v4 --reasoning-parser hy_v4 \\\n  --enable-auto-tool-choice\n\n# SGLang，FP8 / Blackwell\npython3 -m sglang.launch_server --model tencent/Hy4-preview-FP8 \\\n  --tp-size 8 --reasoning-parser auto --tool-call-parser auto \\\n  --speculative-algorithm NEXTN --speculative-num-steps 3 \\\n  --speculative-num-draft-tokens 4 --speculative-eagle-topk 1\n</code></pre>\n\n\n<p>硬件参考来自 SGLang cookbook：H200 只能跑 BF16，通常需要 TP16 双机，并把上下文收缩到约 131K；B200 可用 FP8 TP8；B300/GB300 可进一步降低 TP。模型支持 1M 是架构上限，不等于任意部署都能打开 1M，实际由权重余量、KV/index cache、并发与 kernel 工作区共同决定。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æéï¼ä¸¤æ¡£ï¼",
+            "detail": "BF16 Â· 131 åç Â· ~1.5TB；FP8 (MXFP8) Â· 130 åç Â· ~760GB；HuggingFace / ModelScope /",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Hy4 preview",
+            "detail": "770B / 49B Â· 1M ä¸ä¸æ；Apache 2.0",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "å¾®è°ï¼ä¸å¥ï¼",
+            "detail": "DeepSpeedï¼zero2/3 + loraï¼；LLaMA-Factoryï¼hy_v4 æ¨¡æ¿ï¼；ms-swiftï¼eos patchï¼；LoRA: q/kv/o æå½±å±",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "æ¨çæ¡æ¶",
+            "detail": "vLLM éå vllm-openai:hy4-preview；SGLang éå sglang:hy4-preview；FLASHMLA_SPARSE / DSA backend；hy_v4 å·¥å ·/æ¨ç parser",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "éåå·¥å ·",
+            "detail": "AngelSlim；ä½æ¯ç¹ / ææºéæ ·",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "é¨ç½²ç¡¬ä»¶åè",
+            "detail": "B200 / B300 / GB300；BF16 é TP16ï¼å¤æºï¼；MXFP8 é SM100+ TP4/8；~95KB/token KV ç¼å­",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "è°ç¨æ¹å¼",
+            "detail": "OpenAI å ¼å®¹ API；reasoning_effort: high / no_think",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-10",
+      "title": "微调与量化生态",
+      "html": "<p>官方权重仓库内含三套微调方案：</p>\n\n\n<ul>\n<li><strong>DeepSpeed 原生</strong>：<code>train.py</code> 配套 ZeRO-2/3 及 offload 配置；LoRA 默认作用于 <code>q_a_proj</code>、<code>q_b_proj</code>、<code>kv_a_proj_with_mqa</code>、<code>kv_b_proj</code>、<code>o_proj</code>。</li>\n<li><strong>LLaMA-Factory</strong>：提供 <code>hy_v4</code> 模板和 patch，全量训练走 ZeRO-3 offload，LoRA 推荐 FSDP。</li>\n<li><strong>ms-swift</strong>：额外修复 <code>eos_token_id</code>。如果把字符串形式的结束标记当分隔符，它可能被切成多个 token，导致模型不停；patch 改为运行时使用 <code>tokenizer.eos_token_id</code>。</li>\n</ul>\n\n\n<p>训练数据同时支持 <code>reasoning_effort=high</code> 和 <code>no_think</code>。慢思考样本可带 <code>reasoning_content</code> 字段，快思考样本直接给最终内容。官方给出的资源下限很高：LoRA 至少 <strong>8 机 64 卡、每卡 96GB、每机 CPU 内存 2TB</strong>；全量微调至少 <strong>16 机 128 卡</strong>。因此“有 LoRA 代码”不等于消费级设备可微调。</p>\n\n\n<p>量化工具为 <a href=\"https://github.com/tencent/AngelSlim\">AngelSlim</a>，覆盖常规量化、低比特量化和投机采样；开源 FP8 checkpoint 就是可直接部署的量化交付。</p>"
+    },
+    {
+      "id": "chapter-11",
+      "title": "基准结果与证据边界",
+      "html": "<p>官方把主表和附录以图片形式发布。本次已逐项读取原图，以下分数不再依赖媒体转述，但仍属于<strong>发布方自报、未独立复现</strong>：</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-hy4-preview/figures/figure-008.svg\" alt=\"Hy4 preview 与 Hy3 的代表性基准对比\"></p>\n\n\n<p>图中的高分项主要集中在 Terminal-Bench、Toolathlon、OneMillionBench 等 agent 长程工具任务。ProgramBench 17.5、HorizonMath 8.8 的绝对分仍低，提升部分来自 Hy3 的低基数。DeepSWE 从 28.0 升到 64.3，是图中跨度最大的一项，与官方强调的软件工程方向一致。</p>\n\n\n<p>附录另给出 SWE-bench Multilingual 82.9、SWE-bench Pro 65.7、WideSearch 83.9、MCP-Atlas 83.7、SkillsBench 62.9、GPQA Diamond 92.3 等结果。腾讯另组织 163 名内部专家、203 个工程任务做盲测：Hy4 preview 均分 2.99/4，GLM 5.3 为 2.92，Kimi K3 为 2.94。由于任务集、评审标尺和原始记录未公开，这组结果只能标为<strong>自报未佐证</strong>。</p>\n\n\n<p>腾讯发布稿还称模型自主优化推理系统后，端到端吞吐相对 baseline 提升 31.8%。baseline、负载、上下文分布和硬件细节未完整披露，不能用来估算本地 vLLM/SGLang 部署收益。</p>"
+    },
+    {
+      "id": "chapter-12",
+      "title": "已知局限与使用判断",
+      "html": "<p>官方明确承认 preview 版有两类问题：复杂任务可能思考过长；模型倾向过度自我验证。<code>reasoning_effort=no_think</code> 可以绕开部分长思考，但不是能力层面的修复。</p>\n\n\n<p>此外还应注意：</p>\n\n\n<ul>\n<li>这是<strong>纯文本模型</strong>，SGLang 的实现会按设计拒绝图片输入。</li>\n<li>1M 是最大位置数，不是开箱即得的并发容量；长上下文下必须重新做显存和吞吐压测。</li>\n<li>Gated DSA、IndexCache 与 iHC 的组合有完整实现证据，但缺少公开消融，无法判断各模块分别贡献多少。</li>\n<li>首发专用 vLLM/SGLang 镜像解决了 day-0 运行问题；升级到后续主线版本时，仍要锁 commit、验证 parser、attention sink、MTP 和量化路径是否同时生效。</li>\n</ul>"
+    },
+    {
+      "id": "chapter-13",
+      "title": "资料与版本",
+      "html": "<ul>\n<li><a href=\"https://github.com/Tencent-Hunyuan/Hy4-preview\">腾讯混元 Hy4 preview 官方 GitHub</a></li>\n<li><a href=\"https://huggingface.co/tencent/Hy4-preview\">Hugging Face：Hy4-preview BF16</a>，commit <code>705d81ee51566a186d645b74c974d642ef2828fe</code></li>\n<li><a href=\"https://huggingface.co/tencent/Hy4-preview-FP8\">Hugging Face：Hy4-preview-FP8</a>，commit <code>4215ec29de873a998e849cee902654490c7ff4d1</code></li>\n<li><span>腾讯发布稿</span></li>\n<li><a href=\"https://recipes.vllm.ai/tencent/Hy4-preview\">vLLM Hy4 preview recipe</a></li>\n<li><span>SGLang Hy4 preview cookbook</span></li>\n<li><a href=\"https://arxiv.org/abs/2512.02556\">DeepSeek Sparse Attention 论文</a></li>\n<li><a href=\"https://arxiv.org/abs/2603.12201\">IndexCache 论文</a></li>\n<li><span>iHC 公开说明</span></li>\n<li>本地源码快照：vLLM <code>cacc429f62c3738c9c95093e9bd410e96103221a</code>；SGLang <code>a328c19c81894b2093211bc089215048faa4320a</code></li>\n</ul>"
+    }
+  ],
+  "diagram": {
+    "title": "Hy4 Gated DSA + IndexCache：共享索引不等于共享全部注意力",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "历史 KV latent",
+        "detail": "MLA 以低秩潜在表示保留历史",
+        "column": 0,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n1",
+        "label": "Lightning Indexer",
+        "detail": "计算候选位置的相关性",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "IndexCache",
+        "detail": "指定层复用索引结果，其他层仍计算查询",
+        "column": 2,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n3",
+        "label": "Gated Sparse MLA",
+        "detail": "按选中历史做主注意力及输出门控",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "索引输入"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "保存 / 复用索引"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "稀疏读取"
+      }
+    ]
+  }
+}

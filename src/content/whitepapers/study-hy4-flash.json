@@ -1,0 +1,344 @@
+{
+  "kind": "model-study",
+  "id": "study-hy4-flash",
+  "title": "Hy4-Flash 技术解读",
+  "summary": "Flash 权重选择、视觉输入与公开推理机制、1M 显存估算。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（Tencent Hy License）",
+    "url": "https://huggingface.co/tencent/Hy4-flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "腾讯混元",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "hy4-flash",
+    "腾讯混元",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "Tencent Hy License",
+  "licenseUrl": "https://huggingface.co/tencent/Hy4-flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "public-architecture",
+      "title": "官方公开规格：42 层混合主干与两套注意力",
+      "html": "<p>原稿把首代 Hy4-Flash 的配置、服务适配和实际运行放在一起；此处依据公开模型卡单独保留可公开部分。官方表给出总量约 220B（含 Engram），文本每步约激活 11.3B。42 层中 12 层执行稀疏注意力、30 层执行 SWA，配置层表为 2 个稀疏层 + 10 组（三个 SWA + 一个稀疏层）。</p>\n\n<table><thead><tr><th>状态/模块</th><th>官方规格</th><th>运维含义</th></tr></thead><tbody><tr><td>稀疏层</td><td>最多选 2,048 历史位置</td><td>实际读取上限不是全局历史存储上限</td></tr><tr><td>SWA</td><td>512 位置因果窗口</td><td>逻辑窗口与物理缓存布局要分开</td></tr><tr><td>Latent MoE</td><td>512 路由专家、每 token 选16，另 1 共享</td><td>活跃参数不是权重常驻量</td></tr><tr><td>Engram</td><td>约63.5B 参数，二/三元组查表</td><td>权重与每请求 KV 分开记账</td></tr></tbody></table>\n\n<p><a href=\"https://huggingface.co/tencent/Hy4-flash\">官方模型卡（模型许可、配置和公开配方入口）</a>。上述为官方规格，不是本站性能复现。</p>",
+      "diagram": {
+        "title": "Hy4 Flash：稀疏层、滑窗层与 Engram 权重分别负责什么",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "文本 / 图像",
+            "detail": "模板或视觉塔投影，进入 hidden 3072",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "12 个 Sparse 层",
+            "detail": "选择最多 2048 历史位置",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "30 个 SWA 层",
+            "detail": "512 causal window；按层布局交织",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Latent MoE",
+            "detail": "512 路由专家中选 16，另有共享专家",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "Engram",
+            "detail": "固定 bigram/trigram 查表权重（1/11/21/31 层）",
+            "column": 0,
+            "row": 1,
+            "tone": "weights"
+          },
+          {
+            "id": "n5",
+            "label": "DFly2 / DFly2.1",
+            "detail": "草稿提出候选，主模型验证；版本能力分开核对",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "图文位置进入主干"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "稀疏/滑窗按固定层表交织"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "前馈计算"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "局部短语记忆融合"
+          },
+          {
+            "from": "n3",
+            "to": "n5",
+            "label": "目标状态与草稿候选"
+          }
+        ]
+      }
+    },
+    {
+      "id": "public-dfly2",
+      "title": "DFly2 与主模型之间的状态合同",
+      "html": "<p>首代 Flash 配套五层草稿头（官方约 0.85B 参数），它复用主模型缓存和稀疏索引，提出候选后由目标模型决定连续接受的 token。复用缓存并不意味着草稿已验证，也不意味着系统没有独立的草稿状态开销。</p>\n\n<p>应对照官方主模型、量化格式和对应草稿，与不启用投机的基线比较有效完成率、TPOT、接受长度与显存峰值。后续 Hy4.1 的 DFly2.1 并不是同一配置。<a href=\"https://huggingface.co/tencent/Hy4-flash\">公开模型卡的 DFly2 部署章节</a>。</p>",
+      "diagram": {
+        "title": "草稿提出 → 主模型验证 → 提交有效历史",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "目标 KV / sparse indices",
+            "detail": "已有合法历史",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "DFly2 draft",
+            "detail": "候选 token，尚未承诺",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "主模型 verify",
+            "detail": "验证接受前缀和补采样",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "有效输出 / KV",
+            "detail": "只提交合法历史；草稿数不等于用户收到的 token",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "复用目标状态"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "候选序列"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "接受与提交"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "4. 1M 上下文需要多少单卡显存",
+      "html": "<p>选卡时先定一条最长请求的预算。本文的 1M 是 1,048,576 个位置，包含输入模板、视觉位置和为回答预留的位置。</p>\n\n\n<p><strong>B300 / GB300 首次复现从单机 FP8、TP8 起步。</strong> 同一高速互联域内用 8 张 GPU，与发布方配方对齐。若希望缩到 TP2，先看 4.1 节当前实现的每卡缓存，再按 4.2 节加上权重与动态余量。TP2 是本文假设下可进入验证的最小 FP8 档；1M 能否跑通、时延是否达标，须看余量最少的 rank 和长请求实测。Cookbook 还列出 H200。GB300 按实际分配给实例的 GPU 数算，整柜容量不能直接代入单卡公式。 <a href=\"https://docs.sglang.io/cookbook/autoregressive/Tencent/Hy4-flash\">官方部署范围</a></p>\n\n\n<h3>4.2 把权重和缓存放到同一张卡上</h3>\n\n\n<p>下表沿用社区 BF16 主 KV 基线，每列都加同一笔 <strong>55.6794 GiB/卡</strong> 的 1M 缓存。TP 改变的是表中权重的理想均分值。若要把改造收益用于实际部署预算，要先确认镜像已经包含该改动，并取得实机数据。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>单机 GPU 数 / TP</strong></th>\n<th><strong>FP8 权重理想均分</strong></th>\n<th><strong>BF16 权重理想均分</strong></th>\n<th><strong>FP8 权重加 1M 四项 / 卡</strong></th>\n<th><strong>BF16 权重加 1M 四项 / 卡</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>267.36 GiB</td>\n<td>410.27 GiB</td>\n<td>323.04 GiB</td>\n<td>465.95 GiB</td>\n</tr>\n<tr>\n<td>2</td>\n<td>133.68 GiB</td>\n<td>205.13 GiB</td>\n<td>189.36 GiB</td>\n<td>260.81 GiB</td>\n</tr>\n<tr>\n<td>4</td>\n<td>66.84 GiB</td>\n<td>102.57 GiB</td>\n<td>122.52 GiB</td>\n<td>158.25 GiB</td>\n</tr>\n<tr>\n<td>8</td>\n<td>33.42 GiB</td>\n<td>51.28 GiB</td>\n<td>89.10 GiB</td>\n<td>106.96 GiB</td>\n</tr>\n</tbody>\n</table>\n\n\n<blockquote>\n<p><strong>选卡算例。</strong> 若实机每卡可见 260 GiB，先按 80% 规划即 208 GiB。FP8 权重、BF16 KV、TP2 的小计是 <strong>189.36 GiB</strong>，还剩 <strong>18.64 GiB/卡</strong>，给仍未计入的复制权重、请求表、激活、通信和图捕获。BF16 权重 / TP2 已到 260.81 GiB，应从 TP4 起做容量验证。即使用 FP8 权重 / TP8，小计仍为 89.10 GiB/卡，超出 80 GiB。260 GiB 和 80% 都是本例假设，采购或上线前以实际节点与最紧 rank 为准。</p>\n</blockquote>\n\n\n<p>权重理想均分只是规划起点。部分参数逐 rank 复制，视觉与内置草稿是否加载取决于启动路径；Engram 按头分段，也会有微小不均。应在冷启动后记录每个 rank 的权重常驻、KV dtype、池槽位、CUDA Graph 和空闲显存，再取余量最少的那张卡。另记主机 RAM、权重盘空间与加载峰值，GPU HBM 和宿主内存配额分别验收。</p>\n\n\n<p>按线上 FP8 权重和 TP8 做同口径筛查，267.36 GiB / 8 = 33.42 GiB/卡，加上 1M 槽的四项缓存约为 <strong>68.75 GiB/卡</strong>。这只是权重理想均分与四项缓存的小计。实际还需扣除请求页表、复制权重、DFly 暂存、CUDA Graph、通信和 Prefill 工作区。策略的 <code>1536Gi</code> 指每个 Pod 的主机内存，<code>mem-fraction-static=0.76</code> 是引擎做静态容量规划的比例。仅凭这两个值不能推出 H20 实际容纳的槽数。</p>",
+      "diagram": {
+        "title": "Hy4 Flash：稀疏层、滑窗层与 Engram 权重分别负责什么",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "文本 / 图像",
+            "detail": "模板或视觉塔投影，进入 hidden 3072",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "12 个 Sparse 层",
+            "detail": "选择最多 2048 历史位置",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "30 个 SWA 层",
+            "detail": "512 causal window；按层布局交织",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Latent MoE",
+            "detail": "512 路由专家中选 16，另有共享专家",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "Engram",
+            "detail": "固定 bigram/trigram 查表权重（1/11/21/31 层）",
+            "column": 0,
+            "row": 1,
+            "tone": "weights"
+          },
+          {
+            "id": "n5",
+            "label": "DFly2 / DFly2.1",
+            "detail": "草稿提出候选，主模型验证；版本能力分开核对",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "图文位置进入主干"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "稀疏/滑窗按固定层表交织"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "前馈计算"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "局部短语记忆融合"
+          },
+          {
+            "from": "n3",
+            "to": "n5",
+            "label": "目标状态与草稿候选"
+          }
+        ]
+      }
+    }
+  ],
+  "diagram": {
+    "title": "Hy4 Flash：稀疏层、滑窗层与 Engram 权重分别负责什么",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "文本 / 图像",
+        "detail": "模板或视觉塔投影，进入 hidden 3072",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "12 个 Sparse 层",
+        "detail": "选择最多 2048 历史位置",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "30 个 SWA 层",
+        "detail": "512 causal window；按层布局交织",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "Latent MoE",
+        "detail": "512 路由专家中选 16，另有共享专家",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "Engram",
+        "detail": "固定 bigram/trigram 查表权重（1/11/21/31 层）",
+        "column": 0,
+        "row": 1,
+        "tone": "weights"
+      },
+      {
+        "id": "n5",
+        "label": "DFly2 / DFly2.1",
+        "detail": "草稿提出候选，主模型验证；版本能力分开核对",
+        "column": 1,
+        "row": 1,
+        "tone": "control"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "图文位置进入主干"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "稀疏/滑窗按固定层表交织"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "前馈计算"
+      },
+      {
+        "from": "n4",
+        "to": "n3",
+        "label": "局部短语记忆融合"
+      },
+      {
+        "from": "n3",
+        "to": "n5",
+        "label": "目标状态与草稿候选"
+      }
+    ]
+  }
+}

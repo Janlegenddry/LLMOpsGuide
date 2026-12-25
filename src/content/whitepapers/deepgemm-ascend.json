@@ -1,0 +1,217 @@
+{
+  "kind": "component-study",
+  "id": "deepgemm-ascend",
+  "title": "DeepGEMM-Ascend 技术白皮书 · 公开源码研读",
+  "summary": "同名 DeepGEMM API 在昇腾 950 上的矩阵乘加、scale packing 及特定环境边界。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/DeepGEMM-Ascend 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/DeepGEMM-Ascend 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/DeepGEMM-Ascend/tree/8491bbb4b8c02a094a2318965f50c70438a3e73c"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "NPU 算子 / GEMM",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "DeepGEMM-Ascend",
+    "NPU 算子 / GEMM",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "8491bbb4b8c02a094a2318965f50c70438a3e73c",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "mad",
+      "title": "CUDA Tensor Core 与 Ascend MAD 是不同执行基础",
+      "html": "<p>DeepGEMM Ascend 暴露兼容的 Python API，底层是 NPU 的 MAD 等矩阵乘加原语、分形布局、对齐与地址转换。稀疏加载、协程流水等是 Ascend 特有实现手段。入口兼容不等于二进制或布局兼容；部署前核对真实 kernel 和 NPU 架构。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "Ascend GEMM：Python 合同到设备执行",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "GEMM API",
+            "detail": "逻辑矩阵与量化 recipe",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "布局适配",
+            "detail": "Ascend 分形布局、对齐和地址",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "MAD / coroutine",
+            "detail": "Ascend C 数据搬运与计算流水",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "输出",
+            "detail": "与 ACLNN 等参考途径校核",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "输入张量"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "设备布局"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "矩阵结果"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scale-format",
+      "title": "关键差异：两个 UE8M0 打包为 int16",
+      "html": "<p>固定 README 指出 Ascend 沿 K 维将两个 UE8M0 scale 打包到 int16，按 MN-major 存储。NVIDIA SM100 路径则四个 UE8M0 打包为 int32。相同量化逻辑不代表物理 scale 可直接跨平台共享。</p>\n<table><tr><th>后端</th><th>同一逻辑 SF 组</th><th>布局核对</th></tr><tr><td>SM100</td><td>4 个 → int32</td><td>TMA / MN-major 契约</td></tr><tr><td>Ascend</td><td>2 个 → int16</td><td>K 维成对打包 / MN-major</td></tr></table>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "同一组 scale，不能复用不同后端的打包结果",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "UE8M0 scale",
+            "detail": "相同逻辑量化值",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "SM100",
+            "detail": "4×8bit → int32",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Ascend",
+            "detail": "2×8bit → int16",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "正确 kernel",
+            "detail": "各自适配的 layout",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "NVIDIA packing"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "Ascend packing"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "NVIDIA 合同"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "Ascend 合同"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scope",
+      "title": "950DT 性能页与 910 部署不等同",
+      "html": "<p>固定文档公开 BF16/FP8/FP4 GEMM、MQA logits、MegaMoE 等支持，并使用 ACLNN 参考交叉校验的接口。性能为 950DT/CANN 9.2.0 上的特定 cold-L2 bench；不同模型、batch 和 910B/C 必须独立验证，尤其是已知精度、编译和内存峰值。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepGEMM-Ascend/blob/8491bbb4b8c02a094a2318965f50c70438a3e73c/README.md\">固定版本官方原文</a>。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "Ascend GEMM：Python 合同到设备执行",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "GEMM API",
+        "detail": "逻辑矩阵与量化 recipe",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "布局适配",
+        "detail": "Ascend 分形布局、对齐和地址",
+        "column": 1,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n2",
+        "label": "MAD / coroutine",
+        "detail": "Ascend C 数据搬运与计算流水",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "输出",
+        "detail": "与 ACLNN 等参考途径校核",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "输入张量"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "设备布局"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "矩阵结果"
+      }
+    ]
+  }
+}

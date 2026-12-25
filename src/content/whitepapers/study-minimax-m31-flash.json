@@ -1,0 +1,312 @@
+{
+  "kind": "model-study",
+  "id": "study-minimax-m31-flash",
+  "title": "MiniMax-M3.1-Flash 技术解读",
+  "summary": "MSA、混合精度权重、视觉输入和 DSpark 推理适配。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MiniMax Community License）",
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "MiniMax",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "minimax-m31-flash",
+    "MiniMax",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MiniMax Community License",
+  "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "1. 这次开放了什么，模型怎样组成",
+      "html": "<p>MiniMax-M3.1-Flash 将三条效率路径放在同一个原生多模态模型中：<strong>MSA 减少长上下文注意力读取，QAT 对齐低精度执行，DSpark 提供并行草稿并交给目标模型验证</strong>。MoE 负责扩大模型容量，同时限制每个 token 的专家计算量。它支持文本、图像、视频输入，输出文本。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-001.svg\" alt=\"从权重到服务的阅读地图\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p><a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/README.md\">官方模型卡</a>给出约 <strong>428B 总参数、23B 激活参数</strong>，宣称最高 1,000,000 tokens 上下文；实际 <code>max_position_embeddings</code> 为 <strong>1,048,576</strong>。两者分别是产品描述和配置上限，不应写成同一次长上下文实测。</p>\n\n\n<p>10 月 19 日的<a href=\"https://www.minimax.io/blog/minimax-m31f\">发布博客</a>仍写权重稍后开放；本次已经实际读取公开 HF 仓库与文件，不沿用此前 Preview 阶段的“仅 API”结论。仓库创建时间也不能单独证明对公众开放的时刻。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-002.svg\" alt=\"原生多模态主干与独立草稿网络\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<h3>1.1 全稀疏注意力和 Dense 前馈可以同时存在</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-003.svg\" alt=\"注意力全稀疏，前馈并非全 MoE\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>依据：<a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/config.json\">config.json</a>、<a href=\"https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/minimax_m3.py\">SGLang 主干实现</a>。相较 M3，模型卡强调前三层注意力也转为稀疏；这不等于前三层 FFN 被改成 MoE。</p>",
+      "diagram": {
+        "title": "从权重到服务的阅读地图（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "MiniMax-M3.1-Flash原生图文视频 → 文本",
+            "detail": "MiniMax-M3.1-Flash原生图文视频 → 文本",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "权重是什么48 主分片 + 1 草稿252.42 GB；混合精度",
+            "detail": "权重是什么48 主分片 + 1 草稿252.42 GB；混合精度",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "主网络怎样计算60 层 MSA + GQA3 Dense FFN + 57 MoE",
+            "detail": "主网络怎样计算60 层 MSA + GQA3 Dense FFN + 57 MoE",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "草稿怎样提速DSpark：5 层 / 7 位置目标模型验证后提交",
+            "detail": "草稿怎样提速DSpark：5 层 / 7 位置目标模型验证后提交",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "多模态与协议ViT / 时间戳 / 工具标签",
+            "detail": "多模态与协议ViT / 时间戳 / 工具标签",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "推理引擎与硬件算子、缓存、量化一起匹配",
+            "detail": "推理引擎与硬件算子、缓存、量化一起匹配",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n6",
+            "label": "证据到哪一步文件与 CPU 检查已完成GPU 性能尚未复测",
+            "detail": "证据到哪一步文件与 CPU 检查已完成GPU 性能尚未复测",
+            "column": 2,
+            "row": 1,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "2. MSA 与 MoE：稀疏发生在哪些位置",
+      "html": "<h3>2.1 MSA 先做低成本检索，再做主注意力</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-004.svg\" alt=\"MSA 用低维索引选择主注意力要读的块\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>MSA 的索引分支用 <strong>4 个 128 维 index heads</strong> 对历史内容打分，按 <strong>128 tokens 一块</strong>聚合，主分支只在被选中的块上计算注意力。Top-16 选择按 GQA group 组织，并非全模型所有头共享一份唯一块表。<code>index_score_type=max</code>；本次所有层 <code>disable_index_value=1</code>，索引分支不再产生独立的 V/输出分支，索引 Q/K 仍然存在。</p>\n\n\n<p>这条“索引 → 选块 → 主注意力”的方法来自 <a href=\"https://arxiv.org/abs/2606.13392\">MSA 论文</a>，此处的维度与开关取自本次权重配置。论文在其他模型、硬件上的加速数据不作为 M3.1-Flash 的实测结论。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-005.svg\" alt=\"块选择与因果可见性是两道约束\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p><code>sparse_attention_topk_blocks=16</code>、<code>sparse_attention_local_blocks=1</code>、<code>sparse_attention_init_blocks=0</code>。本地块与因果边界参与最终选择；<strong>不能简单把 16+1 写成每一步固定读取 17 个完整块</strong>，块去重、未填满的尾块与未来位置都会改变有效位置数。16×128=2048 是解释名义选择预算的数值。</p>\n\n\n<p><a href=\"https://github.com/vllm-project/vllm/blob/main/vllm/models/minimax_m3/nvidia/indexer_msa.py\">vLLM indexer_msa.py</a>包含选块、局部块约束和越界屏蔽；<a href=\"https://github.com/vllm-project/vllm/blob/main/vllm/models/minimax_m3/nvidia/sparse_attention_msa.py\">sparse_attention_msa.py</a>承担主注意力执行。索引本身仍需访问历史信息，因此稀疏主注意力不能直接被解释成整个注意力系统成本与长度完全无关。</p>\n\n\n<h3>2.2 MoE 是 128 选 4，再加一个共享专家</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-006.svg\" alt=\"MoE 把大容量参数变成稀疏执行\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>每个 MoE 层有 128 个路由专家，选 4 个；另有 1 个共享专家。路由打分为 sigmoid，带校正 bias，并对所选权重归一化；<code>routed_scaling_factor=2.0</code>。路由专家和共享专家的 intermediate 均为 3072，Dense FFN 为 12288；激活为 <code>swigluoai</code>，alpha 1.702，clamp limit 7。</p>\n\n\n<p>公开配置与 <a href=\"https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/minimax_m3.py\">SGLang 的 TopK 调用</a>可以确认这些路径。专家融合、张量并行和专家并行会改变执行布局；“4 个专家被激活”不代表部署时只装下这些专家就足够。</p>",
+      "diagram": {
+        "title": "MSA：先构造索引分数，再把候选块交给主注意力",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "历史 K / KV",
+            "detail": "历史状态仍须按模型协议保存",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "MQA indexer",
+            "detail": "4 个索引头对历史内容打分",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Top-16 × 128 块",
+            "detail": "按 GQA group 选择，名义 2048 token；边界与去重会改变实际数",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "Sparse 主 Attention",
+            "detail": "只访问选中合法块，不能从名义比例直接推出端到端加速",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "索引打分"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "块级选择"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "候选 KV读取"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "3. 混合精度权重和长上下文缓存",
+      "html": "<h3>3.1 HF 的约 220B 是打包存储口径</h3>\n\n\n<p>原生发布格式是混合精度：主量化配置为 <code>quant_method=mxfp8</code>，路由专家为 <code>moe_quant_algo=NVFP4</code>、<code>moe_quant_format=nvfp4-pack-quantized</code>。模型卡称通过 QAT 对齐这些执行路径；仅凭文件头不能重建训练流程或评估量化精度损失。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-007.svg\" alt=\"MXFP8 与 NVFP4 是不同的权重存储路径\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>实际张量示例</strong></th>\n<th><strong>头部形状 / dtype</strong></th>\n<th><strong>如何解释</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>专家 w1.weight_packed</td>\n<td>[3072, 3072] / U8</td>\n<td>一个字节含两个 FP4 权重；逻辑形状 [3072, 6144]</td>\n</tr>\n<tr>\n<td>专家 w1.weight_scale</td>\n<td>[3072, 384] / F8_E4M3</td>\n<td>沿输入维度每 16 个权重一组</td>\n</tr>\n<tr>\n<td>专家 input_global_scale / weight_global_scale</td>\n<td>标量 / F32</td>\n<td>全局尺度不是逻辑权重个数</td>\n</tr>\n<tr>\n<td>q_proj.weight</td>\n<td>[8192, 6144] / F8_E4M3</td>\n<td>MXFP8 投影权重</td>\n</tr>\n<tr>\n<td>q_proj.weight_scale_inv</td>\n<td>[8192, 192] / U8</td>\n<td>[1,32] 块尺度；U8 并不全部表示 FP4</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>HF 元数据对主权重显示 <strong>220,490,854,016</strong> 个参数元素；本次按命名排除尺度、将专家 packed U8 展开两倍，得到主模型约 <strong>427,051,937,408</strong> 个逻辑参数。其中路由专家逻辑权重为 <strong>413,122,166,784</strong>。这个差异主要来自打包计数，不能解释为模型被裁去一半。约 427.05B 是本次张量审计口径，官方约 428B 为近似描述，两者不强行当作严格同一计数公式；DSpark 另计约 1.958B。</p>\n\n\n<p>Embedding、LM Head、视觉和投影器等位于量化忽略规则中；实际仍有 BF16 和 F32 张量。混合 dtype 的精确字节量见第 8 节。依据：<a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/config.json\">量化配置</a>、<a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/model.safetensors.index.json\">主权重索引</a>与全部 49 个真实文件头。</p>\n\n\n<h3>3.2 稀疏注意力不等于 KV 常驻量随 Top-k 固定</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-008.svg\" alt=\"稀疏读取降低计算，不自动清空历史缓存\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>主 K/V 的理论容量是 <code>N × 60 × 2 × 4 × 128 × bytes_per_element</code>。在单序列 N=1,048,576 时，BF16 为 120 GiB，FP8 为 60 GiB，FP4 裸值为 30 GiB；这些数值不含尺度、索引缓存、草稿、页表或 workspace，也未计算 TP 分片、复制与并发。</p>\n\n\n<p>SGLang Blackwell 配方采用 NVFP4 主 KV、NVFP4 索引 K、BF16 草稿 KV；TokenSpeed 示例使用 FP8 KV。<strong>同一份 NVFP4 专家权重不意味着所有引擎也使用 NVFP4 KV</strong>。PD 分离还需要同时正确传输主 KV、索引 K 和草稿 KV，保持页映射一致。</p>"
+    },
+    {
+      "id": "chapter-04",
+      "title": "4. 图像与视频怎样变成语言网络的输入",
+      "html": "<h3>4.1 视觉 Projector 与 Patch Merger 的顺序</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-009.svg\" alt=\"图像先投影到文本宽度，再合并空间块\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>视觉配置是 32 层、hidden 1280、16 heads、intermediate 5120，patch size 14，temporal patch size 2，spatial merge size 2。以 672×672 为例，ViT 接收 48×48 个空间 patch，最终压成 24×24=576 个视觉位置；静态图用复制帧适配时间 patch。动态分辨率时位置数会改变。</p>\n\n\n<p><a href=\"https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/models/minimax_vl_common.py\">minimax_vl_common.py</a>的 <code>MiniMaxVLVisionModel.forward</code> 明确先执行 <code>multi_modal_projector</code>，再执行 <code>patch_merge_mlp</code>：1280→6144→6144，然后将四个空间位置拼成 24576 维，再投影回 6144。不能套用常见的“先合并成 4×1280 再投影”的图。</p>\n\n\n<p>官方 <a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/image_processor.py\">image_processor.py</a>约束尺寸为 28 的倍数；默认 max_pixels 为 451584。图中的 672 尺寸是有配置依据的示例，不是所有图像的固定尺寸。</p>\n\n\n<h3>4.2 视频不是无条件逐帧完整送入</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-010.svg\" alt=\"视频输入经过采样与时空压缩后进入主干\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p><a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/video_processor.py\">video_processor.py</a>默认 1 fps、最少 4 帧、最多 768 帧，并结合总像素预算做缩放；奇数帧会复制末帧补齐成对时间 patch。<a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/processing_minimax.py\">processing_minimax.py</a>还会合并 temporal pair 对应的视频锚点、裁掉相应冗余时间戳。视觉配置另有 <code>vision_segment_max_frames=4</code>，这与整段视频最多采样 768 帧属于不同层次的限制。</p>\n\n\n<p>因此该模型具备原生图像、视频输入通路，视频理解基于采样与压缩后的视觉序列。公开包输出文本；本次没有发现音频输入模型或音视频生成输出模块，不能从“多模态”一词延伸出这些能力。本次未运行端到端 GPU 图像或视频问答。</p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "5. DSpark 草稿和工具调用协议",
+      "html": "<h3>5.1 五层草稿网络、七个提案位置与置信度头</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-011.svg\" alt=\"DSpark 的并行草稿仍由目标模型验证\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>DSpark 配置 / 真实张量</strong></th>\n<th><strong>本次公开值</strong></th>\n<th><strong>解释</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>architecture</td>\n<td>DSparkMiniMaxDraftModel</td>\n<td>独立放在 dspark/ 子目录</td>\n</tr>\n<tr>\n<td>target taps</td>\n<td>[3, 17, 31, 45, 59]</td>\n<td>0-based 目标层；FC 权重 [6144, 30720]</td>\n</tr>\n<tr>\n<td>草稿 backbone</td>\n<td>5 层；Dense FFN 12288；sliding window 4096</td>\n<td>本次 moe_layer_freq 全为 0</td>\n</tr>\n<tr>\n<td>block_size / mask token</td>\n<td>7 / 200058</td>\n<td>TokenSpeed 配方使用 7 草稿 + 1 anchor 的 8 位置验证窗</td>\n</tr>\n<tr>\n<td>Markov</td>\n<td>vanilla；rank 256</td>\n<td>前驱 token 通过低秩偏置影响后续提案</td>\n</tr>\n<tr>\n<td>confidence</td>\n<td>enable_confidence_head=true；[1, 6400] 权重</td>\n<td>权重存在；执行方式由引擎决定</td>\n</tr>\n</tbody>\n</table>\n\n\n<p><a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/dspark/config.json\">草稿配置</a>与真实头部表明本包包含置信度头；旧 Preview 的“没有 confidence head”描述不适用。<a href=\"https://github.com/lightseekorg/tokenspeed/blob/main/python/tokenspeed/runtime/models/minimax_m3_dspark.py\">TokenSpeed 的 DSpark 实现</a>则明确跳过 checkpoint 的 confidence head，每轮验证整个固定草稿块；<a href=\"https://github.com/lightseekorg/tokenspeed/blob/main/python/tokenspeed/runtime/models/dspark.py\">通用 DSpark 基类</a>实现 vanilla Markov 路径。<strong>模型有这个模块，与引擎使用这个模块，是两个问题</strong>。</p>\n\n\n<p>Markov 机制使草稿并非彼此完全独立：在并行基底 logits 上加入前驱 token 相关偏置，再形成半自回归提案。最终输出仍须通过目标模型验证、接受与修正。接受率、回退成本、缓存同步和 batch 形态共同决定收益；不能仅由“7 个位置”推出固定倍速。</p>\n\n\n<p>主配置 <code>use_mtp=false</code>、<code>num_nextn_predict_layers=0</code>，不把该 DSpark 附件称为已启用的 MTP 层。SGLang 另提供 DFlash2 配方，其草稿是单独的 RadixArk 模型，不能与本包 dspark/ 混称。</p>\n\n\n<h3>5.2 reasoning、角色和工具参数需要模板与解析器配套</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-012.svg\" alt=\"聊天模板与解析器共同组成工具调用协议\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p><a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/chat_template.jinja\">chat_template.jinja</a>支持 <code>low / medium / high / xhigh / max</code> 五个 effort 标签。实际 CPU 渲染确认：省略 effort 时不插入 <code>&lt;effort&gt;</code>，不会在模板层自动补成 max；服务 API 或客户端的默认值是另一层行为。模板还将 root 渲染为 system，将 system/developer 放入 developer 路径。</p>\n\n\n<p>工具调用使用 `]&lt;]minimax[&gt;[<span>、<span> 等结构，递归序列化嵌套参数、跳过 None 参数，并保留 <span> 推理内容与工具历史。把它当作普通 JSON 文本截取容易破坏轮次或参数语义。SGLang 配方因此指定 --reasoning-parser minimax-m3 --tool-call-parser minimax-m3；<a href=\"https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/function_call/minimax_m3.py\">工具解析源码</a>与 <a href=\"https://github.com/vllm-project/vllm/blob/main/vllm/reasoning/minimax_m3_reasoning_parser.py\">vLLM reasoning parser</a>是适配的一部分。</span></span></span></p>\n\n\n<p>本地已完成 <strong>19 项 CPU 检查</strong>：五档 effort、缺省行为、角色顺序、图像/视频锚点、嵌套工具参数、None 过滤、推理与工具结果保留、孤立 tool 消息处理，以及四组官方 resize 规则。它们验证模板和纯函数，不代表模型能正确决定工具或完成任务。</p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "6. 社区源码和部署选择",
+      "html": "<h3>6.1 已获取的源码可以证明到哪一步</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-013.svg\" alt=\"适配成熟度要检查到完整模型包\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>项目</strong></th>\n<th><strong>本次取得的核心文件</strong></th>\n<th><strong>证据边界</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>SGLang</td>\n<td>minimax_m3.py、minimax_m3_vl.py、minimax_vl_common.py、dspark.py；QK/TopK 算子；cookbook</td>\n<td>主干、视觉和部分草稿基础路径可读；cookbook 明示支持 PR 尚未合入 main，编号 TBD</td>\n</tr>\n<tr>\n<td>vLLM</td>\n<td>nvidia/model.py、indexer_msa.py、sparse_attention_msa.py；config 与协议解析</td>\n<td>可确认 MSA 与 NVFP4 KV 路径；本次选定文件不足以证明 M3.1 草稿完整注册链路</td>\n</tr>\n<tr>\n<td>TokenSpeed</td>\n<td>runtime/models/minimax_m3.py、dspark.py、minimax_m3_dspark.py；模型 recipe</td>\n<td>明确注册 DSparkMiniMaxDraftModel；静态 vanilla Markov，不加载 confidence head</td>\n</tr>\n<tr>\n<td>MiniMax-AI/MSA</td>\n<td>main 的 fmha_sm100 算子适配文件；另取固定提交的 README、推理契约与三个 Python 接口</td>\n<td>main 与该提交目录布局不同；不把未取得的路径称作已验证源码</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>这些是<strong>选定源码快照</strong>，不是完整 Git clone。GitHub API、git 查询未成功取得 HEAD，所以 SGLang、vLLM、TokenSpeed 的链接指向 main，内容证据以本地清单中的获取时间、路径和 SHA-256 为准。MSA 配方指定版本为 <code>c8e1013a16a708d2a7656805d5fc26f2b87715d1</code>；该版本采用 <code>inference.msa_v1</code> 等包，不能把 main 的 <code>fmha_sm100</code> 路径直接替换进去。已取得的<a href=\"https://github.com/MiniMax-AI/MSA/blob/c8e1013a16a708d2a7656805d5fc26f2b87715d1/README.md\">固定提交 README</a>、推理文档和三个 Python 接口能核对部分接口契约；候选路径下载失败保留在其他 manifest，不将 404 推断为整个项目不支持。</p>\n\n\n<p>模型卡正文将 Transformers、KTransformers、Unsloth、ATOM 标为集成进行中；<code>library_name=transformers</code> 这一元数据不是 <code>AutoModel</code> 已可直接运行的证明。</p>\n\n\n<h3>6.2 不同硬件上“同一权重”的运行格式可能不同</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>部署路径</strong></th>\n<th><strong>配方中的关键约束</strong></th>\n<th><strong>验收重点</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>SGLang / Blackwell</td>\n<td>B200/B300/GB300；需支持 PR 和外部 MSA；测试提交已给出</td>\n<td>CUDA toolkit nvcc≥13.4；不能拿 PyTorch cu130 代替；检查 qmul4 路径</td>\n</tr>\n<tr>\n<td>SGLang / Hopper</td>\n<td>H200 等路径由配方单列；专家使用 Marlin W4A16</td>\n<td>配方当前不支持 Hopper DSpark；不能复制 Blackwell 命令</td>\n</tr>\n<tr>\n<td>SGLang / AMD gfx950</td>\n<td>官方 NVFP4 专家加载时可重定量化为 MXFP4；或独立 Quark-MXFP4 权重</td>\n<td>TP≤4；8 卡通常分两组服务再路由；不是原生 NVFP4 算子等价执行</td>\n</tr>\n<tr>\n<td>TokenSpeed / Blackwell</td>\n<td>自动识别 mxfp8_nvfp4；示例 TP4 / FP8 KV / DSPARK</td>\n<td>与 SGLang 的 NVFP4 KV 不同；模型、草稿与内核版本一起记录</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>依据：<a href=\"https://github.com/sgl-project/sglang/blob/main/docs/cookbook/autoregressive/MiniMax/MiniMax-M3.1.mdx\">SGLang M3.1 cookbook</a>、<a href=\"https://github.com/lightseekorg/tokenspeed/blob/main/docs/recipes/models.md#minimax-m3-1\">TokenSpeed 模型配方</a>。配方还提供可变 dev 镜像标签，不能把标签视作不可变镜像 digest，也不能把上游“validated”写成本次已测。</p>\n\n\n<p>SGLang 指出旧工具链可能回退到带额外 FP8 scratch buffer 的路径，应核对启动日志 <code>nvfp4_to_fp8 backend=qmul4</code>。MSA 算子支持精度、页表布局、query 数与 CUDA Graph 的契约；只通过模型权重加载还不足以说明整条加速链路正确。</p>\n\n\n<h3>6.3 可复现命令与验证顺序</h3>\n\n\n<p>以下是从 TokenSpeed 官方配方整理的 <strong>Blackwell 候选命令，未在本机执行</strong>。先用附件脚本下载并验证完整 checkpoint，再设定实际目录。引擎安装应固定自己验收过的版本或镜像 digest；本次没有查到可靠 HEAD，不在这里填造 commit。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-014.svg\" alt=\"从可追溯文件到可验收服务的执行路径\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>先去掉 speculative 参数建立目标模型 AR 基线，再依次验证图像/视频、DSpark 接受与回退、前缀缓存和 PD 传输；最后记录固定输入长度、输出长度、并发、精度、硬件与版本下的 TTFT、TPOT、吞吐、接受长度和显存。未通过前一步，不用单一 tokens/s 数值替代正确性检查。</p>\n\n\n<p>许可证也随权重改变部署条件：本次 LICENSE 为 <strong>MiniMax Community License</strong>。商业使用要求展示 “Built with MiniMax M3.1-Flash”；相关产品或服务年收入超过 2000 万美元时需要事先书面授权，其他商业使用要求一次性通知，另有禁止用途附录。它不是 MIT 许可证；这里只摘录影响部署的条件，具体以仓库 LICENSE 原文为准。</p>\n\n\n<p><a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/LICENSE\">完整许可证</a> · <a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/docs/FlagOS-Multi-Chip-Support-and-Downloads.md\">官方多芯片支持说明</a></p>",
+      "diagram": {
+        "title": "适配成熟度要检查到完整模型包（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "SGLang",
+            "detail": "SGLang",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "主干 + 视觉实现已取回MSA / QK-Norm 算子部署 cookbook 已取回",
+            "detail": "主干 + 视觉实现已取回MSA / QK-Norm 算子部署 cookbook 已取回",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "配方仍要求支持 PRPR 编号为 TBD不能等同主线已合入",
+            "detail": "配方仍要求支持 PRPR 编号为 TBD不能等同主线已合入",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "7. 官方评测应该怎样读",
+      "html": "<p>模型卡同时覆盖工具、软件工程、桌面操作、长上下文和视觉任务，结果并非每一项都领先。下图只保留本模型分数，不跨不同任务计算平均分或自行合成榜单。</p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-minimax-m31-flash/figures/figure-015.svg\" alt=\"原报告技术图示\">\n</div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>评测</strong></th>\n<th><strong>模型卡数值</strong></th>\n<th><strong>模型卡给出的关键设置</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>BankerToolBench</td>\n<td>76.2</td>\n<td>OpenCode 1.17.18；MiniMax-M2.7 judge</td>\n</tr>\n<tr>\n<td>DeepSWE v1.1</td>\n<td>73.7</td>\n<td>mini-SWE-agent 2.4.5；512K context</td>\n</tr>\n<tr>\n<td>Terminal Bench 4.0</td>\n<td>38.1</td>\n<td>Codex 0.149.1</td>\n</tr>\n<tr>\n<td>LOCA-Bench 256K</td>\n<td>60.3</td>\n<td>官方实现；256K 任务结果不能证明满 1M 的质量</td>\n</tr>\n<tr>\n<td>OSWorld 2.0</td>\n<td>61.7</td>\n<td>0808 Full release；模型卡披露不同来源口径</td>\n</tr>\n<tr>\n<td>BabyVision</td>\n<td>91.0</td>\n<td>with tools；不能当作纯视觉单轮能力</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>来源：<a href=\"https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/blob/5a8aff12cf2184ebc5dd807624029b76dfd3f053/README.md\">官方 README 的 Benchmarks / Evaluation Notes</a>。例如 DeepSWE 在模型卡对照表中低于 DeepSeek-V4.1-Flash-1017 的 77.0，Terminal Bench 4.0 也低于其 42.3；不能将“代际提升”改写成所有任务全面领先。表中不同 harness、上下文、judge 与工具设置必须随分数保留。本次未复跑这些任务，也没有把线上系统速度宣传当作本地单机结果。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "MSA：先构造索引分数，再把候选块交给主注意力",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "历史 K / KV",
+        "detail": "历史状态仍须按模型协议保存",
+        "column": 0,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n1",
+        "label": "MQA indexer",
+        "detail": "4 个索引头对历史内容打分",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "Top-16 × 128 块",
+        "detail": "按 GQA group 选择，名义 2048 token；边界与去重会改变实际数",
+        "column": 2,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n3",
+        "label": "Sparse 主 Attention",
+        "detail": "只访问选中合法块，不能从名义比例直接推出端到端加速",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "索引打分"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "块级选择"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "候选 KV读取"
+      }
+    ]
+  }
+}

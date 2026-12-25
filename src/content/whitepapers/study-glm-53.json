@@ -1,0 +1,265 @@
+{
+  "kind": "model-study",
+  "id": "study-glm-53",
+  "title": "GLM-5.3 Flagship 技术解读",
+  "summary": "78 层 DSA-MoE、MLA 与 IndexShare、MTP 和社区实现。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（GLM-5.3 License）",
+    "url": "https://huggingface.co/zai-org/GLM-5.3"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "GLM / 智谱",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "glm-53",
+    "GLM / 智谱",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "GLM-5.3 License",
+  "licenseUrl": "https://huggingface.co/zai-org/GLM-5.3",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "结论先行",
+      "html": "<ul>\n<li><strong>GLM-5.3 不是一次底座换代</strong>。官方模型卡明确说明，它与 GLM-5.2 使用相同 base model，能力增益来自规模化后训练，重点落在复杂编码、长程 Agent 任务、工具调用和网络安全。</li>\n<li>模型是<strong>纯文本稀疏 MoE</strong>，架构类型为 <code>glm_moe_dsa</code>：<strong>78 层</strong>、官方口径 <strong>744B 总参数 / 约 40B 激活参数</strong>、<strong>256 个路由专家 / token 激活 8 个</strong>、<strong>1 个共享专家</strong>、<strong>1M token 配置上限</strong>。</li>\n<li>注意力主干由 <strong>MLA + DSA</strong> 组成。DSA 的 lightning indexer 从长上下文里选择 <strong>top-2048</strong> 个位置；IndexShare 再让相邻层复用索引结果，避免每层重复做检索。</li>\n<li>官方公开了 FP8 与 BF16 两套检查点。FP8 有 <strong>141 个分片、703.74 GiB</strong>；BF16 有 <strong>282 个分片、1403.19 GiB</strong>。Hugging Face 的 safetensors 元数据统计为 <strong>753.33B 张量参数</strong>，与官方“744B”舍入口径不完全相同。</li>\n<li>许可证是专用的 <strong>GLM-5.3 License</strong>，不是 MIT。通常可以使用、修改、部署和商业化，但超大规模 MaaS 运营方存在额外安全审查条件。</li>\n<li>社区适配已覆盖 Transformers、SGLang、vLLM、TokenSpeed、KTransformers、Unsloth 与 Ascend 生态；其中 <strong>SGLang 的 GLM-5.3 专属配方最完整</strong>，Transformers 更适合作为参考实现与正确性基线。</li>\n</ul>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-001.svg\" alt=\"GLM-5.3 总体架构\"></p>"
+    },
+    {
+      "id": "chapter-02",
+      "title": "1. 先把模型边界说清楚",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>项目</strong></th>\n<th><strong>GLM-5.3</strong></th>\n<th><strong>GLM-5.3-Flash</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>本报告是否讨论</strong></td>\n<td>是，唯一主对象</td>\n<td>否，仅用于说明误识别来源</td>\n</tr>\n<tr>\n<td><strong>官方仓库</strong></td>\n<td><code>zai-org/GLM-5.3</code></td>\n<td>独立检查点，不与本报告混用</td>\n</tr>\n<tr>\n<td><strong>模型类型</strong></td>\n<td><code>glm_moe_dsa</code></td>\n<td>不能用来反推 GLM-5.3</td>\n</tr>\n<tr>\n<td><strong>输入模态</strong></td>\n<td>纯文本生成</td>\n<td>不作为本报告证据</td>\n</tr>\n<tr>\n<td><strong>GLM-5.3 中不存在的结构</strong></td>\n<td>视觉编码器、KDA、mHC</td>\n<td>上一版曾被错误带入</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>官方 <code>config.json</code> 指定的类是 <code>GlmMoeDsaForCausalLM</code>，<code>pipeline_tag</code> 是 <code>text-generation</code>。配置里没有视觉塔、图像 token 或视频处理组件。因此，GLM-5.3 的正确理解方式是：<strong>在 GLM-5.2 同一套 DSA-MoE 底座上继续做高强度后训练，而不是从 Flash 版本迁移出一个多模态架构。</strong></p>"
+    },
+    {
+      "id": "chapter-03",
+      "title": "2. 权重、参数与许可证",
+      "html": "<h3>2.1 两套官方检查点</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>精度</strong></th>\n<th><strong>Hugging Face 仓库</strong></th>\n<th><strong>固定 revision</strong></th>\n<th><strong>分片数</strong></th>\n<th><strong>权重文件总大小</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>FP8</strong></td>\n<td><a href=\"https://huggingface.co/zai-org/GLM-5.3\"><code>zai-org/GLM-5.3</code></a></td>\n<td><code>935644c05e76fc198714f4cca449fd8b970ff6d7</code></td>\n<td>141</td>\n<td>755,632,050,320 bytes / 703.74 GiB</td>\n</tr>\n<tr>\n<td><strong>BF16</strong></td>\n<td><a href=\"https://huggingface.co/zai-org/GLM-5.3-BF16\"><code>zai-org/GLM-5.3-BF16</code></a></td>\n<td><code>304b8051cfb2b260b61ce0cbe330e02a98e73639</code></td>\n<td>282</td>\n<td>1,506,667,387,408 bytes / 1403.19 GiB</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>FP8 检查点采用 E4M3、动态激活量化和 <code>128 × 128</code> 权重 block。并非所有张量都被转成 FP8：Hugging Face 元数据里仍有约 <strong>2.104B 个 BF16 参数</strong>和少量 FP32 参数，索引器归一化、路由器与部分敏感模块保留更高精度。</p>\n\n\n<h3>2.2 744B 与 753.33B 为什么同时出现</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>口径</strong></th>\n<th><strong>数值</strong></th>\n<th><strong>含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>官方模型规格</strong></td>\n<td>744B-A40B</td>\n<td>产品与论文中的舍入表达；约 40B 参数随 token 激活</td>\n</tr>\n<tr>\n<td><strong>Hugging Face safetensors inventory</strong></td>\n<td>753,329,940,480</td>\n<td>对检查点张量逐 dtype 计数，包含完整参数存量</td>\n</tr>\n<tr>\n<td><strong>FP8 张量</strong></td>\n<td>751,226,191,872</td>\n<td>FP8 检查点中的 E4M3 张量数量</td>\n</tr>\n<tr>\n<td><strong>BF16 张量</strong></td>\n<td>2,103,729,152</td>\n<td>FP8 检查点中保留 BF16 的张量数量</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>两套数字不是同一个统计问题：前者是架构规模的公开口径，后者是当前检查点的文件清点结果。工程容量规划应优先使用<strong>实际文件字节数</strong>；讨论模型定位时再使用 <strong>744B-A40B</strong>。</p>\n\n\n<h3>2.3 许可证边界</h3>\n\n\n<p>仓库标注 <code>license:other</code>，正文是 <strong>GLM-5.3 License</strong>。它授予使用、复制、修改、发布、分发、再许可、销售、运行、部署和微调等权利，但附带三类条件：</p>\n\n\n<ul>\n<li>分发副本或实质性部分时保留版权与许可声明，并遵守适用法律。</li>\n<li>如果被许可方或关联方经营 Model-as-a-Service，且任意连续 12 个月总收入超过 <strong>100 亿美元</strong>，商业使用前必须通过 Z.AI 的安全审查。</li>\n<li>软件与输出按“现状”提供，没有适销性、特定用途或不侵权保证。</li>\n</ul>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-002.svg\" alt=\"权重获取与验证流程\"></p>"
+    },
+    {
+      "id": "chapter-04",
+      "title": "3. 78 层 DSA-MoE 主干",
+      "html": "<p>GLM-5.3 的 base 配置与 GLM-5.2-FP8 基本一致。核心参数如下。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-003.svg\" alt=\"78 层计算排布\"></p>\n\n\n<p>每一层的宏观顺序仍是 RMSNorm、注意力、残差、FFN。真正决定长上下文效率的是 DSA：它不让 MLA 对所有历史 token 做完整注意力，而是先用索引器缩小候选集合。</p>",
+      "diagram": {
+        "title": "DSA：索引选择与 MLA 读取是两个状态和计算环节",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "历史 latent KV",
+            "detail": "MLA 压缩后的历史，不等于最终选中的位置",
+            "column": 0,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n1",
+            "label": "Indexer",
+            "detail": "为历史位置计算相关性分数",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Top-K 位置",
+            "detail": "索引结果可按配置跨层复用；不是缓存整体复用",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "Sparse MLA",
+            "detail": "只在候选位置计算主注意力",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "索引输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "选择位置"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "读取选中 latent"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "4. MLA、DSA 与 IndexShare",
+      "html": "<h3>4.1 MLA 先压缩表示</h3>\n\n\n<p>GLM-5.3 使用 Multi-head Latent Attention 的低秩投影：</p>\n\n\n<ul>\n<li>Q 侧先压到 <code>q_lora_rank = 2048</code>，再恢复到 64 个注意力头。</li>\n<li>KV 侧共享 <code>kv_lora_rank = 512</code> 的 latent 表示，降低 KV 缓存主体宽度。</li>\n<li>每个 Q/K head 由 <strong>192 维 NoPE 部分 + 64 维 RoPE 部分</strong>组成，V head 为 256 维。</li>\n</ul>\n\n\n<p>MLA 解决“每个 token 要缓存多少状态”的问题；DSA 解决“当前查询需要读多少历史位置”的问题。二者相乘，才构成 1M 上下文下可落地的稀疏注意力路径。</p>\n\n\n<h3>4.2 DSA 再挑出 top-2048</h3>\n\n\n<p>DSA indexer 使用 <strong>32 个索引头、每头 128 维</strong>。它对查询与索引键缓存做轻量打分，再选出 <code>index_topk = 2048</code> 个历史位置。主 MLA 只 gather 这些位置对应的 KV 并计算精确注意力。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-004.svg\" alt=\"MLA 与 DSA 数据流\"></p>\n\n\n<p>这种设计把完整注意力的“全历史扫描”改成“轻量索引 + 稀疏精算”。但要注意两点：</p>\n\n\n<ul>\n<li>top-2048 是配置常量，不代表注意力成本与上下文长度完全无关；索引器本身、缓存读写和并行通信仍有成本。</li>\n<li>1M 是模型配置上限。是否能跑满取决于显存、KV cache dtype、并行切分、chunked prefill 和请求并发。</li>\n</ul>\n\n\n<h3>4.3 IndexShare 降低重复索引</h3>\n\n\n<p>配置中的 <code>indexer_types</code> 不是每层都建一个独立索引器：L0–L2 为 <code>full</code>，L3–L5 复用 L2；从 L6 开始，基本遵循 <strong>1 个 full + 3 个 shared</strong> 的四层节奏。shared 层直接消费前一个 full indexer 生成的 top-k indices。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-005.svg\" alt=\"IndexShare 跨层复用流程\"></p>\n\n\n<p>Transformers 的 GLM-MoE-DSA 文档将这一机制称为 <strong>IndexShare</strong>，并引用其在 1M 上下文下把 indexer 的逐 token FLOPs 降低约 <strong>2.9 倍</strong>的结果。这个数字来自模型/实现文档，应理解为特定计算口径下的机制收益，不是端到端吞吐保证。<a href=\"https://huggingface.co/docs/transformers/main/model_doc/glm_moe_dsa\">Transformers 文档</a></p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "5. 稀疏 MoE 与 MTP",
+      "html": "<h3>5.1 每个 token 的专家路径</h3>\n\n\n<p>路由器使用 sigmoid 打分、<code>noaux_tc</code> top-k 方法，并对 top-k 概率归一化；路由结果乘以 <code>routed_scaling_factor = 2.5</code>。每个 token 进入 8 个路由专家，同时经过 1 个共享专家，再把输出加权合并。</p>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-006.svg\" alt=\"稀疏 MoE 路由\"></p>\n\n\n<p>“约 40B 激活参数”不等于推理只需要存 40B 参数。所有 256 个专家仍要常驻或被分片放置，top-8 只减少单 token 的计算量；权重存储、跨卡 All-to-All、专家负载均衡仍是部署瓶颈。</p>\n\n\n<h3>5.2 一层 MTP 用于推测解码</h3>\n\n\n<p>检查点带 <code>num_nextn_predict_layers = 1</code>，可以把 NextN/MTP 层作为 EAGLE 风格 draft model：先草拟多个 token，再由主模型一次验证。配置还设置 <code>index_share_for_mtp_iteration = true</code>，允许 draft 迭代复用 DSA top-k。</p>\n\n\n<p>这里存在明确的框架差异：</p>\n\n\n<ul>\n<li>Transformers 文档写明，其 <code>GlmMoeDsaForCausalLM</code> <strong>暂不包含 MTP 层</strong>。用它做功能验证没问题，但不能据此评价 MTP 的真实延迟收益。</li>\n<li>SGLang 已提供 EAGLE MTP 参数，低延迟示例是 <code>steps=5 / topk=1 / draft_tokens=6</code>，均衡示例是 <code>1 / 1 / 2</code>。IndexShare 的 draft 复用仅在 <code>speculative-eagle-topk=1</code> 时生效。</li>\n<li>MTP 是否有收益取决于 acceptance length。草拟过长而接受率低，会把省下的 decode 步数变成额外验证工作。</li>\n</ul>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Top-8 Experts",
+            "detail": "out of 256",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Router",
+            "detail": "sigmoid Â· noaux_tc",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "Token hidden",
+            "detail": "6144 dim",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "Weighted Sum",
+            "detail": "scale = 2.5",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "Shared Expert",
+            "detail": "always on Ã1",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "6. GLM-5.3 真正升级了什么",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-007.svg\" alt=\"从 GLM-5.2 到 GLM-5.3\"></p>\n\n\n<p>从配置和官方声明看，GLM-5.3 的技术重点不是发明新的注意力层，而是把同一底座训练成更稳定的工程 Agent。主要变化集中在四类行为：</p>\n\n\n<ul>\n<li><strong>复杂编码</strong>：从单文件补全推进到终端任务、仓库级修改、长时间调试与代码验证。</li>\n<li><strong>长程任务</strong>：允许模型在更长 action horizon 内维护状态、修正计划并持续使用工具。</li>\n<li><strong>工具调用</strong>：思考内容与结构化 tool call 协同，面向 Claude Code 一类 Agent harness 做适配。</li>\n<li><strong>网络安全</strong>：漏洞发现、利用链推进等能力增长显著，同时也提高了发布与部署的安全治理要求。</li>\n</ul>\n\n\n<h3>6.1 官方自报基准</h3>\n\n\n<p>以下仅选择能看出 GLM-5.2 → GLM-5.3 变化的项目。数据来自<a href=\"https://huggingface.co/zai-org/GLM-5.3\">官方模型卡</a>，不是本报告独立复测。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>Benchmark</strong></th>\n<th><strong>GLM-5.2</strong></th>\n<th><strong>GLM-5.3</strong></th>\n<th><strong>变化</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>Terminal Bench 2.1</strong></td>\n<td>81.0</td>\n<td>88.2</td>\n<td>+7.2</td>\n</tr>\n<tr>\n<td><strong>Terminal Bench 3.0</strong></td>\n<td>4.6</td>\n<td>28.3</td>\n<td>+23.7</td>\n</tr>\n<tr>\n<td><strong>DeepSWE v1.1</strong></td>\n<td>46.2</td>\n<td>66.9</td>\n<td>+20.7</td>\n</tr>\n<tr>\n<td><strong>SWE-Marathon v1.1</strong></td>\n<td>19.4</td>\n<td>42.5</td>\n<td>+23.1</td>\n</tr>\n<tr>\n<td><strong>PostTrainBench</strong></td>\n<td>31.7</td>\n<td>39.8</td>\n<td>+8.1</td>\n</tr>\n<tr>\n<td><strong>CyberGym</strong></td>\n<td>77.2</td>\n<td>84.5</td>\n<td>+7.3</td>\n</tr>\n<tr>\n<td><strong>ExploitBench</strong></td>\n<td>24.4</td>\n<td>54.4</td>\n<td>+30.0</td>\n</tr>\n<tr>\n<td><strong>Toolathlon Verified</strong></td>\n<td>59.9</td>\n<td>73.0</td>\n<td>+13.1</td>\n</tr>\n<tr>\n<td><strong>AutomationBench v1.0.6</strong></td>\n<td>26.2</td>\n<td>48.2</td>\n<td>+22.0</td>\n</tr>\n<tr>\n<td><strong>Agents' Last Exam</strong></td>\n<td>23.8</td>\n<td>28.5</td>\n<td>+4.7</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>不少成绩使用 Claude Code 2.1.207、<code>reasoning_effort=max</code>、400K/1M context、64K–128K 输出与数小时 timeout；CyberGym 还是 1,507 个任务的单次 Pass@1。模型能力、harness、上下文预算、工具权限和超时策略共同决定结果，不能把表格直接换算成本地服务的默认表现。</p>"
+    },
+    {
+      "id": "chapter-08",
+      "title": "7. 社区适配源码怎么落地",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-53/figures/figure-008.svg\" alt=\"GLM-5.3 社区适配栈\"></p>\n\n\n<p>本报告按 2026-08-29 的仓库状态固定了源码快照与 commit。适配层级并不相同：有的是参考实现，有的是生产推理后端，还有的只是基于相同底座的迁移入口。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>项目</strong></th>\n<th><strong>固定 commit</strong></th>\n<th><strong>GLM-5.3 适配方式</strong></th>\n<th><strong>建议定位</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>Transformers</strong></td>\n<td><code>42ca97014c85d71a88ad60d55f08cb9fb4d26e2c</code></td>\n<td>原生 <code>GlmMoeDsaConfig</code> / <code>GlmMoeDsaForCausalLM</code>、DSA 与 IndexShare；不含 MTP 层</td>\n<td>配置解析、正确性与二次开发基线</td>\n</tr>\n<tr>\n<td><strong>SGLang</strong></td>\n<td><code>a328c19c81894b2093211bc089215048faa4320a</code></td>\n<td><code>DeepseekV2ForCausalLM</code> 路径适配 DSA，提供 GLM-5.3 cookbook、MTP/EAGLE、PD 分离、HiCache</td>\n<td>当前最完整的 GPU 服务方案</td>\n</tr>\n<tr>\n<td><strong>vLLM</strong></td>\n<td><code>cacc429f62c3738c9c95093e9bd410e96103221a</code></td>\n<td>复用 DeepSeek-V3.2 DSA 路径；检测 <code>model_type == glm_moe_dsa</code> 并进入 GLM 专项逻辑</td>\n<td>高吞吐服务与现有 vLLM 栈集成</td>\n</tr>\n<tr>\n<td><strong>TokenSpeed</strong></td>\n<td><code>c006baf2dc07337a572794eed2c71c5d0e5143ee</code></td>\n<td>官方模型卡列出专属 recipe</td>\n<td>性能探索；先按固定版本回归</td>\n</tr>\n<tr>\n<td><strong>KTransformers</strong></td>\n<td><code>948129159aa750075a0264aca16dba061cc6e6ae</code></td>\n<td>官方模型卡仍指向 GLM-5.2 教程，利用基座相同迁移</td>\n<td>异构/低成本实验，不能视作 5.3 专属验证</td>\n</tr>\n<tr>\n<td><strong>GLM-5 官方示例</strong></td>\n<td><code>414ad9eb891b05b5d7d51d573939bfe9ce538223</code></td>\n<td>汇总 SGLang、vLLM、Transformers 与 Ascend 入口</td>\n<td>官方接入索引</td>\n</tr>\n</tbody>\n</table>\n\n\n<h3>7.1 SGLang：生产能力覆盖最完整</h3>\n\n\n<p><span>SGLang GLM-5.3 cookbook</span>给出的默认 DSA 组合是：</p>\n\n\n<ul>\n<li>prefill 使用 <code>flashmla_sparse</code>，decode 使用 <code>fa3</code>，indexer top-k 使用 <code>sgl-kernel</code>。</li>\n<li>Blackwell 默认选择 FP8 KV cache；Hopper 默认 BF16 KV cache。H200 也可显式启用原生 FP8 sparse prefill/decode 路径。</li>\n<li>支持 EAGLE MTP、Prefill/Decode disaggregation、HiCache、chunked prefill 和 context parallel。</li>\n<li>reasoning parser 用 <code>glm45</code>，tool-call parser 用 <code>glm47</code>；多轮对话应传 <code>clear_thinking=true</code>。</li>\n<li>AMD MI300X/MI325X/MI355X 有 TileLang 配方，但当前文档对 gfx950 的 MTP 仍标为未充分验证。</li>\n</ul>\n\n\n<h3>7.2 vLLM：复用成熟 DSA 路径</h3>\n\n\n<p><a href=\"https://recipes.vllm.ai/zai-org/GLM-5.3\">vLLM GLM-5.3 recipe</a>把模型接入 DeepSeek-V3.2 的 sparse attention 基础设施。源码里能看到 <code>glm_moe_dsa</code> 分支、indexer cache、跨层 top-k buffer 与 GLM-5.2 low-latency GEMM 逻辑。优点是能复用现有 vLLM 运维体系；风险是 DSA 后端、CUDA Graph、并行配置和硬件组合仍需用固定 commit 做回归，不能只看“模型可加载”。</p>\n\n\n<h3>7.3 Transformers：参考实现不等于服务实现</h3>\n\n\n<p><a href=\"https://huggingface.co/docs/transformers/main/model_doc/glm_moe_dsa\">Transformers GLM-MoE-DSA 文档</a>已经覆盖 DSA indexer、IndexShare 与缓存策略。它适合验证 logits、chat template 和权重转换；但官方文档明确说明没有 MTP 层，也没有代替 SGLang/vLLM 做大规模 MoE 调度优化。</p>"
+    },
+    {
+      "id": "chapter-09",
+      "title": "8. 部署建议",
+      "html": "<h3>8.1 精度与硬件</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>场景</strong></th>\n<th><strong>建议</strong></th>\n<th><strong>理由</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>常规 GPU 部署</strong></td>\n<td>优先 FP8</td>\n<td>703.74 GiB 已很大，BF16 权重体积接近翻倍</td>\n</tr>\n<tr>\n<td><strong>8×H200 / 8×B200 / GB300</strong></td>\n<td>以 SGLang FP8 recipe 为起点</td>\n<td>官方 cookbook 已给出 DSA、KV dtype 与 TP 配置</td>\n</tr>\n<tr>\n<td><strong>8×B300</strong></td>\n<td>可评估 BF16 TP8</td>\n<td>SGLang cookbook 给出单机 BF16 方案，仍需预留 KV 与运行时空间</td>\n</tr>\n<tr>\n<td><strong>H200/B200 跑 BF16</strong></td>\n<td>使用多机</td>\n<td>单机难同时容纳约 1.5 TB 权重与 KV cache</td>\n</tr>\n<tr>\n<td><strong>AMD</strong></td>\n<td>FP8 + TileLang DSA</td>\n<td>MTP 在部分 gfx950 组合上仍未充分验证</td>\n</tr>\n<tr>\n<td><strong>异构/低成本</strong></td>\n<td>KTransformers 作为实验入口</td>\n<td>当前引用的是 5.2 教程，需自行验证 GLM-5.3</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>原始文件大小只是下限。实际显存还要容纳量化 scale、expert 并行通信 buffer、CUDA Graph、KV cache、DSA index cache、MTP draft 状态和并发请求。因此“FP8 约 704 GiB”不能简单除以卡数后直接等于可部署。</p>\n\n\n<h3>8.2 API 与对话参数</h3>"
+    },
+    {
+      "id": "chapter-10",
+      "title": "9. 风险与验证清单",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>风险</strong></th>\n<th><strong>容易误判的点</strong></th>\n<th><strong>验证方式</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><strong>模型身份</strong></td>\n<td>把 GLM-5.3-Flash 的视觉/KDA/mHC 结构写入本模型</td>\n<td>检查 repo id、<code>model_type</code> 与 <code>architectures</code></td>\n</tr>\n<tr>\n<td><strong>权重完整性</strong></td>\n<td>Git clone 后看到 141 个文件，就以为已取得 704 GiB</td>\n<td>查看文件是否为 135-byte Git LFS pointer；按 manifest 校验 size/SHA</td>\n</tr>\n<tr>\n<td><strong>参数口径</strong></td>\n<td>用 744B 估算磁盘或显存</td>\n<td>容量规划使用实际分片字节数</td>\n</tr>\n<tr>\n<td><strong>1M 上下文</strong></td>\n<td>认为所有框架和并发都能直接跑满</td>\n<td>压测 prefill、KV cache、index cache 与通信开销</td>\n</tr>\n<tr>\n<td><strong>MTP</strong></td>\n<td>看到 checkpoint 有 NextN 层，就认为所有框架都能启用</td>\n<td>核对框架实现；统计 acceptance length 和端到端 TPOT</td>\n</tr>\n<tr>\n<td><strong>框架支持</strong></td>\n<td>“能加载”被等同于生产稳定</td>\n<td>固定 commit，覆盖长上下文、工具调用、TP/EP、CUDA Graph 与故障恢复</td>\n</tr>\n<tr>\n<td><strong>基准成绩</strong></td>\n<td>忽略 Claude Code harness、超时和上下文预算</td>\n<td>用自身工具链、权限和 timeout 独立复测</td>\n</tr>\n<tr>\n<td><strong>许可证</strong></td>\n<td>当成 MIT 或无条件商业许可</td>\n<td>保留 LICENSE，MaaS 场景做法务审查</td>\n</tr>\n<tr>\n<td><strong>安全能力</strong></td>\n<td>只看到 Cyber 能力增长，不做权限控制</td>\n<td>沙箱、网络白名单、最小工具权限、审计日志与高风险操作审批</td>\n</tr>\n</tbody>\n</table>"
+    },
+    {
+      "id": "chapter-12",
+      "title": "参考资料",
+      "html": "<ul>\n<li><a href=\"https://huggingface.co/zai-org/GLM-5.3\">GLM-5.3 官方 Hugging Face 仓库</a></li>\n<li><a href=\"https://huggingface.co/zai-org/GLM-5.3-BF16\">GLM-5.3-BF16 官方 Hugging Face 仓库</a></li>\n<li><span>Z.AI：GLM-5.3 发布说明</span></li>\n<li><a href=\"https://arxiv.org/abs/2602.15763\">GLM-5 技术报告：From Vibe Coding to Agentic Engineering</a></li>\n<li><a href=\"https://huggingface.co/docs/transformers/main/model_doc/glm_moe_dsa\">Transformers：GLM-MoE-DSA 文档</a></li>\n<li><span>SGLang：GLM-5.3 Cookbook</span></li>\n<li><a href=\"https://recipes.vllm.ai/zai-org/GLM-5.3\">vLLM：GLM-5.3 Recipe</a></li>\n<li><span>TokenSpeed：GLM-5.3 Recipe</span></li>\n<li><a href=\"https://github.com/kvcache-ai/ktransformers/blob/main/doc/en/kt-kernel/GLM-5.2-Tutorial.md\">KTransformers：GLM-5.2 Tutorial</a></li>\n</ul>"
+    }
+  ],
+  "diagram": {
+    "title": "DSA：索引选择与 MLA 读取是两个状态和计算环节",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "历史 latent KV",
+        "detail": "MLA 压缩后的历史，不等于最终选中的位置",
+        "column": 0,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n1",
+        "label": "Indexer",
+        "detail": "为历史位置计算相关性分数",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "Top-K 位置",
+        "detail": "索引结果可按配置跨层复用；不是缓存整体复用",
+        "column": 2,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n3",
+        "label": "Sparse MLA",
+        "detail": "只在候选位置计算主注意力",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "索引输入"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "选择位置"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "读取选中 latent"
+      }
+    ]
+  }
+}

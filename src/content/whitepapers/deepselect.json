@@ -1,0 +1,217 @@
+{
+  "kind": "component-study",
+  "id": "deepselect",
+  "title": "DeepSelect 技术白皮书 · 公开源码研读",
+  "summary": "索引选择和采样 Top-K 的 Scan、Filter、Compact 算法与正确性及性能边界。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/DeepSelect 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/DeepSelect 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/DeepSelect/tree/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "稀疏检索 / Top-K",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "DeepSelect",
+    "稀疏检索 / Top-K",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/DeepSelect/blob/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "algorithm",
+      "title": "Top-K 算法为什么不需要每次全排序",
+      "html": "<p>DSA indexer 需要在长历史中选候选；采样器也可能在词表中选 Top-K。DeepSelect 不求整个输入的完整排序，而是维护当前阈值 T，并反复扫描输入块；只有分数超过阈值的元素才加入候选缓冲。缓冲足够大或扫描结束时，用 radix-select 精简为 K 元素并更新阈值。</p>\n<p>阈值单调提高，后续大量不可能进入 Top-K 的元素无需进行昂贵的候选处理。实际吞吐仍取决于形状、dtype、K 及设备。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18/docs/DeepSelect-deep-dive.zh.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "DeepSelect Scan → Filter → Compact：候选逐轮收缩",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "输入分数行",
+            "detail": "DSA 历史分数或词表 logits",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Scan 一块",
+            "detail": "按置换顺序扫描输入块",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Filter",
+            "detail": "只把仍可能进入 Top-K 的候选加入缓冲",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Compact",
+            "detail": "radix-select 收缩为 K 个，更新阈值 T",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "块级读取"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "按阈值筛选"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "候选压缩"
+          }
+        ]
+      }
+    },
+    {
+      "id": "example",
+      "title": "一个 8 元素教学算例：K=3 与阈值更新",
+      "html": "<p>示意输入 [2,9,1,7 | 4,8,3,6]，只为解释算法。第一块压缩得 [9,7,2]，T=2；第二块的 4、8、3、6 均有可能进入候选集。最终精简为 [9,8,7]，T=7。完整排序并非必要，但候选集合、并列规则和有效行边界必须正确。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18/docs/DeepSelect-deep-dive.zh.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "K=3 教学算例，非 GPU 实测",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "块一：2,9,1,7",
+            "detail": "候选 9,7,2；阈值 T=2",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "块二：4,8,3,6",
+            "detail": "根据 T 选候选",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Compact",
+            "detail": "从候选池取最大的三个",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "输出 9,8,7",
+            "detail": "T=7；原始对应位置保留",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "扫描第一块"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "阈值筛选"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "最终精简"
+          }
+        ]
+      }
+    },
+    {
+      "id": "boundaries",
+      "title": "变长行、NaN 与硬件性能不能混在一起",
+      "html": "<p>上游对支持范围有明确约束：主要优化的小 K（上限 4096）路径，输入 dtype、row stride 与连续布局须符合要求。end 为每行独占上界，短行存在 padding；NaN 行为及 CUDA 短行的检查边界也应核对。官方 2～20 倍是特定 Top-K 算子比较，不能直接推断模型 TTFT/TPOT。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18/README.md\">固定版本官方原文</a>。</p>"
+    },
+    {
+      "id": "official-4",
+      "title": "官方原文 · DeepSelect 算法设计深读（中文）",
+      "html": "<aside><p>官方开源技术文章原文，MIT 许可。本在线排版保留原文正文和固定来源，图片改为上游固定来源链接；前面的中文机制手册为本站个人解读，而非上游新发布的白皮书。</p></aside>\n<p>出处：<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/bfa4507d935f17ebfc3d0f00ff7d3c9a4d0e5c18/docs/DeepSelect-deep-dive.zh.md\">官方原始技术文章</a>。</p>\n<h2>算法设计背景</h2>\n\n\n<p>在 DeepSeek Sparse Attention（DSA）中，需要使用 TopK 算子从大量 context token 中选出最相关的位置。在采样阶段，也需要使用 TopK 从较大的词表中选出候选 token。为了提升模型推理的端到端性能，我们设计了一种新的 TopK 算法。</p>\n\n\n<h2>算法</h2>\n\n\n<p>下面的伪代码描述了算法的核心流程。实际实现还需要针对具体硬件进行优化。</p>\n\n\n<p>算法维护一个初值为 $<code>-\\infty</code>$ 的 top-$<code>k</code>$ 阈值 $<code>T</code>$，并循环执行三个简单步骤：</p>\n\n\n<ol>\n<li><strong>扫描（Scan）</strong>：按照随机顺序，每次扫描一个输入序列中大小为 $<code>B</code>$ 的块。</li>\n<li><strong>筛选（Filter）</strong>：根据当前的 top-$<code>k</code>$ 阈值 $<code>T</code>$ 进行筛选，只将仍有可能进入 top-$<code>k</code>$ 的元素（即大于 $<code>T</code>$ 的元素）加入 <code>topk_candidate</code>。</li>\n<li><strong>压缩（Compact）</strong>：当候选缓冲区变大或算法结束时，在 shared memory 中执行基于 radix-select 的 TopK（或其他 TopK 算法），将其重新精简到 $<code>k</code>$ 个元素，并将 $<code>T</code>$ 更新为其中最小元素的值。</li>\n</ol>\n\n\n<p>下方伪代码中，$<code>B</code>$ 表示输入块大小，$<code>B_2</code>$ 用于控制 <code>topk_candidate</code> 触发压缩时的大小。对于 $<code>k=512</code>$，一组较为合理的参数配置是 $<code>B=B_2=1024</code>$。</p>\n\n\n<pre><code class=\"language-text\">DeepSelectTopk(x[0:N), k, B, B2):\n    require 1 &lt;= k &lt;= N and B &gt;= 1 and B2 &gt;= 1\n\n    topk_candidate = []                     # shared memory\n    topk_threshold = -inf                   # current top-k threshold\n    p = random_permutation(ceil_div(N, B))  # independent of x\n\n    for block in p:\n        lo, hi = block * B, min((block + 1) * B, N)\n\n        # Keep only elements that may still enter the top-k.\n        for j in range(lo, hi):\n            if x[j] &gt; topk_threshold:\n                topk_candidate.append((x[j], j))\n\n        # Periodically compact the candidate buffer.\n        if len(topk_candidate) &gt;= k + B2:\n            topk_candidate = RadixSelectTopK(topk_candidate, k)\n            topk_threshold = min(v for v, _ in topk_candidate)\n\n    return RadixSelectTopK(topk_candidate, k)\n</code></pre>\n\n\n<p>初始时，阈值为 <code>-inf</code>，因此在第一次压缩之前，所有元素都会被接受。此后，<code>topk_threshold</code> 表示当前第 $<code>k</code>$ 大元素的值。随着不断扫描，<code>topk_threshold</code> 只会单调增大。因此大体上来说，后续元素通过阈值筛选的概率会逐渐降低，候选缓冲区的增长速度也会越来越慢。</p>\n\n\n<p>为了避免极端输入下的性能退化，块处理顺序必须是随机的。我们在下方也补充了在随机块顺序下的性能保证。</p>\n\n\n<p>Notes:</p>\n\n\n<ul>\n<li>任意时候，我们都有：<code>len(topk_candidate) &lt;= k + B2 + B</code>。</li>\n<li>$<code>x</code>$ 中的每个元素都恰好读取一次，并且以大小为 $<code>B</code>$ 的连续块进行访问。</li>\n<li>除去随机排列，算法所需要的额外空间为 $<code>O(k+B+B_2)</code>$，因此可以存放在容量更小但速度更快的存储空间（例如 shared memory）中。</li>\n</ul>\n\n\n<h2>RadixSelectTopK 总处理元素数的期望上界</h2>\n\n\n<p>固定输入，下方分析中的随机性仅来自一个与输入独立的均匀随机块排列。</p>\n\n\n<p>在证明中，不妨设所有元素互不相同（存在相同元素时，算法不会产生性能下降，这里不仔细讨论）。</p>\n\n\n<p>令 $<code>\\mathcal B_i</code>$ 表示随机处理顺序中的第 $<code>i</code>$ 个块，$<code>C_i</code>$ 表示开始处理 $<code>\\mathcal B_i</code>$ 时的 <code>topk_candidate</code>，$<code>A_i</code>$ 表示处理 $<code>\\mathcal B_i</code>$ 时加入候选缓冲区的元素数量，$<code>W</code>$ 表示所有 <code>TopK</code> 调用的输入长度之和，包括最后一次调用。定义</p>\n\n\n<p>$$\nm=\\left\\lceil \\frac NB\\right\\rceil,\\qquad\nL=k+B+B_2,\\qquad\nH_m=\\sum_{i=1}^m\\frac1i.\n$$</p>\n\n\n<p>由于 $<code>|C_i|&lt;k+B_2</code>$，并且此前已经处理但不在 $<code>C_i</code>$ 中的所有元素都不大于当前阈值，因此，从 $<code>\\mathcal B_i</code>$ 中加入 <code>topk_candidate</code> 的任意元素，在前 $<code>i</code>$ 个已处理块中的排名至多为 $<code>|C_i|+|\\mathcal B_i|\\le |C_i|+B&lt;L</code>$。</p>\n\n\n<p>现在考虑前 $<code>i</code>$ 个已处理块构成的集合 $<code>U_i=\\{\\mathcal B_1,\\ldots,\\mathcal B_i\\}</code>$。</p>\n\n\n<p>在给定 $<code>U_i</code>$ 的条件下，$<code>\\mathcal B_i</code>$ 在 $<code>U_i</code>$ 中的 $<code>i</code>$ 个块之间是均匀分布。令 $<code>T_i</code>$ 表示 $<code>U_i</code>$ 中所有元素里的前 $<code>L</code>$ 大元素；若元素总数不足 $<code>L</code>$，则取全部元素。根据上面的界，所有被加入的元素都属于 $<code>T_i</code>$，因此</p>\n\n\n<pre><code class=\"language-math\">\\mathbb E[A_i\\mid U_i]\n\\le \\frac1i\\sum_{b\\in U_i}|b\\cap T_i|\n= \\frac{|T_i|}{i}\n\\le \\frac Li.\n</code></pre>\n\n\n<p>于是，令 $<code>A=\\sum_i A_i</code>$，根据期望的线性性，我们可以得出 $<code>\\mathbb E[A]\\le LH_m</code>$。</p>\n\n\n<p>令 $<code>R</code>$ 表示循环内部调用 <code>TopK</code> 的次数。每次这样的调用至少会删除 $<code>B_2</code>$ 个元素，因此 $<code>RB_2\\le A</code>$。</p>\n\n\n<p>每个被加入的元素都会被处理一次，而每次循环内部 <code>TopK</code> 保留下来的 $<code>k</code>$ 个元素之后还会再被处理一次。因此 $<code>W=A+kR</code>$。</p>\n\n\n<p>从而得到</p>\n\n\n<pre><code class=\"language-math\">\\boxed{\n\\mathbb E[W]\n\\le \\left(1+\\frac{k}{B_2}\\right)LH_m\n= \\left(1+\\frac{k}{B_2}\\right)L\\bigl(\\ln m+O(1)\\bigr).\n}\n</code></pre>\n\n\n<h2>性能综述</h2>\n\n\n<p>该算法对输入中的每个元素只从全局内存读取一次，并以连续块的方式进行访问；后续计算主要在大小为 $<code>O(k+B+B_2)</code>$ 的候选集合上完成。随机块顺序下，所有 TopK 调用处理的元素总数期望为</p>\n\n\n<p>$$\nO\\left(\\left(1+\\frac{k}{B_2}\\right)(k+B+B_2)\\log\\frac NB\\right).\n$$</p>\n\n\n<p>当 $<code>B,B_2=\\Theta(k)</code>$ 时，TopK 部分的额外计算量为 $<code>O(k\\log(N/k))</code>$，远小于输入规模 $<code>N</code>$。经过针对硬件的细致优化后，该算法在 DSA 场景下相较于 <code>torch.topk</code> 可以实现显著加速。</p>\n\n\n<h2>实现</h2>\n\n\n<p>我们使用 CUDA C++ 实现这个 DeepSelect kernel，并大量应用底层 PTX 优化技巧与位运算技巧减少常数、降低耗时、提高显卡的带宽使用率。</p>\n\n\n<p>正常来说，在筛选（Filter）那一步中，每个 CUDA 线程需要扫描两遍输入：第一遍统计出每个线程读到的数字中有多少个大于阈值的元素，以此得知每个线程应该把结果写入到 <code>topk_candidate</code> 数组中的哪个地方；第二遍再次扫描每个元素，并将大于阈值的元素放置在<code>topk_candidate</code> 中的正确位置。此处哪怕使用了 shared memory 避免反复读取显存，其 CUDA Core 操作的开销也会限制整个算子的性能。为此，我们在第一遍扫描中统计大于阈值的元素的数量的同时，会生成一个 <code>uint32_t</code> 格式的 mask，其第 <code>i</code> 个 bit 记录了第 <code>i</code> 个元素是否大于阈值。在后续放置元素时，我们可以使用 <a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L1466\"><code>__ffs(mask)</code></a> 来获取 <code>mask</code> 中最低的 1 的下标，然后用 <code>mask &amp;= mask - 1u</code> 消去最低的 1，以此快速找到所有大于阈值的元素。此外，我们使用 <code>set.s32.bf16x2</code>、<code>prmt.b32</code>、<code>dp4a.s32.s32</code> 等底层 PTX 指令以加速 <a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L1431\"><code>mask</code></a> 生成。</p>\n\n\n<p>此外，该算子中的比较指令和位运算指令数量极多。根据我们的观察，此类指令会和整数加法指令抢占部分硬件资源，造成算子性能下降。哪怕将整数加法换成与比较、位运算指令没有冲突的整数乘加（<code>mad</code>）指令，其吞吐也只有浮点乘加的一半，成为性能瓶颈。观察到，当 <code>x</code> 和 <code>y</code> 满足 <code>0 &lt;= x, y &lt;= 2^22</code> 时，<code>x+y = __float_as_uint(__uint_as_float(x) + __uint_as_float(y))</code>，也即，两个不超过 $<code>2^{22}</code>$ 的正整数的加法结果，与将其二进制表示视作 <code>float32</code>（此时二者应为 denormal number）然后做浮点加法的结果是一致的。因此我们可以<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L1051\">使用浮点加法来替换部分整数加法</a>，以提高吞吐。</p>\n\n\n<p>除了上述两点之外，我们还使用底层 PTX 指令与位运算操作加速了其它操作，包括<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L1478\">warp 级前缀和</a>、<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L955\">字节提取</a>、<a href=\"https://github.com/deepseek-ai/DeepSelect/blob/8e70df71d2a4b0c969ef96dc3b8998efa09a3315/csrc/cuda_kernels/common_parts.cuh#L940\">直方图构建</a>等，详见代码。</p>\n\n\n<p>对于 batch size 较小的场景（或者 wave quantization 效应下最后一个 wave 中活跃 SM 数量较少的场景），我们使用 Threadblock Cluster 将一个序列的计算切分至多个 Stream Multiprocessor (SM) 上。具体来说，每条序列会被切成若干份，每份首先经由一个 CTA (CUDA Threadblock) 求出这一份中 top-k 大的元素。紧接着，每个 CTA 会将这 top-k 个元素发送至其所在的 Threadblock Cluster 的 CTA0，再由 CTA0 取出这些元素中的前 k 大元素。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "DeepSelect Scan → Filter → Compact：候选逐轮收缩",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "输入分数行",
+        "detail": "DSA 历史分数或词表 logits",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "Scan 一块",
+        "detail": "按置换顺序扫描输入块",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "Filter",
+        "detail": "只把仍可能进入 Top-K 的候选加入缓冲",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "Compact",
+        "detail": "radix-select 收缩为 K 个，更新阈值 T",
+        "column": 3,
+        "row": 0,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "块级读取"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "按阈值筛选"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "候选压缩"
+      }
+    ]
+  }
+}

@@ -1,0 +1,258 @@
+{
+  "kind": "component-study",
+  "id": "tilekernels",
+  "title": "TileKernels 技术白皮书 · 公开源码研读",
+  "summary": "拆解 TileLang 上实现的路由、量化、Engram 与 mHC，明确 GPU/NPU 后端选择。",
+  "institution": "个人技术研读 · 基于 deepseek-ai/TileKernels 官方公开文档（非官方出版）",
+  "source": {
+    "title": "deepseek-ai/TileKernels 固定公开源码与官方文档",
+    "url": "https://github.com/deepseek-ai/TileKernels/tree/66258df6175d2f630ffecb04c5ab66bff8a2ae6a"
+  },
+  "publishedAt": null,
+  "topics": [
+    "DeepSeek 开源组件",
+    "基础算子 / TileLang",
+    "推理基础组件",
+    "源码学习"
+  ],
+  "keywords": [
+    "TileKernels",
+    "基础算子 / TileLang",
+    "DeepSeek",
+    "技术白皮书",
+    "算子",
+    "通信",
+    "源码"
+  ],
+  "commit": "66258df6175d2f630ffecb04c5ab66bff8a2ae6a",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/deepseek-ai/TileKernels/blob/66258df6175d2f630ffecb04c5ab66bff8a2ae6a/LICENSE",
+  "scope": "基于本地克隆的公开固定提交、官方 README 与专项技术文档整理的中文研读。不运行生产或 GPU/NPU 测试；性能仅为上游报告特定条件，动画为逻辑机制示意。官方原文保留可追溯入口，非 DeepSeek 官方新白皮书。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "operators",
+      "title": "一个模型层背后的若干小算子",
+      "html": "<p>TileKernels 将常见的 MoE routing、FP8/FP4 量化、Engram gating 和 mHC 操作作为独立或融合 kernel 提供。与 DeepGEMM、FlashMLA 的矩阵乘法/Attention 库互补，避免将它误解为一个完整推理引擎。上游通过 TileLang 组织多后端设备内核。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/TileKernels/blob/66258df6175d2f630ffecb04c5ab66bff8a2ae6a/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "TileKernels：按模型阶段选择不同小算子",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Token/hidden",
+            "detail": "模型层的公共输入",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "MoE routing",
+            "detail": "专家选取和打分",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Quantization",
+            "detail": "按 token/block/channel 构造低精度值和 scale",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Engram / mHC",
+            "detail": "短语记忆门控与残差流混合",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "主模型算子",
+            "detail": "合法布局交给 GEMM 或 attention 等计算",
+            "column": 0,
+            "row": 1,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "专家路径"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "低精度路径"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "状态/残差路径"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "路由信息"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "数据 + scale"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "融合后的表示"
+          }
+        ]
+      }
+    },
+    {
+      "id": "quantization",
+      "title": "量化粒度、融合与下游接口",
+      "html": "<p>Per-token、per-channel、per-block 的 scale 对应不同逻辑维度；融合 SwiGLU 与量化可省中间写回，但下游 DeepGEMM/通信仍需正确的 packing、scale 与对齐合同。不要直接按文件精度推断每个运行时 tensor dtype。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/TileKernels/blob/66258df6175d2f630ffecb04c5ab66bff8a2ae6a/README.md\">固定版本官方原文</a>。</p>",
+      "diagram": {
+        "title": "融合量化示意",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "高精度 activation",
+            "detail": "已有 hidden",
+            "column": 0,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n1",
+            "label": "SwiGLU / scale",
+            "detail": "计算门控、缩放因子",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "FP8 / FP4 payload",
+            "detail": "低精度数据与 scale 成对输出",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "后续 kernel",
+            "detail": "按对应布局读取",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "融合输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "量化写出"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "传递数据与 scale"
+          }
+        ]
+      }
+    },
+    {
+      "id": "backend",
+      "title": "自动选择后端不等于全面适配所有卡",
+      "html": "<p>固定版本新增 Ascend 后端，与 NVIDIA 提供统一 Python API；不同设备仍有具体 kernel/shape/layout 支持范围和编译环境。部署要核对设备选择、数值参考、首次 JIT 与同形状热执行。源 README 的接近硬件上限表述不是任意模型的端到端实测。</p>\n<p>出处：<a href=\"https://github.com/deepseek-ai/TileKernels/blob/66258df6175d2f630ffecb04c5ab66bff8a2ae6a/README.md\">固定版本官方原文</a>。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "TileKernels：按模型阶段选择不同小算子",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "Token/hidden",
+        "detail": "模型层的公共输入",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "MoE routing",
+        "detail": "专家选取和打分",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "Quantization",
+        "detail": "按 token/block/channel 构造低精度值和 scale",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "Engram / mHC",
+        "detail": "短语记忆门控与残差流混合",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "主模型算子",
+        "detail": "合法布局交给 GEMM 或 attention 等计算",
+        "column": 0,
+        "row": 1,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "专家路径"
+      },
+      {
+        "from": "n0",
+        "to": "n2",
+        "label": "低精度路径"
+      },
+      {
+        "from": "n0",
+        "to": "n3",
+        "label": "状态/残差路径"
+      },
+      {
+        "from": "n1",
+        "to": "n4",
+        "label": "路由信息"
+      },
+      {
+        "from": "n2",
+        "to": "n4",
+        "label": "数据 + scale"
+      },
+      {
+        "from": "n3",
+        "to": "n4",
+        "label": "融合后的表示"
+      }
+    ]
+  }
+}

@@ -1,0 +1,477 @@
+{
+  "kind": "source-profile",
+  "id": "study-nano-vllm-profile",
+  "title": "nano-vLLM 源码 Profile",
+  "summary": "以请求生命周期走读调度、分页 KV、模型执行与并行。",
+  "institution": "个人公开源码专题研读 · 非上游官方出版",
+  "source": {
+    "title": "固定版本上游 README 与源码 Profile",
+    "url": "https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/README.md"
+  },
+  "publishedAt": null,
+  "topics": [
+    "轻量推理框架",
+    "源码学习",
+    "推理基础组件",
+    "推理服务"
+  ],
+  "keywords": [
+    "nano-vllm-profile",
+    "轻量推理框架",
+    "源码",
+    "专题",
+    "推理"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/LICENSE",
+  "scope": "用户本地独立专题原稿的公开阅读版，固定源码提交，未执行 GPU 性能实测；完整原始日志与本地附件不发布。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "1. 从哪里进入：推理闭环与启动顺序",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-001.svg\" alt=\"图 01：CPU 调度、GPU 前向与请求状态的闭环\"></p>\n\n<p><code>LLM</code> 是 <code>LLMEngine</code> 的空子类；主进程同时承担调度和 TP rank 0。模型固定为本仓库的 <code>Qwen3ForCausalLM</code>，矩阵计算依赖 PyTorch，注意力核心依赖 FlashAttention。当前接口是同步批量生成，无 HTTP、异步或逐 token 流式返回。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/llm.py#L1-L5\">入口</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/llm_engine.py#L15-L90\">引擎</a>。</p>\n\n<p><strong>先准备什么，才可以接请求？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-002.svg\" alt=\"图 02：各进程初始化、预热、KV 分配与图捕获的顺序\"></p>\n\n<p>预热发生在 KV 池分配之前，使用合成请求；图捕获发生在 KV 分配之后，仍可能增加显存占用。即使 TP=1，也初始化 NCCL；源码使用本机固定端口和 <code>cuda:rank</code>。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L17-L66\">初始化与退出</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L91-L101\">预热</a>。</p>"
+    },
+    {
+      "id": "chapter-02",
+      "title": "2. 请求怎样推进：chunk、调度与抢占",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-003.svg\" alt=\"图 03：600-token 请求从分块预填充走到逐 token 解码\"></p>\n\n<p><code>num_tokens</code> 是已知 token 数，<code>num_cached_tokens</code> 是已有 KV 的连续前缀，<code>num_scheduled_tokens</code> 是本轮新增计算量。<strong>新采样 token 下一轮才有自己的 KV</strong>；cached 同时包含前缀命中和本请求刚算出的 KV，不能直接充当命中率。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/sequence.py#L18-L70\">Sequence</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/scheduler.py#L81-L92\">完成处理</a>。</p>\n\n<p><strong>这一轮优先算谁？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-004.svg\" alt=\"图 04：Prefill 优先、首序列分块与 Decode 的分支\"></p>\n\n<p>首次调度会预留当前完整历史所需的块；chunk 只切计算量。<code>max_num_seqs</code> 限制单轮 batch，不限制 running 总长。队头分配失败不会跳过它找短请求；decode 选中项按原序放回队头，不是轮转队列。持续 prefill 或头部请求可延迟后部 decode。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/scheduler.py#L25-L73\">调度主循环</a>。</p>\n\n<p><strong>新 token 跨块，但 KV 池满了怎么办？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-005.svg\" alt=\"图 05：从 running 尾部抢占、释放引用、回到 waiting 重算\"></p>\n\n<p>采样后长度满足 <code>len(seq) % B == 1</code> 时，下一轮 decode 才需要追加物理块。抢占保留已经生成的 token，重算其历史；没有 CPU offload。若超池 prompt 无法入场且没有 running 请求可执行，或唯一运行请求自抢占后本轮为空，源码会触发断言；CPU 探针已复现。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L101-L111\">追加块</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/scheduler.py#L55-L79\">抢占</a>。</p>",
+      "diagram": {
+        "title": "05  KV ä¸å¤ï¼æ¢å éå°¾ï¼ä¿ç token åå²（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "A",
+            "detail": "æ¬è½®è¦ç»§ç»­ Decode",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "B",
+            "detail": "ä»å¨ running",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "C",
+            "detail": "è¢«éä¸ºæ¢å å¯¹è±¡",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "éæ¾ C çåå¼ç¨",
+            "detail": "å¼ç¨å½é¶çåå free",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "C",
+            "detail": "prompt + å·²çæåå²",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "D",
+            "detail": "å waiting è¯·æ±",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "E",
+            "detail": "å waiting è¯·æ±",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "3. KV 怎样复用：地址、前缀与块的生命周期",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-006.svg\" alt=\"图 06：逻辑页到物理页的映射、共享前缀与私有尾块\"></p>\n\n<p>分页把连续 token 位置映射到不连续物理块。共享的是<strong>已计算的完整前缀</strong>；未满尾块保持私有，这里没有通用的分叉请求或 copy-on-write 协议。刚采样跨过边界时，逻辑块需求已经增长，实际 block table 要等下轮调度才扩展。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L27-L120\">块管理</a>。</p>\n\n<p><strong>为什么同一串 token 还不够，为什么末块总要重算？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-007.svg\" alt=\"图 07：链式 hash、首个 miss 截断与最后逻辑块排除规则\"></p>\n\n<p>key 为 <code>xxHash64(前块 hash 的 8 字节小端表示 + 当前 token 数组字节)</code>，命中还检查 token 列表；数组未显式指定 dtype。末逻辑块即使完整也不参与命中，以保留非空 query 重新取得输出 logits。hash 在前向完成后发布，因此同一新 prefill batch 中尚未计算的相同前缀不会即时共享。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L35-L92\">查找与分配</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L110-L120\">发布 hash</a>。</p>\n\n<p><strong>请求结束后，free 的块里还有数据吗？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-008.svg\" alt=\"图 08：引用计数、空闲命中复活与覆盖复用的状态转换\"></p>\n\n<p>释放引用不等于归还 CUDA 显存：池仍常驻 GPU，零引用块保留 hash 与数据，直到重新分配覆盖。容量判断中，命中 used 块不占新的空闲块；命中 free 块仍需从空闲额度中扣除。空闲 deque 有特定释放次序，不能称为严格 LRU。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L48-L120\">分配与回收</a>。</p>",
+      "diagram": {
+        "title": "07  Prefix cacheï¼å¹éçæ¯å¸¦åå²çå®æ´å（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "å 0 çå­è bâ",
+            "detail": "å 0 çå­è bâ",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "å 1 çå­è bâ",
+            "detail": "å 1 çå­è bâ",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "å 2 çå­è bâ",
+            "detail": "å 2 çå­è bâ",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "hâ = H(bâ)",
+            "detail": "hâ = H(bâ)",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "hâ = H(hâ || bâ)",
+            "detail": "hâ = H(hâ || bâ)",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "hâ = H(hâ || bâ)",
+            "detail": "hâ = H(hâ || bâ)",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "4. KV 池有多大：把维度换成字节",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-009.svg\" alt=\"图 09：KV 池六维布局、单块字节数与显存预算\"></p>\n\n<p>算例采用 <a href=\"https://huggingface.co/Qwen/Qwen3-0.6B/blob/167b8104f88905a951069f5f95f9776908da5f68/config.json\">Qwen3-0.6B 固定配置</a>：28 层、8 个 KV head、head_dim=128、BF16、TP=1。每 token 的全层 KV 为 <strong>112 KiB</strong>，4096 个已缓存 token 为 <strong>448 MiB</strong>；均不含权重、激活和图内存。</p>\n\n<p>各 rank 独立估算 block 数，没有跨 rank 取最小值；内存不对称时需要额外核验。预算使用预热时的峰值统计，不能据此保证任意后续形状都不会 OOM。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L103-L120\">池分配公式与布局</a>。</p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "5. 变长请求怎样进入 Attention",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-010.svg\" alt=\"图 10：拼接 query、累计长度、位置与分页元数据\"></p>\n\n<p>图中 A 的 100 个 query 是长度 356 的 prompt 的最后一段，因而同轮可容纳 B 的完整 80-token prompt。<code>k_len</code> 到本轮结束位置为止，不包含尚未处理的 prompt。IDs/positions 用 int64，其余长度、slot、table 用 int32，经 pinned CPU 张量传入 GPU；<code>non_blocking=True</code> 本身不证明已与计算重叠。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L123-L170\">Prefill 准备</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L172-L188\">Decode 准备</a>。</p>\n\n<p><strong>写入新 KV 后，Attention 从哪里读取历史？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-011.svg\" alt=\"图 11：三条 Attention 路径与 Q 短于 K 时的 causal 对齐\"></p>\n\n<p>项目自写的 Triton kernel 每个 program 处理一个 token，把本卡 K/V head 写到指定 slot；slot=−1 时直接退出。K 经 norm/RoPE 后与 V 的 token stride 可不同，所以分别传 stride。Decode 的 FlashAttention 调用不再传新 K/V，它们已先写入池。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/attention.py#L10-L75\">KV store 与 Attention</a>。</p>\n\n<p>FlashAttention 降低注意力中间数据 IO；分页解决 KV 分配与共享。两者不免除新 query 对有效历史的注意力计算。图中的右下 causal 对齐依赖后端契约，复现实验应固定 FlashAttention 版本。<a href=\"https://github.com/Dao-AILab/flash-attention/blob/main/README.md#how-to-use-flashattention\">官方接口</a>。</p>",
+      "diagram": {
+        "title": "11  åå K/Vï¼åéæ© Attention è·¯å¾（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æ¬è½® KãV",
+            "detail": "Kï¼RoPE + å¯é norm",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "store_kvcache",
+            "detail": "æ slot åå ¥æ¯å±ç¼å­",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "KV pool",
+            "detail": "warmup æ¶å°æ",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "7. 多卡怎样协作：分片、加载与控制通道",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-012.svg\" alt=\"图 15：TP 切分权重维度、归约局部输出和汇聚词表\"></p>\n\n<p>同一 batch 在各卡协同计算。Column-parallel 切输出维，row-parallel 切输入维后 all-reduce；row bias 仅 rank 0 加一次。Embedding 按词表分片、mask 后 all-reduce；LM head 的词表 logits <strong>gather 到 rank 0</strong>，不是 all-gather。28 层模型每次前向共有 57 次 all-reduce，另加输出头 gather；不代表通信已隐藏。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/linear.py#L36-L156\">并行线性</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/embed_head.py#L9-L66\">Embedding / head</a>。</p>\n\n<p><strong>Checkpoint 中的分立张量，怎样装入 packed 参数？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-013.svg\" alt=\"图 16：每个 rank 的权重切片、局部 packed 偏移与绑定权重\"></p>\n\n<p>每 rank 独立从 CPU 打开 safetensors，参数附带的 <code>weight_loader</code> 决定切片和写入位置。不能先把完整 QKV 拼接后再平均切，因为 Q/K/V 宽度可不同。加载器没有完整 expected/loaded key 审计，缺失文件或权重可能留下未初始化参数。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/utils/loader.py#L8-L28\">Loader</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/models/qwen3.py#L186-L216\">Packed 映射</a>。</p>\n\n<p><strong>CPU 传什么，GPU 传什么？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-014.svg\" alt=\"图 17：共享内存命令通道、NCCL 张量通道及 worker 块大小边界\"></p>\n\n<p>SharedMemory 总长 1 MiB，4 字节长度头后是 pickle payload；无分包、扩容或长度保护。Prefill 序列化完整历史，decode 仅传末 token；worker 快照不含调度、停止和采样字段。固定共享内存名、端口和同步事件构成单机单实例协议。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L41-L89\">进程通信</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/sequence.py#L72-L83\">序列化</a>。</p>\n\n<p>图中的 B=512 差异由真实 Sequence 类的隔离执行与源码 slot 表达式复现；没有启动 CUDA worker。父进程改类变量而 fresh worker 仍默认 B=256，会得到不同末块计数。默认 B=256 不受此项影响。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/llm_engine.py#L21-L31\">父进程设置</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L177-L181\">slot 表达式</a>。</p>",
+      "diagram": {
+        "title": "15  TP=2ï¼ååçè®¡ç®ï¼åæéè¦æ±æ»（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "LM headï¼å±é¨ [S,V/2]",
+            "detail": "LM headï¼å±é¨ [S,V/2]",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "LM headï¼å±é¨ [S,V/2]",
+            "detail": "LM headï¼å±é¨ [S,V/2]",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "rank 0ï¼[S,V] â éæ ·",
+            "detail": "rank 0ï¼[S,V] â éæ ·",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-08",
+      "title": "8. 如何减少提交开销，又如何选出 token",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-015.svg\" alt=\"图 18：局部 compile、CUDA Graph 捕获边界、静态缓冲与 bucket 覆盖\"></p>\n\n<p><code>enforce_eager=True</code> 只关闭 CUDA Graph；RMSNorm 两条路径、RoPE、SiluAndMul、Sampler 的五处 <code>torch.compile</code> 仍在。回放取首个不小于实际 batch 的 bucket；padding 行用 slot=−1、context_len=0 屏蔽，最终仅取真实行输出。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L195-L220\">执行选择</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L222-L257\">捕获</a>。</p>\n\n<p>默认上限 512 的 bucket 覆盖完整；自定义上限 10 时缺 9/10，上限 20 时缺 17…20，CPU 执行源码表达式可复现 <code>StopIteration</code>。应补齐 bucket 或 fallback；上限小于 8 时还需区分名义 bucket 与切片后的实际缓冲形状。</p>\n\n<p><strong>argmax 为什么仍然是随机采样？</strong></p>\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-016.svg\" alt=\"图 19：温度、指数随机量与 categorical sampling 的关系\"></p>\n\n<p>LM head 在 prefill 只取每个 query 段最后一行，然后计算词表 logits；采样在 FP32 进行。忽略 clamp 与有限精度边界，<code>argmax(p / Exp(1))</code> 等价于按概率 p 抽样，不是 logits greedy。接口只支持 temperature、max_tokens、ignore_eos，且要求 temperature&gt;1e−10。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/embed_head.py#L56-L66\">输出头</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/sampler.py#L5-L12\">Sampler</a>。</p>\n\n<p><code>tolist()</code> 是结果回 CPU 的同步依赖点。中间 chunk 的样本虽被丢弃，仍消耗 RNG；改变 batch/chunk 后不能靠相同全局 seed 保证逐字一致。停止判断在 append 后，EOS 计入输出 IDs；长度条件用“恰好等于 max_tokens”，零值或负值不会按预期停止。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/sampling_params.py#L4-L11\">采样参数</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/scheduler.py#L81-L92\">postprocess</a>。</p>",
+      "diagram": {
+        "title": "18  åºå® buffer åæ¾ï¼è¾åºå¤´ä»å¨å¾å¤（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Sampler",
+            "detail": "Sampler",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "LM head",
+            "detail": "LM head",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "hidden states",
+            "detail": "hidden states",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-09",
+      "title": "9. 性能怎样量：先明确时间边界",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-nano-vllm-profile/figures/figure-017.svg\" alt=\"图 20：冷启动、生成、有效 token 时点与性能指标的对应关系\"></p>\n\n<p>TTFT 的终点是首个<strong>真正 append</strong> 的输出，不是中间 chunk 的 sample。ITL/TPOT 需按请求打点，吞吐分子应为实际输出 token；n=1 时后续 TPOT 不适用。CPU 使用单调墙钟，GPU 用 CUDA events 或联合 profiler；Python 异步 launch 时长不能当作 GPU 耗时。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/llm_engine.py#L49-L90\">计时入口</a>、<a href=\"https://docs.pytorch.org/docs/2.14/generated/torch.cuda.Event.html\">CUDA Event</a>、<a href=\"https://docs.pytorch.org/docs/2.14/profiler.html\">Profiler</a>。</p>\n\n<table>\n<thead>\n<tr>\n<th><strong>看到的数字</strong></th>\n<th><strong>实际口径</strong></th>\n<th><strong>不能据此判断</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>进度条 Prefill / Decode tok/s</td>\n<td>各自最近一轮：query token 数或序列数 ÷ step 墙钟</td>\n<td>累计吞吐、单请求 TTFT/TPOT</td>\n</tr>\n<tr>\n<td><code>bench.py</code> tok/s</td>\n<td>目标输出总数 ÷ generate 墙钟；含 detokenize，不含初始化和输入 tokenize</td>\n<td>纯 GPU 吞吐；须核对实际输出数</td>\n</tr>\n<tr>\n<td>README 历史跑分</td>\n<td>4070 Laptop 8GB，Qwen3-0.6B，256 请求</td>\n<td>当前 commit 与其他配置下的速度关系</td>\n</tr>\n</tbody>\n</table>\n\n<p><code>bench.py</code> 的 seed(0) 负载在 CPU 重放得到输入 142,827 tokens、目标输出 133,966 tokens；未执行模型生成。README 的 nano-vllm 93.41 秒 / 1434.13 tok/s 与 vLLM 98.37 秒 / 1361.84 tok/s 缺少版本、重复次数和方差，只保留为历史材料。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/bench.py#L8-L28\">基准脚本</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/README.md#L46-L61\">历史表</a>。</p>\n\n<p><strong>从哪组对照开始？</strong></p>\n\n<table>\n<thead>\n<tr>\n<th><strong>改变一个条件</strong></th>\n<th><strong>固定什么</strong></th>\n<th><strong>观察什么</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Full ↔ chunk；冷 ↔ 热 prefix</td>\n<td>权重、dtype、固定 continuation</td>\n<td>logits 误差、query 数、有效首 token 时间</td>\n</tr>\n<tr>\n<td>Graph 开 ↔ 关；batch 跨 bucket</td>\n<td>模型、输入、上下文长度</td>\n<td>padding、host launch、端到端变化</td>\n</tr>\n<tr>\n<td>TP 1 ↔ 2；KV 池逐步逼近容量</td>\n<td>同模型、同负载、合法分片</td>\n<td>各 rank 通信、KV 数、抢占、请求尾延迟</td>\n</tr>\n</tbody>\n</table>\n\n<p>先用 teacher forcing 对照固定历史 logits，再进行性能比较。Prefill 常能形成较大矩阵，短 batch decode 则反复读权重和增长的 KV；这是选择观测点的依据，具体瓶颈仍需 trace 证明。详细 trace 与吞吐基准分开运行，并记录各 rank、依赖版本和模型 revision。</p>"
+    },
+    {
+      "id": "chapter-10",
+      "title": "10. 哪些已经验证，哪些还需要 GPU",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>证据层次</strong></th>\n<th><strong>本次结果</strong></th>\n<th><strong>可得结论</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>源码与静态结构</td>\n<td>19 个包模块、示例、基准与配置逐项核对，Python AST 通过</td>\n<td>调用、形状、分支与配置可定位</td>\n</tr>\n<tr>\n<td>CPU 控制流</td>\n<td>调度/缓存 14 项预期断言通过；graph selector、worker 类隔离表达式复现</td>\n<td>确认状态与索引行为，包括预期错误</td>\n</tr>\n<tr>\n<td>GPU 数值与性能</td>\n<td>未执行</td>\n<td>不宣称正确性通过、瓶颈已实测或确定加速收益</td>\n</tr>\n</tbody>\n</table>\n\n<p>CPU 探针为 Config、NumPy 字节编码、xxHash 等提供明确替身，并使用小块组合状态；worker 复核只隔离类命名空间。因此它们不验证真实 hash、KV 数值、FlashAttention、NCCL 或模型输出。</p>\n\n<p>后续先处理图 05 的容量失败、图 17 的每 rank 块大小、图 18 的 bucket 覆盖，以及输入/权重校验；再做 GPU logits 对照与性能测量。本次保持引擎源码原样，图解与复核结论均对应固定提交。</p>\n\n<hr>\n\n<p><strong>附录 · 备查资料</strong></p>\n\n<p>主线至此结束。以下只用于查参数、找源码和复核，不必顺序阅读。</p>\n\n<p><strong>A. 参数与接口速查</strong></p>\n\n<table>\n<thead>\n<tr>\n<th><strong>Config 字段</strong></th>\n<th><strong>默认值</strong></th>\n<th><strong>实际作用 / 覆盖</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>model</code></td>\n<td>必填</td>\n<td>存在的本地模型目录</td>\n</tr>\n<tr>\n<td><code>max_num_batched_tokens</code></td>\n<td>16384</td>\n<td>Prefill 新计算 token 预算；参与 warmup</td>\n</tr>\n<tr>\n<td><code>max_num_seqs</code></td>\n<td>512</td>\n<td>单轮序列上限；graph buffer 上限</td>\n</tr>\n<tr>\n<td><code>max_model_len</code></td>\n<td>4096</td>\n<td>与模型最大位置取小；warmup / graph 表宽</td>\n</tr>\n<tr>\n<td><code>gpu_memory_utilization</code></td>\n<td>0.9</td>\n<td>KV 预算中的设备总显存比例</td>\n</tr>\n<tr>\n<td><code>tensor_parallel_size</code></td>\n<td>1</td>\n<td>1…8；维度、设备也须支持</td>\n</tr>\n<tr>\n<td><code>enforce_eager</code></td>\n<td>False</td>\n<td>关闭 decode graph，保留局部 compile</td>\n</tr>\n<tr>\n<td><code>hf_config</code></td>\n<td>None</td>\n<td>从 model 目录加载并覆盖</td>\n</tr>\n<tr>\n<td><code>eos</code></td>\n<td>−1</td>\n<td>被 tokenizer.eos_token_id 覆盖</td>\n</tr>\n<tr>\n<td><code>kvcache_block_size</code></td>\n<td>256</td>\n<td>要求 256 的倍数；图 17 的非默认 TP 边界</td>\n</tr>\n<tr>\n<td><code>num_kvcache_blocks</code></td>\n<td>−1</td>\n<td>被各 rank 显存估算覆盖</td>\n</tr>\n</tbody>\n</table>\n\n<p>SamplingParams 仅三项：<code>temperature=1.0</code>、<code>max_tokens=64</code>、<code>ignore_eos=False</code>。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/config.py#L6-L25\">Config</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/sampling_params.py#L4-L11\">SamplingParams</a>。</p>\n\n<ul>\n<li>字符串请求会 encode，token ID 列表直接使用；chat template 由调用者先应用。实际返回 <code>list[dict]</code>，含 completion 的 <code>text</code>、<code>token_ids</code>，尽管注解写成 <code>list[str]</code>；按 seq_id 排序。decode 未设置 <code>skip_special_tokens=True</code>。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/example.py#L11-L33\">示例</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/llm_engine.py#L60-L90\">generate</a>。</li>\n<li>未知引擎 kwargs 被忽略；参数列表与 prompts 用 zip 配对，长度不等会截断。空 token 列表会触发 IndexError；<code>max_tokens</code> 应明确校验。<code>max_model_len</code> 没有完整入场/总长度停止保护；B=0 和 token budget=0 也缺正数校验。</li>\n<li>全局 Context 不隔离线程，run 异常时无 finally 重置；关闭流程无 worker 错误回传、join 超时或重复 exit 保护。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/utils/context.py#L5-L27\">Context</a>、<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L50-L66\">退出</a>。</li>\n</ul>\n\n<p>项目声明 Python &gt;=3.10,&lt;3.13、torch≥2.4.0、triton≥3.0.0、transformers≥4.51.0；flash-attn/xxhash 未固定版本，numpy/safetensors/tqdm 未列为直接依赖。GPU 复现应记录实际依赖，不以最低版本范围代替锁定环境。<a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/pyproject.toml#L5-L20\">项目元数据</a>。</p>\n\n<p>最小接口示例，未在本机执行 GPU 推理；多进程保留 main 入口：</p>\n\n<pre><code>from nanovllm import LLM, SamplingParams\n\nif __name__ == \"__main__\":\n    llm = LLM(\"/absolute/path/to/Qwen3-0.6B\", enforce_eager=True)\n    outputs = llm.generate(\n        [\"Explain KV caching.\"],\n        SamplingParams(temperature=0.6, max_tokens=128),\n        use_tqdm=False,\n    )\n    print(outputs[0][\"text\"], outputs[0][\"token_ids\"])\n</code></pre>\n\n<p><strong>B. 全量源码索引</strong></p>\n\n<table>\n<thead>\n<tr>\n<th><strong>入口与调度</strong></th>\n<th><strong>定位内容</strong></th>\n<th><strong>对应图</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/__init__.py#L1-L2\">__init__.py</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/llm.py#L1-L5\">llm.py</a></td>\n<td>导出、空子类</td>\n<td>01</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/config.py#L6-L25\">config.py</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/sampling_params.py#L4-L11\">sampling_params.py</a></td>\n<td>引擎与请求参数</td>\n<td>02、19</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/llm_engine.py#L15-L90\">llm_engine.py</a></td>\n<td>进程、请求、step、generate</td>\n<td>01、02、20</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/sequence.py#L8-L83\">sequence.py</a></td>\n<td>状态、长度、块、序列化</td>\n<td>03、17</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/scheduler.py#L8-L92\">scheduler.py</a></td>\n<td>Prefill / decode、抢占与完成</td>\n<td>03–05</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/block_manager.py#L8-L120\">block_manager.py</a></td>\n<td>hash、引用、分配与回收</td>\n<td>06–08</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/engine/model_runner.py#L15-L257\">model_runner.py</a></td>\n<td>KV 池、输入、图、进程协作</td>\n<td>02、09–11、17–18</td>\n</tr>\n</tbody>\n</table>\n\n<table>\n<thead>\n<tr>\n<th><strong>模型与算子</strong></th>\n<th><strong>定位内容</strong></th>\n<th><strong>对应图</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/models/qwen3.py#L14-L216\">qwen3.py</a></td>\n<td>Attention、MLP、decoder、映射</td>\n<td>12–16</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/attention.py#L10-L75\">attention.py</a></td>\n<td>Triton KV store、FlashAttention</td>\n<td>11</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/linear.py#L7-L156\">linear.py</a></td>\n<td>列/行/QKV/合并分片；ReplicatedLinear 未被当前 Qwen 使用</td>\n<td>14–16</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/embed_head.py#L9-L66\">embed_head.py</a></td>\n<td>Embedding / LM head</td>\n<td>15、19</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/layernorm.py#L5-L50\">layernorm.py</a></td>\n<td>RMSNorm、残差合并</td>\n<td>12</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/rotary_embedding.py#L6-L59\">rotary_embedding.py</a></td>\n<td>RoPE、位置表、局部 compile</td>\n<td>13</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/activation.py#L6-L11\">activation.py</a></td>\n<td>SiLU × up</td>\n<td>14</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/layers/sampler.py#L5-L12\">sampler.py</a></td>\n<td>指数竞赛采样</td>\n<td>19</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/utils/context.py#L5-L27\">context.py</a></td>\n<td>本轮 Attention 元数据</td>\n<td>10–11</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/nanovllm/utils/loader.py#L8-L28\">loader.py</a></td>\n<td>safetensors / weight_loader</td>\n<td>16</td>\n</tr>\n</tbody>\n</table>\n\n<table>\n<thead>\n<tr>\n<th><strong>仓库辅助文件</strong></th>\n<th><strong>用途</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/example.py#L1-L33\">example.py</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/bench.py#L1-L32\">bench.py</a></td>\n<td>Chat template、最小生成 / 固定随机负载、warmup、计时</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/pyproject.toml#L1-L27\">pyproject.toml</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/README.md#L1-L66\">README.md</a></td>\n<td>元数据与依赖 / 使用说明和历史跑分</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/.gitignore\">.gitignore</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/LICENSE\">LICENSE</a> / <a href=\"https://github.com/GeeeekExplorer/nano-vllm/blob/bb823b3e06983d71485a8e1f23715ebd87d98ef8/assets/logo.png\">logo</a></td>\n<td>工程忽略规则 / MIT 许可 / README 资源，无推理逻辑</td>\n</tr>\n</tbody>\n</table>\n\n<p>包内 19 个 Python 文件共 1,385 物理行，含空行和注释；example/bench 另 65 行。所有源码链接固定在 bb823b3，不随 main 移动。</p>\n\n<p><strong>C. 计算量与实验备查</strong></p>\n\n<p>乘加计 2 FLOPs，一层全模型线性算术量：QKV 为 <code>2NH(A+2J)d</code>，o_proj 为 <code>2NAdH</code>，MLP 为 <code>6NHF</code>；忽略 norm、激活、bias 和通信。Attention 的稠密矩形上界约 <code>4AdΣ(qᵢkᵢ)</code>，causal 有效区域和 kernel 实现会改变实际量；这不是硬件计数器实测，不能直接换算延迟。</p>\n\n<p>优先边界样本：长度 1/255/256/257/511/512/513；chunk 预算 256/512/1024/16384；实际 batch 1/2/4/8/9/16/17/32；前缀冷/热、活跃共享/空闲命中、末块变化；TP 1/2/4。控制模型、dtype、输入和 continuation，单变量改变，记录失败而不偷偷缩短输入。</p>\n\n<p>本地目录 <code>reports/nano-vllm-profile/</code>：正文在 <code>report.md</code>，SVG/PNG 与生成脚本在 <code>diagrams/</code>，探针及结果在 <code>checks/</code>，源文件 SHA-256、审读与发布回读在 <code>review/</code>。本地 HTML 模拟 840px 正文宽度，仅检查图文布局，不等同于语雀真实 UI 截图。</p>\n\n<pre><code>python3 reports/nano-vllm-profile/checks/scheduler_probe.py\npython3 reports/nano-vllm-profile/checks/runtime_probe.py\n</code></pre>\n\n<p><strong>D. 原理与后端契约</strong></p>\n\n<p><a href=\"https://arxiv.org/abs/2309.06180\">PagedAttention 论文</a>；<a href=\"https://arxiv.org/abs/2205.14135\">FlashAttention 论文</a>；<a href=\"https://github.com/Dao-AILab/flash-attention/blob/main/README.md#how-to-use-flashattention\">FlashAttention 官方接口</a>；<a href=\"https://huggingface.co/Qwen/Qwen3-0.6B/blob/167b8104f88905a951069f5f95f9776908da5f68/config.json\">Qwen3-0.6B 固定配置</a>。外部资料解释原理与后端约束，项目行为以本文固定源码为准。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "05  KV ä¸å¤ï¼æ¢å éå°¾ï¼ä¿ç token åå²（原图带箭头的局部关系，非实测时序）",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "A",
+        "detail": "æ¬è½®è¦ç»§ç»­ Decode",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "B",
+        "detail": "ä»å¨ running",
+        "column": 1,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n2",
+        "label": "C",
+        "detail": "è¢«éä¸ºæ¢å å¯¹è±¡",
+        "column": 2,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n3",
+        "label": "éæ¾ C çåå¼ç¨",
+        "detail": "å¼ç¨å½é¶çåå free",
+        "column": 3,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n4",
+        "label": "C",
+        "detail": "prompt + å·²çæåå²",
+        "column": 0,
+        "row": 1,
+        "tone": "control"
+      },
+      {
+        "id": "n5",
+        "label": "D",
+        "detail": "å waiting è¯·æ±",
+        "column": 1,
+        "row": 1,
+        "tone": "control"
+      },
+      {
+        "id": "n6",
+        "label": "E",
+        "detail": "å waiting è¯·æ±",
+        "column": 2,
+        "row": 1,
+        "tone": "control"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n3",
+        "to": "n0",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n3",
+        "to": "n4",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n4",
+        "to": "n5",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n5",
+        "to": "n6",
+        "label": "原图箭头所示关系"
+      }
+    ]
+  },
+  "commit": "bb823b3e06983d71485a8e1f23715ebd87d98ef8"
+}

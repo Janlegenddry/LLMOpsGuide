@@ -1,0 +1,364 @@
+{
+  "kind": "model-study",
+  "id": "study-hy-41-flash",
+  "title": "Hy4.1-Flash 技术解读",
+  "summary": "混合注意力、短语记忆、DFly2.1、权重和部署边界。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（Tencent Hy License）",
+    "url": "https://huggingface.co/tencent/Hy4.1-flash"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "腾讯混元",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "hy-41-flash",
+    "腾讯混元",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "Tencent Hy License",
+  "licenseUrl": "https://huggingface.co/tencent/Hy4.1-flash",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "从 Hy4-Flash 迁移，哪些地方变了",
+      "html": "<p>先对齐新旧两代 Flash，再判断哪些配置可以作为部署起点。</p>\n\n\n<h3>1.1　对齐同一变体再比</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-001.svg\" alt=\"主模型与草稿模型的关系\"></figure>\n\n\n<p>图中蓝色主干可以独立生成回答。绿色的两条支路作用不同，视觉编码器把图片变成语言模型能读的向量，Engram 在指定层给局部短语补充记忆。橙色草稿让主模型一次检查多个候选，最终由主模型决定输出。</p>\n\n\n<p>腾讯模型卡用 <strong>约 220B 总量、约 12B 激活</strong> 概括模型，细分为约 155.5B 主体、63.5B Engram、0.43B 视觉编码器和 0.85B 草稿。文本每步约激活 11.3B，图片编码在处理图片时发生。评估单机显存要看常驻权重，不能拿激活量乘两字节。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>核对项</th>\n<th>Hy4-Flash 标准版</th>\n<th>Hy4.1-Flash 标准版</th>\n<th>迁移含义</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>权重版本</td>\n<td><a href=\"https://huggingface.co/tencent/Hy4-flash/tree/d88c9dfd96ba4f2e6b92adba0b8e8f1c8696f959\">d88c9dfd</a></td>\n<td><a href=\"https://huggingface.co/tencent/Hy4.1-flash/tree/e08355106a4203e212bc512c809912a28d2509ff\">e0835510</a></td>\n<td>来自不同仓库，旧文件不能按编号复用</td>\n</tr>\n<tr>\n<td>分片、条目、净载荷</td>\n<td>148 片、1,964 项、410.267 GiB</td>\n<td>132 片、1,968 项、410.279 GiB</td>\n<td>总量仅增加 12.26 MiB，变化集中在草稿结构</td>\n</tr>\n<tr>\n<td>主体</td>\n<td>42 层、3,072 维、四路残差</td>\n<td>相同</td>\n<td>30 个滑窗层与 12 个稀疏层的位置逐一相同</td>\n</tr>\n<tr>\n<td>稀疏专家和查表</td>\n<td>512 选 16，另有共享专家。4 层 Engram</td>\n<td>相同</td>\n<td>架构相同不能推出数值或输出相同</td>\n</tr>\n<tr>\n<td>投机解码</td>\n<td>DFly2，旧配置写 5 个草稿 token，融合在起点</td>\n<td>DFly2.1，7 个候选、8 个验证位置，前三个槽位融合</td>\n<td>不再沿用旧宽度、旧草稿头或旧 CUDA Graph</td>\n</tr>\n<tr>\n<td>直接渲染模板</td>\n<td><code>max / high / no_think</code></td>\n<td><code>high / no_think</code></td>\n<td>经过 SGLang 时还要看解析器的归一化</td>\n</tr>\n<tr>\n<td>腾讯另发的量化包</td>\n<td><a href=\"https://huggingface.co/tencent/Hy4-flash-FP8\">FP8</a></td>\n<td><a href=\"https://huggingface.co/tencent/Hy4.1-flash-INT4/tree/511b3709fccd1889fbc2f5abb8b957fbdbaf1872\">混合 INT4</a></td>\n<td>更换分组方式、算子和并行校验</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>如何理解“同结构”</strong>　把两份标准版的分片目录去掉，只按张量全名做连接。共同的 1,959 项里有 1,958 项形状和精度相同，另一个置信度头变宽。新版新增 9 项、移除 5 项，全部发生在 <code>model.dfly_layers</code>。这个对照无法判断主模型参数值是否改变，也不足以证明两版来自同一次预训练。</p>\n</aside>\n\n\n<p>腾讯在<a href=\"https://github.com/Tencent-Hunyuan/Hy4.1-flash#model-introduction\">模型说明</a>里讨论的 <strong>Hy4</strong> 包含另一种规格。这里用上一版 <strong>Hy4-Flash</strong> 权重做横向对比。混合注意力、LatentMoE 和 Engram 在上一版 Flash 已经出现。</p>\n\n\n<h3>1.2　模型能力的比较边界</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>公开结果</th>\n<th>读法</th>\n<th>上线前怎么补证据</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>腾讯披露 OSWorld 2.1 任务成功率 74.9%，较 Hy4-Flash 高 6.8 个百分点</td>\n<td>倒算旧版约 68.1%。这是特定环境里完整任务的完成率</td>\n<td>固定操作环境、工具集合、最大步数，记录最终状态、步数和消耗</td>\n</tr>\n<tr>\n<td>文档编辑、前端生成有改善</td>\n<td>官方给出方向。生产收益要看文件和页面能否实际使用</td>\n<td>对同一份表格核公式与引用，对同一页面检查渲染、点击和溢出</td>\n</tr>\n<tr>\n<td>模型卡 few-shot 表列出 MMLU 88.7、MMMU-Pro 52.0</td>\n<td>对应 Hy4.1 flash <strong>Base</strong>，另一列 Hy4 Base 与旧 Flash Instruct 口径不同</td>\n<td>不用这两列推断新旧线上 Chat 服务的胜率</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>来源为<a href=\"https://huggingface.co/tencent/Hy4.1-flash/blob/e08355106a4203e212bc512c809912a28d2509ff/README_CN.md\">腾讯发布说明与评测范围</a>。正式支持范围按该模型卡写为文本、图像输入和文本输出。处理器中出现视频字段，仍需单独核实具体服务的解码器、帧数限制与视频问答效果。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "ææ¬ä¸è§è²",
+            "detail": "æ¨¡æ¿ â token ID",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "42 å±è¯­è¨ä¸»å¹²ãÂ·ãå®½åº¦ 3,072",
+            "detail": "42 å±è¯­è¨ä¸»å¹²ãÂ·ãå®½åº¦ 3,072",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "LM Head",
+            "detail": "120,832 ä¸ªåéåæ°",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "å¾å",
+            "detail": "27 å± ViT â æå½±",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "ä¸ä¸æ token",
+            "detail": "ä¸»æ¨¡åå³å®æ¯å¦æ¥å",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "Engram Â· å±é¨ç­è¯­è®°å¿",
+            "detail": "å¨ L1 / 11 / 21 / 31 æ¥è¡¨ï¼åå ¥æ®å·®",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "DFly2.1 Â· ä¸è½®æåº 7 ä¸ªåé",
+            "detail": "5 å±èç¨¿å¤ç¨ç¨çå± KV åä½ç½®åè¡¨ï¼ç±ä¸»å¹²éªç®",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "一张折线图怎么走过 42 层",
+      "html": "<p>核对视觉占位如何进入 42 层，再看四路残差与路由专家。</p>\n\n\n<h3>2.1　图像、提示词和位置如何对齐</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-002.svg\" alt=\"448 像素的图片与 token 位置\"></figure>\n\n\n<aside>\n<p><strong>固定算例 · 图文 high</strong>　周一到周五的请求量依次为 40、55、80、49、60 万次。用户发图后问“图中哪天的请求量最高？比周一多多少万次？”人工答案为周三，多 40 万次。这里用它验算输入和缓存，没有把标准答案当成模型输出。</p>\n</aside>\n\n\n<div><table>\n<thead>\n<tr>\n<th>步骤</th>\n<th>输入和动作</th>\n<th>输出形状或位置</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>① 生成对话</td>\n<td>将角色、图片边界、问题、思考模式和助手起始标志按 Jinja 模板排好。图片暂占一个格</td>\n<td><code>high</code> 时 38 个 ID，其中一个是 <code>120120</code></td>\n</tr>\n<tr>\n<td>② 图片切块</td>\n<td>以处理后 448 × 448 RGB 为例。16 × 16 像素一块，三通道展开</td>\n<td>28 × 28 块，每块 768 个值。省略批次写作 <code>[784,768]</code></td>\n</tr>\n<tr>\n<td>③ 视觉编码</td>\n<td>用 <code>[1152,3,16,16]</code> 的卷积核投影。27 层 ViT 用 16 个头让不同位置交换信息</td>\n<td>图块特征 <code>[784,1152]</code>，每头 72 维</td>\n</tr>\n<tr>\n<td>④ 合并相邻区域</td>\n<td>恢复空间排列，每 2 × 2 做一次投影。<code>vit.perceive.proj</code> 两个权重核依次是 <code>[4608,1152,2,2]</code> 和 <code>[3072,4608,1,1]</code></td>\n<td>14 × 14 个位置，每个宽 3,072</td>\n</tr>\n<tr>\n<td>⑤ 加入行边界</td>\n<td>每行末尾补一个换行位置，保留视觉行的结构</td>\n<td>14 × (14 + 1) = 210，不能只按 196 计</td>\n</tr>\n<tr>\n<td>⑥ 序列融合</td>\n<td>用 210 个视觉位置替换原来的 1 个占位，图像首尾标记仍保留</td>\n<td>38 − 1 + 210 = 247。视觉区占零基下标 16 到 225，逻辑输入 <code>[247,3072]</code></td>\n</tr>\n<tr>\n<td>⑦ 语言计算</td>\n<td>残差保留四路信息，每个子层取出一份 3,072 维输入，算完再写回。图片和问题进入同一因果序列</td>\n<td>跨层逻辑状态 <code>[247,4,3072]</code>，子层输入 <code>[247,3072]</code></td>\n</tr>\n<tr>\n<td>⑧ 选词</td>\n<td>取用于预测的最后一行，经归一化和 LM Head 映射到词表，再按解码规则选下一词</td>\n<td>全词表逻辑分数 <code>[1,120832]</code>，张量并行时各卡可只存一段</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>图中布局来自 <a href=\"https://github.com/huggingface/transformers/blob/aac86b4686cb8d29465a21ff9fb40c3c08b82098/src/transformers/models/hy_v4_vl/image_processing_hy_v4_vl.py#L176-L209\">Transformers 图像处理</a>和<a href=\"https://github.com/huggingface/transformers/blob/aac86b4686cb8d29465a21ff9fb40c3c08b82098/src/transformers/models/hy_v4_vl/processing_hy_v4_vl.py#L112-L114\">行尾计数</a>。示例将 448 作为处理后的分辨率，实际服务以 <code>image_grid_thw</code> 为准。CPU 重放覆盖模板、分词和占位扩展，视觉卷积及后续形状按代码与权重推导。</p>\n\n\n<p>三轴位置编码让模型同时区分序列进度、图像行和列。交错的 mRoPE 分段为 <code>[12,10,10]</code>，总共 32 对旋转分量。图像同一行的相邻图块可以共享行坐标，并在列方向上递增。一维缓存位置仍逐格占用，不能用最大的旋转位置代替序列长度。</p>\n\n\n<h3>2.2　哪一层能看见远处的图</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-003.svg\" alt=\"42 层结构与草稿读取位置\"></figure>\n\n\n<p>层号从 0 开始。前两层 L0、L1 都用稀疏注意力，随后每四层连续三个滑窗、一个稀疏层，重复十次。<code>2 + 10 × 4 = 42</code>。L0 的前馈层是稠密网络，另外 41 层使用 MoE。两套分类分别描述“看哪些位置”和“怎样加工当前位置”，同一层可以同时是稀疏注意力层和 MoE 层。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>读一层时看什么</th>\n<th>稀疏层，以 L25 为例</th>\n<th>滑窗层，以 L26 为例</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>查询头</td>\n<td>32 个</td>\n<td>64 个</td>\n</tr>\n<tr>\n<td>每个查询头</td>\n<td>192 维内容 ＋ 64 维旋转位置</td>\n<td>同左</td>\n</tr>\n<tr>\n<td>位置基数</td>\n<td>10,000,000，面向远距离</td>\n<td>10,000，侧重邻近关系</td>\n</tr>\n<tr>\n<td>选址</td>\n<td>从完整历史组挑选，再加当前组，最多 2,048 个位置</td>\n<td>当前和前 511 个位置</td>\n</tr>\n<tr>\n<td>缓存</td>\n<td>每位置 512 维压缩内容和 64 维旋转信息</td>\n<td>同样宽度，读出的行不同</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>图还在窗口里吗</strong>　第一次回答时只有 247 个位置，L26 可以直接看整张图。再聊几轮，当前下标到了 8,194，L26 已看不到图的原始位置。L25 仍有机会检索到它。检索是否命中取决于实际打分，不能从层数保证远端细节一定能取回。</p>\n</aside>\n\n\n<h3>2.3　四路残差和短语记忆</h3>\n\n\n<p>普通残差连接让子层输出与原状态相加。iHC 让四条状态跨层保留。注意力和前馈子层先按当前输入把四路合成一份表示，算完后再按门控权重写回。这样同一个短语可以同时保留局部语义和此前积累的信息，四路状态共用这一次子层计算。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>Engram 发生的事</th>\n<th>用连续三个 token a、b、c 理解</th>\n<th>可以从哪里核对</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>组合短语</td>\n<td>当前是 c，取 (b,c) 和 (a,b,c)。实际按词表 ID 取，中文一个字未必对应一个 ID</td>\n<td><code>FlashEngramHasher</code> 及历史管理代码</td>\n</tr>\n<tr>\n<td>多头查表</td>\n<td>两种长度各算 8 个哈希，每个返回 96 维向量</td>\n<td>2 × 8 × 96 = 1,536 维。四张大表合计约 63.36B 元素</td>\n</tr>\n<tr>\n<td>把记忆写回</td>\n<td>查表结果投影出四路 key 和一份 value。每路 key 与当前隐状态比较，决定吸收的强度</td>\n<td><code>FlashEngram._combine_eager</code>，逻辑输入为 <code>[T,4,3072]</code></td>\n</tr>\n<tr>\n<td>跨批次衔接</td>\n<td>上一块最后两个 ID 会影响新块第一个三元组。投机验证被拒的后缀不能进入下一轮历史</td>\n<td><code>history_row</code>、<code>commit_verify</code> 和 <code>_restore_visual_ids</code></td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>配置中的 <code>engram_layer_ids=[2,12,22,32]</code> 按第几层编号。减 1 后是权重名中的 L1、L11、L21、L31。SGLang 按哈希头分表，每卡只装自己负责的行。查表拿到训练时学到的短语特征，当前对话里周三的数值仍要从图中获取。</p>\n\n\n<h3>2.4　512 个专家为何只运行 16 个</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-004.svg\" alt=\"路由和专家的并行结构\"></figure>\n\n\n<p><code>HYV4FlashMoE.forward</code> 先用 3,072 维原始状态算路由分数，sigmoid 打分和专家偏置共同参与筛选。选出 16 个专家后，路由分支才把输入降到 1,536 维。共享专家始终吃完整的 3,072 维输入。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>单层证据</th>\n<th>张量或算式</th>\n<th>含义</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>路由器</td>\n<td><code>gate.weight [512,3072]</code></td>\n<td>每个 token 先得 512 个分数</td>\n</tr>\n<tr>\n<td>降维和还原</td>\n<td><code>[1536,3072]</code> 与 <code>[3072,1536]</code></td>\n<td>所有被选中的专家共用同一次降维</td>\n</tr>\n<tr>\n<td>路由专家</td>\n<td><code>gate_up [512,3072,1536]</code> 和 <code>down [512,1536,1536]</code></td>\n<td>512 × 3 × 1,536² ≈ 3.624B 参数/层，41 层合计 148.58B</td>\n</tr>\n<tr>\n<td>每步选中的路由权重</td>\n<td>16 × 3 × 1,536² × 41 ≈ 4.64B</td>\n<td>只占全部路由专家的 1/32。注意力、共享专家和其他层还要参与</td>\n</tr>\n<tr>\n<td>跨卡合并</td>\n<td>先把本卡的路由结果升到 3,072 维，再加共享分支的部分结果，最后一起规约</td>\n<td>升维是线性的，在适用的 TP 路径上省一次跨卡求和</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/models/hunyuan_v4_flash.py#L1518-L1616\">主干源码</a>也说明了显存与计算量的区别。下一枚 token 可能选中另一组专家，未被这次选中的权重仍需要驻留或有可用的调入机制。</p>",
+      "diagram": {
+        "title": "Hy4 Flash：稀疏层、滑窗层与 Engram 权重分别负责什么",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "文本 / 图像",
+            "detail": "模板或视觉塔投影，进入 hidden 3072",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "12 个 Sparse 层",
+            "detail": "选择最多 2048 历史位置",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "30 个 SWA 层",
+            "detail": "512 causal window；按层布局交织",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "Latent MoE",
+            "detail": "512 路由专家中选 16，另有共享专家",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "Engram",
+            "detail": "固定 bigram/trigram 查表权重（1/11/21/31 层）",
+            "column": 0,
+            "row": 1,
+            "tone": "weights"
+          },
+          {
+            "id": "n5",
+            "label": "DFly2 / DFly2.1",
+            "detail": "草稿提出候选，主模型验证；版本能力分开核对",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "图文位置进入主干"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "稀疏/滑窗按固定层表交织"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "前馈计算"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "局部短语记忆融合"
+          },
+          {
+            "from": "n3",
+            "to": "n5",
+            "label": "目标状态与草稿候选"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "SGLang 怎样存 KV、选位置、恢复请求",
+      "html": "<p>分别数出滑窗读取、稀疏选中和通用池预留的位置。</p>\n\n\n<h3>3.1　先分清主线和专用镜像</h3>\n\n\n<p>核对时间为 2026 年 12 月 25 日。主线源码固定在 <a href=\"https://github.com/sgl-project/sglang/tree/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab\">d9a2c236</a>，首日适配代码固定在 <a href=\"https://github.com/sgl-project/sglang/tree/fcde9ef1921cc97766d78ec0750712a6bb995dc8\">fcde9ef1</a>。腾讯推荐镜像为 <code>lmsysorg/sglang:hy4.1-flash</code>。下表描述公开源码和合入状态，未验证镜像的构建摘要与任一提交完全一致。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>适配点</th>\n<th>为什么要改</th>\n<th>实现和状态</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>注册和装载</td>\n<td>两代 Flash 复用 <code>HYV4FlashForConditionalGeneration</code>，但量化 scale 和草稿结构会改变</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/61216\">#61216</a> 已合入。<code>load_weights</code> 区分 <code>vit.</code>、<code>model.dfly_layers.</code>、Engram 和主干。把 compressed_indexer 名称映射到运行时的 indexer，再交给对应加载器</td>\n</tr>\n<tr>\n<td>多模态和解析</td>\n<td>同一请求同时有图片、思考段、最终回复和工具参数，拆分出错会把内部标记交给调用方</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/61215\">#61215</a> 已合入。根据模板匹配 Hunyuan 规则，配置对应解析器</td>\n</tr>\n<tr>\n<td>iHC 和 MLA</td>\n<td>四路残差在大批量下搬运数据多，注意力前处理又有多次小算子</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/models/hunyuan_v4_flash.py#L1659-L1765\">解码层</a> 在允许时把上一层的写回留到下一层读取时融合。遇到 Engram 要先完成写回，确保查表使用正确残差</td>\n</tr>\n<tr>\n<td>混合精度</td>\n<td>同一模型含 I32 打包专家、FP8 线性层和 BF16 表，按全局 dtype 处理会选错内核</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/61214\">#61214</a> 核对时仍开放。按配置组匹配子模块，再按硬件分派</td>\n</tr>\n<tr>\n<td>草稿与验算</td>\n<td>草稿算 7 行，目标检查 8 行。混用会让位置、图捕获和修正头错位</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/61402\">#61402</a> 仍开放，详见第 4 章的 <a href=\"https://github.com/sgl-project/sglang/pull/61121\">首日实现</a></td>\n</tr>\n<tr>\n<td>主机侧 Engram</td>\n<td>四张表接近 118 GiB，想挪出显存就要处理访存和传输</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/61207\">#61207</a> 仍开放。下面的预算保留全部表，未扣任何卸载收益</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>上线选择</strong>　优先复现专用镜像，记录 digest、启动日志和实际后端。若基于自有分支构建，逐项确认量化加载器、DFly2.1、缓存与解析器。仅看到模型类已注册，无法回答其余三项是否存在。</p>\n\n\n<h3>3.2　读 512 或 2,048 个位置，为什么还要存 1M</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-005.svg\" alt=\"滑窗与稀疏两条读路径\"></figure>\n\n\n<p>同一个 token 进入 L25 和 L26 时，两个层各算一次自己的 K、V。MLA 将多头会用到的内容压成一行，含 512 维潜在表示和 64 维旋转位置分量。<strong>压缩的是每行宽度，选址决定读哪几行，内存池决定总共留几行。</strong></p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>环节</th>\n<th>L26 滑窗层</th>\n<th>L25 稀疏层</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>写入</td>\n<td>把本层的 MLA 行写到当前槽位</td>\n<td>同时写本层 MLA 行和暂存的 128 维原始索引 key</td>\n</tr>\n<tr>\n<td>建索引</td>\n<td>只需请求长度和页表，按位置取最近一段</td>\n<td>每满 4 个位置，用门控池化得到一条 FP8 key 和 FP32 scale，存到该组首 token 对应的索引槽</td>\n</tr>\n<tr>\n<td>查历史</td>\n<td><code>FlashWindowIndexer</code> 根据窗口生成下标，相同布局可以复用下标</td>\n<td><code>FlashIndexPool._select</code> 给历史组打分，保留最多 511 组。预留一组给当前位置</td>\n</tr>\n<tr>\n<td>真正读的数据</td>\n<td>L26 的最近最多 512 行</td>\n<td>将选中的组展开为 token 地址，另补当前组已出现的位置，再读 L25 的 MLA 行</td>\n</tr>\n<tr>\n<td>计算量随长度变化</td>\n<td>跨过窗口后，单行读取上限固定</td>\n<td>主注意力读取有上限，主模型给历史组打分的工作仍随上下文增长</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>接上图 2</strong>　247 个位置的最后下标是 246，前面有 61 个完整组，当前组有 3 个位置，候选刚好覆盖 247 个位置。到下标 8,194，前面有 2,048 个完整组，最多读 511 × 4 + 3 = 2,047 个位置。到 8,195 才能补满 2,048。未出现的位置用无效下标屏蔽。</p>\n</aside>\n\n\n<p><strong>多聊一个位置会怎样？</strong> 总长从 8,195 增到 8,196，L25 当前组从 3 行补到 4 行，可读上限从 2,047 升到 2,048。L26 的窗口整体右移一位，仍然只读 512 行。到 8,197 时新组只有首行，上限回到 2,045。</p>\n\n\n<p>四个位置一组只压缩选址用的 key。若某组被选中，注意力仍会读回那四行各自的主 KV。以 64 行一页为例，逻辑位置 8,194 是页号 128、页内偏移 2。请求页表若把它映射到物理页 317，实际槽就是 317 × 64 + 2 = 20,290。不同层可以使用同一槽号，但各自有独立的数据区。</p>\n\n\n<p>源码可对照 <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/models/hunyuan_v4_flash.py#L344-L405\">两个 Indexer</a>、<a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/kernels/ops/attention/dsa/hy4_flash_indexpool.py#L978-L1008\">历史组打分</a>和<a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/kernels/ops/attention/dsa/hy4_flash_indexpool.py#L1130-L1158\">候选展开</a>。</p>\n\n\n<h3>3.3　重算 1M 每卡显存</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<p><strong>选卡先看合计，核账再看明细。</strong> 主 KV 和通用索引合计约 <strong>52.66 GiB/卡</strong>。再算上一页填充和示例中的环缓冲，约 <strong>52.68 GiB/卡</strong>。第 5.2 节把后两项算进 12 GiB 预留，选卡时只加一次。</p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-006.svg\" alt=\"主缓存与索引和环形状态\"></figure>\n\n\n<p>以下以普通 TP、无 DCP/PP、42 层都在本卡、BF16 MLA、常规 FP8 索引、页长 64 为例。T 是池中总 token 槽数。先按 T = 1,048,576 算一份可容纳 1M 的缓存，不能将这笔账再除以 TP。SGLang 启动时常会用剩余显存预留更大的池，单个请求占用的是其中一些页。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>每卡对象</th>\n<th>计算方式</th>\n<th>GiB</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>主 MLA 行</td>\n<td>42 × (512 + 64) × 2 × T</td>\n<td>47.2500</td>\n</tr>\n<tr>\n<td>通用索引页</td>\n<td>42 × (128 × 1 + 4) × T</td>\n<td>5.4141</td>\n</tr>\n<tr>\n<td>多留一页</td>\n<td>42 × (1,152 + 132) × 64</td>\n<td>0.0032</td>\n</tr>\n<tr>\n<td>原始索引 key 与三轴位置的环</td>\n<td>128 个物理请求行 × 32 槽 × (12 × 128 × 2 + 3 × 4)</td>\n<td>0.0118</td>\n</tr>\n<tr>\n<td><strong>合计</strong></td>\n<td>一页填充、128 行是示例输入，底层按实际请求池行数复算</td>\n<td><strong>52.6790</strong></td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>这里的 128 行包含请求池预分配、填充和无效写入用的行。直接设置 <code>--max-running-requests 128</code> 不保证物理行数也是 128。每多一个物理行增加 98,688 字节。表中未计请求映射、草稿暂存、图捕获、通信和算子工作区。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>进一步节省的可行性</th>\n<th>每卡理论上限，忽略页尾</th>\n<th>为什么还不能直接从预算减掉</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>取消滑窗层的索引页</td>\n<td>30 × T × 132 ≈ <strong>3.87 GiB</strong></td>\n<td><code>indexer_types</code> 全为 <code>full</code>。通用池对跳过 Top-k 的层才分配空占位。窗口层使用自己的选址器，需把“无需存 key”和“复用上一层 Top-k”分开表达</td>\n</tr>\n<tr>\n<td>将滑窗主 KV 改成专用环</td>\n<td>单请求只留 512 行时，30 × (T − 512) × 1,152 ≈ <strong>33.73 GiB</strong></td>\n<td>需要按并发独立留窗口，还要处理分块预填充、草稿暂写、回退、前缀复用及跨机传输。不能把整个服务上下文改成 512</td>\n</tr>\n<tr>\n<td>稀疏层索引按组紧凑存储</td>\n<td>12 × 132 × T × 3/4 ≈ <strong>1.16 GiB</strong></td>\n<td>当前每组只用首位置。若压紧，写入、取页、换入换出和 PD 传输必须同步改变地址映射</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>复核链条为 <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/configs/model_config.py#L734-L812\">配置的共享判定和 kpool 默认值</a> → <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/mem_cache/index_key_cache.py#L59-L90\">通用索引页形状</a> → <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/mem_cache/memory_pool.py#L6480-L6490\">每条索引的字节数</a> → <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/mem_cache/memory_pool.py#L6945-L6971\">环形缓冲分配</a>与<a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/mem_cache/kv_cache_configurator.py#L3572-L3591\">预算扣除</a>。<code>compressed_indexer_compress_ratio=4</code> 和通用池的 <code>index_kpool</code> 是不同参数。该模型未将后者设为 4。</p>\n\n\n<h3>3.4　分块、跨机和前缀命中要恢复什么</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>场景</th>\n<th>假设停在 8,194</th>\n<th>漏掉状态的后果</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>分块 Prefill</td>\n<td>8,192～8,194 的原始 key 还在环里，后一块进来 8,195 时才能合成一组</td>\n<td>同一段输入仅改变分块点就可能改变后续检索</td>\n</tr>\n<tr>\n<td>多模态前缀缓存</td>\n<td>保留已完成组的压缩 key、图像位置和 Engram 所需历史。恢复用于哈希的视觉 ID</td>\n<td>图片后的第一个短语可能和首次请求走不同查表路径</td>\n</tr>\n<tr>\n<td>PD 分离</td>\n<td>将 MLA、相关索引、未完成组、Engram 和 mRoPE 状态一同交给 Decode。草稿还使用目标隐藏状态</td>\n<td>只有主 KV 时，D 端无法完整接续选址和短语记忆</td>\n</tr>\n<tr>\n<td>目标验算</td>\n<td>多个候选先暂写，按接受长度推进请求。下一轮只允许读取有效前缀</td>\n<td>被拒的候选有机会污染下一组 key 或下一个三元组</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>在 <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/models/hunyuan_v4_flash.py#L904-L936\"><code>FlashIndexPool.forward</code></a> 里，普通 Decode、目标验算和其余预填充分别进入三条更新路径。检查部署时可以在第 3、4、5 个位置切块，固定贪心设置，对照冷请求、命中前缀和 PD 三种路径的首个分歧位置。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æ»çªå± Â· L26",
+            "detail": "64 ä¸ªæ¥è¯¢å¤´",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "ç´æ¥çææè¿ 512 ä¸ªä¸æ ",
+            "detail": "7,683 å° 8,194ï¼å«å½åä½ç½®",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "è¯»å L26 èªå·±ç MLA é¡µ",
+            "detail": "åªè®¿é®å°¾é¨ï¼æ§è¡ä»å¨éç¨æ± ä¸­",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "DFly2.1 怎样复用主模型",
+      "html": "<p>沿同一轮请求，区分候选命中、返回内容和已写入的 KV。</p>\n\n\n<h3>4.1　先看草稿头的权重变化</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>证据</th>\n<th>DFly2 → DFly2.1</th>\n<th>运行时发生什么</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>起点融合</td>\n<td><code>slot0 → fuse012</code>，多出 <code>gate1</code> 和 <code>gate2</code></td>\n<td>起点嵌入和目标隐藏状态分别归一化，拼接后投影，同一份融合结果通过三个门加到槽 0、1、2</td>\n</tr>\n<tr>\n<td>校正位置</td>\n<td>旧 <code>hidden_correction</code> 的 5 项移除，新增 <code>logit_correction</code> 的 7 项</td>\n<td>新版在词表分数上加修正，保留每个候选自己的缩放</td>\n</tr>\n<tr>\n<td>修正宽度</td>\n<td><code>down_proj</code> 输出 128 维，<code>out_proj.weight [120832,128]</code></td>\n<td>把低维校正量映射到完整词表，再与主词表头给草稿算出的分数相加</td>\n</tr>\n<tr>\n<td>置信度</td>\n<td><code>confidence_head.proj.weight</code> 从 <code>[1,3072]</code> 变为 <code>[1,3200]</code></td>\n<td>3,072 维隐藏状态再拼 128 维校正信息。存在这个头不能证明服务启用了自适应草稿长度</td>\n</tr>\n<tr>\n<td>宽度</td>\n<td><code>dfly_block_size=8</code>，<code>sample_from_anchor=true</code>，<code>slot_scale [7]</code></td>\n<td>验证宽度 V = 8，草稿查询宽度 Q = 7。按 V 给 7 个校正槽索引会越界</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>抽样中把 <code>slot_scale</code> 的 7 个 BF16 值全部读了回来，共 14 字节。两版精度包这段数据的 SHA-256 相同，数值范围是 0.9140625～1.28125。它支持“各槽位有不同缩放”这个判断，不能用来预测接受率。参见<a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/models/hunyuan_v4_dfly.py#L472-L636\">融合和校正实现</a>。</p>\n\n\n<h3>4.2　缓存共用到哪一层</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>草稿层</th>\n<th>D0</th>\n<th>D1</th>\n<th>D2</th>\n<th>D3</th>\n<th>D4</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>从主模型读取 KV</td>\n<td>L25</td>\n<td>L29</td>\n<td>L33</td>\n<td>L37</td>\n<td>L41</td>\n</tr>\n<tr>\n<td>从主模型取得候选下标</td>\n<td>L25</td>\n<td>L29</td>\n<td>L33</td>\n<td>L37</td>\n<td>L41</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>以 D0 为例，L25 已经给历史组打过分。<code>_capture_dfly_topk</code> 在预填充结束时保留每个请求的末行，在验算时保留候选行。草稿侧的 <code>DFlyExternalIndexer</code> 直接取准备好的下标，再按这些地址访问 L25 的缓存。D1 读取 L29，依此类推，五层各用自己的选址结果。</p>\n\n\n<p>草稿复用两样东西，一是历史内容，二是主模型已经挑好的位置。这样省去了另一套随上下文增长的长期 KV 和重复的全历史筛选。五层参数、草稿块内计算、候选位置、校正头和验算时的暂存仍需显存。主模型仍承担长前缀预填充和后续检索。</p>\n\n\n<h3>4.3　接受 A、B 后为什么 X 还没有 KV</h3>\n\n\n<div><strong>跟一条请求核对结果</strong><br>前缀 247 行，主模型用 P 预测 A，用 A 预测 B，再用 B 预测 X。第 3 项与 C 不同，本轮返回 A、B、X，保留 P、A、B 的 KV，共 250 行。下一轮将 X 当作输入，写入下标 250。</div>\n\n\n<div><p>下图固定在 247 行前缀、命中 A 和 B 的情况，便于逐格核对。上方回放保留你修改后的输入。</p></div>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-007.svg\" alt=\"一次投机验算的输入、输出和下一次提交\"></figure>\n\n\n<p>设系统已经把图 2 的 247 个位置算完，主模型刚刚选出 P。P 已能返回给用户，它作为输入的那次前向还没发生。用字母代表 token，方便区分“读进了哪一个”和“预测出了哪一个”。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>验证位置</th>\n<th>这次喂给主模型</th>\n<th>从当前位置预测</th>\n<th>处理结果</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>247</td>\n<td>P</td>\n<td>A</td>\n<td>与草稿第一项相同，保留 P 的 KV</td>\n</tr>\n<tr>\n<td>248</td>\n<td>A</td>\n<td>B</td>\n<td>与第二项相同，保留 A 的 KV</td>\n</tr>\n<tr>\n<td>249</td>\n<td>B</td>\n<td>X</td>\n<td>与草稿第三项 C 不同，保留 B 的 KV，输出 X</td>\n</tr>\n<tr>\n<td>250～254</td>\n<td>C 到 G</td>\n<td>后续预测基于错误前缀</td>\n<td>这段暂写不能作为有效历史继续读</td>\n</tr>\n<tr>\n<td>下一轮 250</td>\n<td>X</td>\n<td>再预测下一词</td>\n<td>此时才真正计算并写入 X 的 KV</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>日志应该怎么看</strong>　这一轮命中 2 个草稿，向用户新增 3 个 token，已缓存长度从 247 变为 250，当前有效下标是 0～249。新增内容 A、B、X 和新增缓存 P、A、B 各有 3 个，两组相差一位。只看接受长度 3，不能说命中了 3 个草稿。</p>\n</aside>\n\n\n<div><table>\n<thead>\n<tr>\n<th>源码入口</th>\n<th>应该核对的动作</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/configs/hy_v4_flash.py#L398-L440\">配置解析</a></td>\n<td>校验层号、并行切分，分别保存查询和验证宽度</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/models/hunyuan_v4_flash.py#L745-L759\">缓存下标捕获</a>与<a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/models/hunyuan_v4_flash_dfly.py#L50-L62\">外部索引</a></td>\n<td>一个记录目标层的选中位置，一个直接返回这些位置</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/models/hunyuan_v4_flash_dfly.py#L329-L425\"><code>draft_into_verify</code></a></td>\n<td>以 V 分配验证槽，草稿只取前 Q 行和相应位置。取出起点，组织候选再写回验证输入</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/speculative/dfly_worker_v2.py#L337-L398\"><code>DFlyWorkerV2</code> 的提交逻辑</a></td>\n<td>由命中数与 bonus 形成 <code>accept_lens</code>，按它推进前缀。bonus 进入下一块起点</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<h3>4.4　同一个 max，为什么有时成功、有时报错</h3>\n\n\n<p>用同一条图片问题运行旧版和新版 Jinja，再用轻量请求对象单独执行主线 <a href=\"https://github.com/sgl-project/sglang/blob/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab/python/sglang/srt/parser/hunyuan_reasoning.py#L7-L52\"><code>normalize_hunyuan_reasoning_effort</code></a>。前者测试模型文件，后者测试服务端适配函数。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>输入</th>\n<th>直调新版模板</th>\n<th>SGLang 已匹配 hunyuan / hunyuan_effort 时</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>不传</td>\n<td>默认 high，扩展后 247 个位置</td>\n<td>high</td>\n</tr>\n<tr>\n<td><code>no_think</code></td>\n<td>扩展后 250 个位置，包含封闭的思考标记</td>\n<td>no_think</td>\n</tr>\n<tr>\n<td><code>max</code></td>\n<td>旧版可渲染，新版报 <code>should be no_think/high</code></td>\n<td>归一成 high。服务收到 max 也未必提供更高一级推理预算</td>\n</tr>\n<tr>\n<td>顶层 high，模板参数 no_think</td>\n<td>单独渲染模板只接收传入它的参数</td>\n<td>顶层优先，函数删除模板字典里的同名项</td>\n</tr>\n<tr>\n<td>只传 <code>enable_thinking=false</code> 到模板参数</td>\n<td>此开关没有列入新版模板的两种 effort</td>\n<td>归一成 no_think</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>这里的函数测试没有经过实际 HTTP 请求校验、网关和流式解析。迁移时统一给 <code>high</code> 或 <code>no_think</code>，检查响应中的推理内容、最终文本、工具名、参数和结束原因。若收到参数错误，先分清是接口校验失败、解析器未识别，还是 Jinja 拒绝了最终值。</p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "选卡、容量和上线参数",
+      "html": "<p>把量化格式、切分粒度和单卡预算放在一起看。</p>\n\n\n<h3>5.1　量化到底省在哪里</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-008.svg\" alt=\"权重体积按真实张量分组\"></figure>\n\n\n<div><table>\n<thead>\n<tr>\n<th>按分片头归类，GiB</th>\n<th>标准版</th>\n<th>腾讯 INT4</th>\n<th>为什么变化</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>41 层路由专家及其量化参数</td>\n<td>276.750</td>\n<td>71.350</td>\n<td>4 bit 打包，另带 BF16 分组缩放</td>\n</tr>\n<tr>\n<td>4 张 Engram 嵌入主表</td>\n<td>118.018</td>\n<td>118.018</td>\n<td>两版都为 BF16，四表合计 63,360,615,936 个值</td>\n</tr>\n<tr>\n<td>主干注意力</td>\n<td>9.303</td>\n<td>5.420</td>\n<td>部分 Q、门控和输出投影做 128 × 128 块 FP8</td>\n</tr>\n<tr>\n<td>DFly 草稿</td>\n<td>1.587</td>\n<td>1.190</td>\n<td>选定线性层走 FP8，保留校正头等其他张量</td>\n</tr>\n<tr>\n<td>视觉路径、其余前馈、词表和其他参数</td>\n<td>4.621</td>\n<td>4.621</td>\n<td>包含共享专家、查表辅助投影和视觉投影等</td>\n</tr>\n<tr>\n<td><strong>合计，不含文件头</strong></td>\n<td><strong>410.279</strong></td>\n<td><strong>200.599</strong></td>\n<td>省 <strong>209.680 GiB</strong>，约 51.1%</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>怎么从打包张量还原原矩阵</strong>　L1 的 <code>down_proj</code> 从 <code>[512,1536,1536]</code> 变成 <code>down_proj_packed [512,1536,192]</code>。I32 每个元素装 8 个 4 bit 值，192 × 8 正好是 1,536。与它配套的 <code>down_proj_scale [512,1536,12]</code> 每 128 个权重共享一个缩放值，1,536 ÷ 128 = 12。把打包后的 I32 个数当参数量会少算 8 倍。</p>\n</aside>\n\n\n<p><a href=\"https://huggingface.co/tencent/Hy4.1-flash-INT4/blob/511b3709fccd1889fbc2f5abb8b957fbdbaf1872/config.json\">腾讯 INT4 配置</a>把 <code>kv_cache_scheme</code> 设为空。权重位宽不能推出 KV 精度。另一个值得复核的差异是 Cookbook 描述中提到的 FP8 Engram 与这份固定版本的表头不一致。这里按下载到的表头算文件体积，运行时另查实际加载 dtype，未假设发生二次量化。</p>\n\n\n<h3>5.2　单机至少要多少显存</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<p>按一份副本、无卸载、总驻留 token 槽为 T 算。先以权重平均分摊给出可复核的小计，再用一组明确的余量假设做选卡筛查。商业卡标称 GB、CUDA 可见 GiB 和引擎日志的 GB 标签要分列记录。</p>\n\n\n<div><pre><code>每卡平均权重 W = 权重净字节数 ÷ TP ÷ 2³⁰\n常规缓存 K ≈ T × 42 × (1,152 + 132) ÷ 2³⁰ GiB\n规划容量 ≈ (W + K + 12 GiB) ÷ 0.90\n</code></pre></div>\n\n\n<p>12 GiB 是本例给复制权重、页尾、环、工作区等留下的合并假设，0.90 是演算用的预算比例。两者都没有在目标机器上校准。此处用平均值筛掉明显放不下的方案，最终要把 W 换成各卡中最高的实测值，并核对最大池长。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>方案</th>\n<th>W 平均每卡</th>\n<th>32K 小计</th>\n<th>128K 小计</th>\n<th>1M 小计</th>\n<th>1M 规划值</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>标准 TP4</td>\n<td>102.57</td>\n<td>104.22</td>\n<td>109.15</td>\n<td>155.23</td>\n<td><strong>185.82 GiB</strong></td>\n</tr>\n<tr>\n<td>标准 TP8</td>\n<td>51.28</td>\n<td>52.93</td>\n<td>57.87</td>\n<td>103.95</td>\n<td><strong>128.83 GiB</strong></td>\n</tr>\n<tr>\n<td>INT4 TP4</td>\n<td>50.15</td>\n<td>51.80</td>\n<td>56.73</td>\n<td>102.81</td>\n<td><strong>127.57 GiB</strong></td>\n</tr>\n<tr>\n<td>INT4 TP8 EP2</td>\n<td>25.07</td>\n<td>26.72</td>\n<td>31.66</td>\n<td>77.74</td>\n<td><strong>99.71 GiB</strong></td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>选卡判断</strong>　标准版单机 4 卡跑满 1M 可优先验证 B300 / GB300，8 卡可验证 H200。8 张每卡 96 GiB 的机器即使跑 INT4，在上述假设下距规划值仍差约 3.71 GiB/卡。旧 H20 集群可以先验短上下文，不能从旧服务 TP8 推断新权重可直接放满 1M。仅有容量余量也不能证明硬件的算子路径可用。</p>\n\n\n<aside>\n<p><strong>一条与多条请求</strong>　8 条无共享前缀的 128K 请求，静态槽数就等于 1M。若每条还要再输出 4K，应额外预留 32K 个槽，约增加 1.65 GiB/卡。单条请求的输入、图像占位、历史与生成也要共同满足 1,048,576 的模型限制。</p>\n</aside>\n\n\n<section><h4>估算每卡需要多少显存</h4><small>与上表同一口径。BF16 主 KV、通用索引、无卸载、无前缀共享，按 64 个槽向上取整。</small>\n<div><p>标准版 TP8，单请求、预留 12 GiB、预算比例 0.90。总长度为 4,096 时约需 <b>70.55 GiB/卡</b>，为 1M 时约需 <b>128.83 GiB/卡</b>。</p><small>固定算例。预算包含权重和缓存，实际启动还需检查算子和分池约束。</small></div><div>\n\n<small>可见显存请替换为目标机器各卡最小实测值。仅评估容量，实际启动还受算子和调度约束。</small></div></section>\n\n\n<h3>5.3　为什么 INT4 要考虑专家并行</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-009.svg\" alt=\"按一名专家的中间维度划分量化组\"></figure>\n\n\n<p><a href=\"https://github.com/sgl-project/sglang/blob/fcde9ef1921cc97766d78ec0750712a6bb995dc8/python/sglang/srt/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a8_fp8_moe.py#L91-L152\">W4A8 加载器</a> 要求分片后的中间维度仍能被 128 整除。这里 MoE 的张量并行度是 TP ÷ EP。TP8 直接切出 192 列，无法按 128 整组装载。EP2 先按专家分两组，每组四卡再切，每卡 384 列，刚好三个组。TP4 时 EP1 已经对齐。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>硬件和任务</th>\n<th>首选起点</th>\n<th>需要验证的路径</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>4 × B300 / GB300，验证效果</td>\n<td>标准版 TP4，先关投机</td>\n<td>Cookbook 在 B300 报告每卡权重约 105.11 GB、池长 1,866,688。先核对单机能否容纳一条长请求</td>\n</tr>\n<tr>\n<td>4 × B300 / GB300，优化吞吐</td>\n<td><a href=\"https://huggingface.co/RadixArk/Hy4.1-flash-NVFP4\">RadixArk NVFP4</a> TP4，<code>--quantization modelopt_fp4</code></td>\n<td>社区转换版，需另验质量和格式。专用路径利用 Blackwell FP4 算子。未对这个第三方包做全分片审计</td>\n</tr>\n<tr>\n<td>8 × H200</td>\n<td>标准 TP8 作对照，腾讯 INT4 TP8 EP2 作优化组</td>\n<td>Cookbook 分别记录 53.84 / 27.98 GB 每卡权重，池长 1,162,368 / 1,677,760。INT4 查 SM90 CUTLASS W4A8</td>\n</tr>\n<tr>\n<td>B300 直接加载腾讯 INT4</td>\n<td>容量对照组</td>\n<td>特定实现中 <code>_use_cutlass_w4a8</code> 要求 SM90 且未强制 Triton。Blackwell 回退 Triton W4A16，节省空间不一定节省时间</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<h3>5.4　第一轮部署怎么配</h3>\n\n\n<p>以下为<strong>候选命令</strong>，假设容器内已有专用版本和固定 revision 的模型文件。第一次对照不启投机，限制并发和上下文以缩短排查路径。先确认日志里的模型类、量化后端、KV dtype、池长、解析器命中，再逐项增加。</p>\n\n\n<div><pre><code># 4 × B300 / GB300，标准版本地目录。容器镜像 lmsysorg/sglang:hy4.1-flash\nsglang serve --model-path /models/Hy4.1-flash --tp 4 \\\n  --context-length 131072 --max-running-requests 8 \\\n  --reasoning-parser auto --tool-call-parser auto --port 30000\n\n# 8 × H200，腾讯 INT4。与上一个命令分开启动\nsglang serve --model-path /models/Hy4.1-flash-INT4 --tp 8 --ep-size 2 \\\n  --context-length 131072 --max-running-requests 8 \\\n  --reasoning-parser auto --tool-call-parser auto --port 30000\n</code></pre></div>\n\n\n<div><table>\n<thead>\n<tr>\n<th>后续只改一组变量</th>\n<th>怎么设</th>\n<th>用什么判断</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>贪心投机</td>\n<td>增加 <code>--speculative-algorithm DFLY</code>。优先由配置读取 block size 8，核对 Q7/V8</td>\n<td>请求 <code>temperature=0</code>，对照无投机组的逐题输出、接受长度和 TPOT。不要照搬上一版的 5</td>\n</tr>\n<tr>\n<td>采样与结构化</td>\n<td>普通采样按腾讯建议 <code>temperature=0.9, top_p=1.0</code>。严格工具、JSON Schema 和非贪心路径先关闭投机</td>\n<td>工具参数可解析且符合 Schema，流式和非流式符合相同约束</td>\n</tr>\n<tr>\n<td>满长度</td>\n<td>在池长足够时将 <code>--context-length</code> 改为 1,048,576。首轮单请求，按输出预算倒扣输入</td>\n<td>同时检查可分配 token、首字延迟和尾部取证。请求没被拒绝不足以证明答案读到了首段</td>\n</tr>\n<tr>\n<td>显存和并发</td>\n<td>首次保留静态显存默认值。记录分配后余量，再调 <code>--mem-fraction-static</code> 和 <code>--max-running-requests</code></td>\n<td>长 Prefill 峰值不足时先降分块大小或并发。池不够时核查复制权重、临时空间和请求行数，不盲目抬高静态比例</td>\n</tr>\n<tr>\n<td>HiCache 与 PD</td>\n<td>仅在前缀复用高或预填充明显干扰解码时单独试。先统一部署，再试缓存或 1P1D</td>\n<td>比较 TTFT、传输时长、恢复后的首个输出及 P99 TPOT，单独计入预填充卡数</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>以上取舍参考 <a href=\"https://docs.sglang.io/cookbook/autoregressive/Tencent/Hy4.1-flash\">SGLang Cookbook</a> 与 <a href=\"https://huggingface.co/tencent/Hy4.1-flash/blob/e08355106a4203e212bc512c809912a28d2509ff/README.md\">腾讯部署示例</a>。仓库名识别不等于支持完整加载，正式上线应固定镜像摘要、模型 revision 和实际运行参数。</p>"
+    },
+    {
+      "id": "chapter-06",
+      "title": "怎样评估升级值不值得",
+      "html": "<p>用同一工作负载看开关前后的变化，最后核对逐题结果与源码版本。</p>\n\n\n<h3>6.1　同一批卡上先看开关前后</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-hy-41-flash/figures/figure-010.svg\" alt=\"低并发与多路输出的差别\"></figure>\n\n\n<p>图 10 来自 <a href=\"https://docs.sglang.io/cookbook/autoregressive/Tencent/Hy4.1-flash#23-verified-4b300-decode-throughput--speculative-acceptance\">SGLang Cookbook 第 2.3 节</a>。4 × B300、TP4、8 条技术提示、贪心、最多生成 256 个 token，预热前清缓存。左图是单请求，右图是八路合计，刻度不同。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>权重</th>\n<th>开启后的平均接受长度</th>\n<th>单请求关 → 开，tok/s</th>\n<th>8 路合计关 → 开，tok/s</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>标准版</td>\n<td>2.85</td>\n<td>165.40 → 247.11，+49.4%</td>\n<td>835.91 → 818.56，−2.1%</td>\n</tr>\n<tr>\n<td>腾讯 INT4</td>\n<td>2.85</td>\n<td>91.55 → 97.00，+6.0%</td>\n<td>333.24 → 298.84，−10.3%</td>\n</tr>\n<tr>\n<td>社区 NVFP4</td>\n<td>2.97</td>\n<td>173.09 → 261.57，+51.1%</td>\n<td>900.44 → 1,177.65，+30.8%</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>同样是 2.85，标准版与 INT4 的单请求增幅相差很大。验算要多跑候选，草稿也有计算开销。并发升高后，单轮省下的调度成本与增加的计算量谁占主导，要在具体后端上测。这里的测试没有足够的内核耗时分解，不能把差值全部归因于一个算子。</p>\n\n\n<h3>6.2　把输出吞吐折算到单卡</h3>\n\n\n<details><summary>展开复核材料与命令</summary>\n<p>下面是另一组随机输入测试。输入 2,048、输出 1,024，温度 0、seed 42。NVFP4 两行并发 128，最大运行请求数 128。H200 两行并发 32，默认运行上限 48。每卡值为本表总输出吞吐除以一份副本使用的 GPU 数。</p>\n<div><table>\n<thead>\n<tr>\n<th>硬件与权重，均开 DFly</th>\n<th>合计输出 tok/s</th>\n<th>每卡输出 tok/s</th>\n<th>TTFT P50</th>\n<th>TPOT P99</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>4 × B300 NVFP4</td>\n<td>7,799.25</td>\n<td>1,949.81</td>\n<td>2,251.21 ms</td>\n<td>20.36 ms</td>\n</tr>\n<tr>\n<td>4 × GB300 NVFP4</td>\n<td>7,956.08</td>\n<td>1,989.02</td>\n<td>1,977.92 ms</td>\n<td>20.26 ms</td>\n</tr>\n<tr>\n<td>8 × H200 标准</td>\n<td>2,580.19</td>\n<td>322.52</td>\n<td>503.18 ms</td>\n<td>15.68 ms</td>\n</tr>\n<tr>\n<td>8 × H200 INT4</td>\n<td>2,718.08</td>\n<td>339.76</td>\n<td>544.65 ms</td>\n<td>14.28 ms</td>\n</tr>\n</tbody>\n</table></div>\n<aside>\n<p><strong>怎样读表</strong>　B300 同一高并发设置下，NVFP4 关闭投机时是 7,174.83 tok/s，开启后提高约 8.7%。小批量图上的 51.1% 不能套到这里。H200 行并发、权重和卡数都不同，不用它们给不同卡型排性价比。这里也没有把输入 token 加入分子。</p>\n</aside>\n</details>\n\n\n<h3>6.3　准确率的差异有没有说服力</h3>\n\n\n<details><summary>展开复核材料与命令</summary>\n<p>社区在 8 × H200 上取 GSM8K 前 200 题，贪心，<code>max_tokens=2048</code>，并发 32。下面用原始计数重算 Wilson 95% 区间，展示小样本的量级。</p>\n<div><table>\n<thead>\n<tr>\n<th>配置</th>\n<th>正确数</th>\n<th>分数</th>\n<th>单组 95% 区间</th>\n<th>平均接受长度</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>标准，关</td>\n<td>191/200</td>\n<td>95.5%</td>\n<td>91.67%～97.61%</td>\n<td>—</td>\n</tr>\n<tr>\n<td>标准，开</td>\n<td>187/200</td>\n<td>93.5%</td>\n<td>89.20%～96.16%</td>\n<td>3.57</td>\n</tr>\n<tr>\n<td>INT4，关</td>\n<td>188/200</td>\n<td>94.0%</td>\n<td>89.81%～96.53%</td>\n<td>—</td>\n</tr>\n<tr>\n<td>INT4，开</td>\n<td>187/200</td>\n<td>93.5%</td>\n<td>89.20%～96.16%</td>\n<td>3.52</td>\n</tr>\n</tbody>\n</table></div>\n<p>题目按顺序截取，区间没有处理选题偏差。四组使用相同题目，仅凭汇总计数也拿不到逐题的配对关系。正式对比要记录旧对新错、旧错新对的题号，核查截断、格式解析和数值差异，再做配对 bootstrap 或 McNemar 检验。保留超时、空答和截断在全量分母中的位置。</p>\n</details>\n\n\n<h3>6.4　实际服务的验证顺序</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<div><table>\n<thead>\n<tr>\n<th>顺序</th>\n<th>固定条件，只改变一个因素</th>\n<th>必须带回的证据</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>先验证模型迁移</td>\n<td>两版 Flash 用相同语义的提示、同一套题和贪心，先关闭投机，记录各自模板渲染结果</td>\n<td>逐题结果、输入 ID 数、首个输出、结束原因、trace ID</td>\n</tr>\n<tr>\n<td>再验证量化</td>\n<td>新版标准与 INT4 各跑一次，不同时改并行之外的采样参数</td>\n<td>量化内核、权重峰值、错误样本、置信区间与图片问答结果</td>\n</tr>\n<tr>\n<td>再打开 DFly</td>\n<td>同一权重比较开启和关闭。覆盖普通对话、代码、图片和多轮工具，严格约束单列对照</td>\n<td>真实草稿命中数、验算轮数、bonus、接受长度、TPOT 和拒绝后的首个 token</td>\n</tr>\n<tr>\n<td>验证缓存正确性</td>\n<td>在 511/512/513、2,047/2,048/2,049 和 4 的倍数前后切分。对 32K、128K、1M 在头中尾放不同证据</td>\n<td>服务实际 token 数、冷暖命中、越限行为、图像数值能否正确回忆</td>\n</tr>\n<tr>\n<td>最后测容量</td>\n<td>先固定 2K/1K 与 16K/512，分别扫并发 1、8、32、64、128。长请求从并发 1 起</td>\n<td>统一预热、时长和成功口径，至少三次独立轮次。保留队列、TTFT、TPOT、每卡输出、失败率和显存峰值</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>若接入现有 <code>day0_verify.py</code>，先记录脚本版本和 <code>--help</code>，用真实路由名填入下方命令。脚本覆盖通用用例，逐 token 比对、缓存边界与引擎接受长度还需额外采集。这里未向生产发送请求。</p>\n\n\n<div><pre><code>./venv/bin/python -u day0_verify.py --models \"$MODEL_SERVICE\" \\\n  --checks chat,thinking,multimodal,toolcall,context,bench,perf \\\n  --context-levels 8k,64k --perf-concurrencies 1 8 32\n</code></pre></div>\n\n\n<h3>6.5　复核入口</h3>\n\n\n<details><summary>展开复核材料与命令</summary>\n<div><table>\n<thead>\n<tr>\n<th>证据</th>\n<th>去哪里查</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>腾讯权重与许可证</td>\n<td><a href=\"https://huggingface.co/tencent/Hy4.1-flash/tree/e08355106a4203e212bc512c809912a28d2509ff\">标准版清单</a>、<a href=\"https://huggingface.co/tencent/Hy4.1-flash-INT4/tree/511b3709fccd1889fbc2f5abb8b957fbdbaf1872\">INT4 清单</a>、<a href=\"https://huggingface.co/tencent/Hy4.1-flash/blob/e08355106a4203e212bc512c809912a28d2509ff/LICENSE\">Tencent Hy License v1.0</a>。使用前按原文核对适用条款</td>\n</tr>\n<tr>\n<td>引擎与样本</td>\n<td><a href=\"https://github.com/sgl-project/sglang/commit/d9a2c2366552bfe7e95d10df99fd0b7bed5bbeab\">主线固定提交</a>、<a href=\"https://github.com/sgl-project/sglang/commit/fcde9ef1921cc97766d78ec0750712a6bb995dc8\">首日适配快照</a>、<a href=\"https://github.com/huggingface/transformers/pull/50903\">Transformers PR 50903</a>、<a href=\"https://docs.sglang.io/cookbook/autoregressive/Tencent/Hy4.1-flash\">公开测试原表</a></td>\n</tr>\n<tr>\n<td>本地离线包</td>\n<td><code>evidence/audit.json</code> 保存分项字节数和新增、删除、变形列表。各版本的 <code>manifest.tsv</code> 列出官方 URL、文件字节数、LFS SHA-256。<code>header_checks.tsv</code>、<code>sample_checks.json</code> 记录分片头与样本</td>\n</tr>\n<tr>\n<td>验证边界</td>\n<td>分片头检查覆盖索引归属、dtype、形状、连续偏移和文件末端。13 个样本共 122,908 字节。整片数据的 SHA-256 仍须在有完整权重的机器上校验</td>\n</tr>\n</tbody>\n</table></div>\n<div><pre><code># 在解压后的报告根目录复算。模板测试需要 jinja2 和 tokenizers\npython3 scripts/audit.py\npython3 scripts/example.py\npython3 scripts/replay.py\n\n# 如本地另有完整分片，可逐个校验官方 SHA-256\npython3 scripts/verify_full.py evidence/Hy4.1-flash/manifest.tsv /models/Hy4.1-flash\n</code></pre></div></details>"
+    }
+  ],
+  "diagram": {
+    "title": "Hy4 Flash：稀疏层、滑窗层与 Engram 权重分别负责什么",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "文本 / 图像",
+        "detail": "模板或视觉塔投影，进入 hidden 3072",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "12 个 Sparse 层",
+        "detail": "选择最多 2048 历史位置",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "30 个 SWA 层",
+        "detail": "512 causal window；按层布局交织",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "Latent MoE",
+        "detail": "512 路由专家中选 16，另有共享专家",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "Engram",
+        "detail": "固定 bigram/trigram 查表权重（1/11/21/31 层）",
+        "column": 0,
+        "row": 1,
+        "tone": "weights"
+      },
+      {
+        "id": "n5",
+        "label": "DFly2 / DFly2.1",
+        "detail": "草稿提出候选，主模型验证；版本能力分开核对",
+        "column": 1,
+        "row": 1,
+        "tone": "control"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "图文位置进入主干"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "稀疏/滑窗按固定层表交织"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "前馈计算"
+      },
+      {
+        "from": "n4",
+        "to": "n3",
+        "label": "局部短语记忆融合"
+      },
+      {
+        "from": "n3",
+        "to": "n5",
+        "label": "目标状态与草稿候选"
+      }
+    ]
+  }
+}

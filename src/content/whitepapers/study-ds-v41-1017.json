@@ -1,0 +1,638 @@
+{
+  "kind": "model-study",
+  "id": "study-ds-v41-1017",
+  "title": "DeepSeek-V4.1-Flash-1017 技术解读",
+  "summary": "CED、CSA2、原生视觉、Agent 协议和社区适配。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT）",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/1bae0e1088993b9b82de08f59de5be5a34e42170"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "DeepSeek",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "ds-v41-1017",
+    "DeepSeek",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/1bae0e1088993b9b82de08f59de5be5a34e42170",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "更新定位",
+      "html": "<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-001.svg\" alt=\"1017 更新的阅读地图\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<h3>更新证据</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-002.svg\" alt=\"模型结构不变，哪些资产发生变化\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>官方模型卡将 1017 定义为 V4.1-Flash 的 <strong>minor update</strong>。对保留的旧快照 <code>fb2764a</code> 做内容比较：<code>config.json</code>、<code>tokenizer.json</code>、<code>tokenizer_config.json</code>、权重索引均逐字节相同；48 个分片的 LFS SHA-256 全部不同，但文件大小、索引键和分片映射保持一致。由此可确认“架构配置与分片布局延续、检查点内容更新”，不能据此推导具体训练配方，也不能说每一个张量都发生变化。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/README.md\">模型卡</a>、<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/config.json\">配置</a></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>参考实现变化</strong></th>\n<th><strong>定位</strong></th>\n<th><strong>工程含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>每次属于 index K 源的 forward 都重新发布共享指针</td>\n<td><code>Indexer.forward</code></td>\n<td>不把共享指针更新限制在压缩组刚完成的时刻</td>\n</tr>\n<tr>\n<td>主干及 DSpark 的 O 分组投影前增加 <code>act_quant</code></td>\n<td><code>Attention.forward</code> / <code>DSparkAttention.forward</code></td>\n<td>BF16 einsum 路径显式模拟 FP8 激活量化语义</td>\n</tr>\n<tr>\n<td>工具命名空间、图像收集顺序和回合边界修正</td>\n<td><code>encoding.py</code></td>\n<td>权重能加载，仍可能因提示编码偏差损失 Agent 能力</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>这些是新旧参考代码的静态差异；没有证据能把评测提升分别归因到某一行修正。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">模型实现</a>、<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/encoding.py\">编码实现</a></p>\n\n\n<h3>能力变化</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-003.svg\" alt=\"原报告技术图示\">\n</div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>横条展示官方模型卡自报结果，未在本次复现。最大可见增量集中在 Terminal-Bench 4.0 和 ProgramBench 等任务；不同评测不能求平均得到“综合提升率”。工具、框架、版本和采样口径会影响结果，ZeroBench-main 采用 Pass@5，HLE 的纯文本子集另标 44.0 / 39.1。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/README.md\">完整评测表</a></p>\n\n\n<p>官方同时声称任务耗时及输出长度下降，但新模型卡没有提供完整逐请求时间、token 数或成本分布，本文不补造加速倍数。更新日志明确 API 仍通过 <code>deepseek-flash</code> 访问新版本，并建议 DeepSeek Harness 升级至 <code>0.2.1-rc.1</code> 及以上；同日发布的 Search/Fetch API 是独立产品能力，不能视为检查点内置搜索执行器。<a href=\"https://api-docs.deepseek.com/updates/\">官方更新日志</a></p>",
+      "diagram": {
+        "title": "1017 更新的阅读地图（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "更新证据配置相同 · 48 分片变更",
+            "detail": "更新证据配置相同 · 48 分片变更",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "计算主干CED：20 + 20 层",
+            "detail": "计算主干CED：20 + 20 层",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "V4.1-Flash-1017架构延续 · 权重更新",
+            "detail": "V4.1-Flash-1017架构延续 · 权重更新",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "长上下文CSA2 · FP4 KV · 回放",
+            "detail": "长上下文CSA2 · FP4 KV · 回放",
+            "column": 3,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n4",
+            "label": "条件计算MoE · Engram · 视觉",
+            "detail": "条件计算MoE · Engram · 视觉",
+            "column": 0,
+            "row": 1,
+            "tone": "compute"
+          },
+          {
+            "id": "n5",
+            "label": "接入协议强度映射 · 工具与图像",
+            "detail": "接入协议强度映射 · 工具与图像",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "部署路径适配源码 · 正确性验收",
+            "detail": "部署路径适配源码 · 正确性验收",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "架构主干",
+      "html": "<h3>组件与规模</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-004.svg\" alt=\"多模态 CED 模型的组件边界\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>维度</strong></th>\n<th><strong>1017 配置</strong></th>\n<th><strong>使用时的解释</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>文本主干</td>\n<td>40 层、hidden 5120、64 个注意力头</td>\n<td>20 层因果 Encoder + 20 层 Decoder</td>\n</tr>\n<tr>\n<td>参数口径</td>\n<td>基础技术报告：552B backbone + 196B Engram</td>\n<td>不把逻辑参数量、打包后 numel 与磁盘 GB 混为一谈</td>\n</tr>\n<tr>\n<td>条件计算</td>\n<td>384 路由专家、Top-6、1 共享专家</td>\n<td>每层均为 MoE；专家中间维度 2304</td>\n</tr>\n<tr>\n<td>上下文</td>\n<td>1,048,576，YaRN factor 16</td>\n<td>原始长度 65,536；容量上限不等于所有请求都经济</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>架构解释使用 1017 的相同配置、当前参考实现以及它在模型卡中引用的 V4.1 基础技术报告。552B / 196B 与 8B / 16B 属于论文统计口径；不将其简单相加当作包含全部视觉、草稿和辅助头的检查点精确参数计数。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf\">基础技术报告</a></p>\n\n\n<h3>CED 的计算分工</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-005.svg\" alt=\"CED 为什么能减少输入计算\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>CED 的 Encoder 仍然是<strong>因果</strong>网络，不能套用双向 BERT Encoder 的理解。Decoder 的全局 KV 来自 Encoder 最终隐藏状态；长前缀可以先建立这部分状态，再为 Decoder 重放尾部局部窗口。它同时保留逐层 SWA，以维护局部信息。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf\">技术报告 §2.2</a></p>\n\n\n<p>官方可读参考 <code>Transformer.forward</code> 实际遍历 <code>self.layers</code> 的全部 40 层，<code>generate.py</code> 使用普通自回归采样。因此，直接运行参考脚本不能自动获得生产系统的 Prefill 截尾与 DSpark 调度收益；需核查引擎实现。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/README.md\">参考推理说明</a>、<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/models/deepseek_v4.py\">SGLang 主干</a></p>\n\n\n<h3>残差与专家</h3>\n\n\n<p>Single-Pass mHC 维持 <code>hc_mult=4</code> 路残差流，先混合输入、执行 Attention/MoE 子层，再更新残差与下一次混合信息；<code>hc_sinkhorn_iters=20</code>、<code>hc_eps=1e-6</code>。它改变的是跨子层信息传递与融合机会，不能在迁移实现时直接替换成一条普通 residual add。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">Block.hc_mixes/hc_pre/hc_post</a></p>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-006.svg\" alt=\"MoE 与 Engram 是两种不同的条件访问\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>MoE 使用 <code>sqrtsoftplus</code> 评分。模态专属 correction bias 参与专家选择，最终加权保留原始评分并归一化，缩放系数为 1.5。Engram 使用文本 n-gram 哈希查表并门控投影，在 Attention 之前注入 L1 与 L14；图像位置会屏蔽 n-gram 及 Engram 贡献。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">Gate / MoE / Engram</a>、<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/engram.py\">哈希布局</a></p>",
+      "diagram": {
+        "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "已有前缀 token",
+            "detail": "输入模板、文本与视觉位置",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "20 层 Encoder",
+            "detail": "因果编码前缀，生成共享历史状态",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "KV 来源层",
+            "detail": "全局 KV 与索引状态，后续层可引用",
+            "column": 2,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n3",
+            "label": "20 层 Decoder",
+            "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "token IDs"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "写共享状态"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "查询/读取历史"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "长上下文与缓存",
+      "html": "<h3>CSA2 的跨层复用</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-007.svg\" alt=\"CSA2 在层间共享什么\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>这三种模式是<strong>层的静态分工</strong>，不是路由器每个 token 动态选择三种算法。Full 同时创建全局 KV 和索引状态；Reindex 重新选位置；Reuse 沿用索引结果。每一层仍有独立 query 和局部 SWA，不能把共享 KV 误解为整个注意力计算共享。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/config.json\">配置源层列表</a>、<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">Attention / Indexer</a></p>\n\n\n<h3>两级稀疏索引</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-008.svg\" alt=\"两级索引怎样缩小搜索范围\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>第一层级减少后续索引评分的候选范围，第二层级选择实际读取位置；压缩倍率与层间共享又进一步减少需要存储的状态。三个维度分别是“存多少、共享几份、读哪些位置”，不能仅用一个 Top-k 数字概括全部复杂度。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">select_candidate_blocks</a>、<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/layers/attention/dsv4/dsv41_sparse.py\">SGLang CSA2 实现</a></p>\n\n\n<h3>运行态与持久态</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-009.svg\" alt=\"运行态与持久态 KV 的边界\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>按论文的 890 B/token 全局 KV 口径，满 1,048,576 token 对应约 <strong>0.869 GiB</strong>。这是该序列的全局缓存理论项，不含模型权重、局部窗口、页表、临时工作区、图捕获、分片冗余及并发请求。容量规划仍应以引擎实际 KV 布局和内存 profile 为准。官方 Python 参考用量化/反量化模拟数值，缓存由普通 <code>torch.zeros</code> 张量分配，不能把论文的紧凑存储字节数直接套到参考脚本的内存占用。</p>\n\n\n<p>SWA Bounded Replay 只重放最后一个窗口，是训练配合下的<strong>近似重建</strong>。精确重建的依赖范围可随层数累积到 <code>L × window</code>；128-token 重放降低了缓存持久化负担，但质量边界必须通过长前缀、多轮工具调用和恢复场景评测确认。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/main/DeepSeek_V41_Tech_Report.pdf\">技术报告 §2.3 / §4</a>、<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/models/deepseek_common/decoder_swa_bounded_replay.py\">SGLang 回放几何辅助逻辑</a></p>",
+      "diagram": {
+        "title": "CSA2 在层间共享什么（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Full",
+            "detail": "Full",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Reindex",
+            "detail": "Reindex",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "Reuse",
+            "detail": "Reuse",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "生成全局 KV生成 index K",
+            "detail": "生成全局 KV生成 index K",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "复用全局 KV自己的 index Q",
+            "detail": "复用全局 KV自己的 index Q",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "复用全局 KV复用 Top-k",
+            "detail": "复用全局 KV复用 Top-k",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "索引 → Top-512",
+            "detail": "索引 → Top-512",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "重新评分 → Top-512",
+            "detail": "重新评分 → Top-512",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n8",
+            "label": "直接稀疏注意力",
+            "detail": "直接稀疏注意力",
+            "column": 0,
+            "row": 2,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n7",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n8",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "视觉与投机解码",
+      "html": "<h3>图像进入文本主干</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-010.svg\" alt=\"图像进入语言主干的张量路径\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p><code>image_token_id=129264</code>。<code>max_image_tokens=1024</code> 在参考预处理里是单图完整格式预算：<code>num_image_tokens(h,w)=h×(w+1)+2</code>，已计入每行换行和首尾标记；不能把它全部算作有效 patch 特征。多图输入应同时核对占位位置、图像列表顺序和 token 类型，尤其是工具结果中交错出现图片时。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/image_processor.py\">图像预处理</a>、<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/vision.py\">视觉塔</a></p>\n\n\n<p>本次核验的官方参考路径支持图片与文本；deepseek-recipe 明确列出音频、视频、按 <code>file_id</code> 取文档尚不支持。抽帧后作为多图输入属于应用层方案，不能据此宣布原生视频模型支持。<a href=\"https://github.com/deepseek-ai/deepseek-recipe/blob/8cadfede7063c896b944e7bae05daa3549ae97ea/README.md\">官方协议库支持边界</a></p>\n\n\n<h3>DSpark 的完整链路</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-011.svg\" alt=\"DSpark 的草稿与验证边界\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>配置包含 3 层预测分支，草稿块长 5，读取主干 L37 / L38 / L39 的 <strong>Attention 输入</strong>。DSpark 分支有 128 个路由专家、Top-3、Markov rank 256，并输出置信度用于调度；并非“3 层所以固定草拟 3 token”。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">DSpark 类与 forward_spec</a></p>\n\n\n<p>引擎要保持 token、KV、Engram 哈希历史和接受/回退位置一致。低并发下草稿开销可能被减少的主干步数抵消，高批量下未必有收益；需同时记录接受长度、主干步数和端到端 TPOT，不能只看 draft token/s。<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/models/deepseek_v4_dspark.py\">SGLang DSpark</a></p>",
+      "diagram": {
+        "title": "图像进入语言主干的张量路径（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "图像预处理尺寸按 patch=14 对齐",
+            "detail": "图像预处理尺寸按 patch=14 对齐",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "14×14 Patch网格 H/14 × W/14",
+            "detail": "14×14 Patch网格 H/14 × W/14",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "32 层 ViT维度 1024 / 16 头",
+            "detail": "32 层 ViT维度 1024 / 16 头",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "替换图像位置加入换行 / 边界 token",
+            "detail": "替换图像位置加入换行 / 边界 token",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "MLP Aligner9216 → 5120",
+            "detail": "MLP Aligner9216 → 5120",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "3×3 Pixel-Unshuffle空间缩小 9 倍",
+            "detail": "3×3 Pixel-Unshuffle空间缩小 9 倍",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "与文本共同进入 CED 主干",
+            "detail": "与文本共同进入 CED 主干",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "提示协议与 Agent 接入",
+      "html": "<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-012.svg\" alt=\"1017 接入协议的关键变化\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>仓库没有 Jinja chat template，不能只设置 <code>trust_remote_code</code> 就假定聊天格式正确。官方 <code>encoding/</code> 是自包含 Python 参考；新发布的 <code>deepseek-recipe</code> 用 Rust 库和 Python 绑定提供协议转换、编码、输出及流式解析，模型计算、工具执行和 HTTP 传输仍由调用方提供。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/README.md\">编码说明</a>、<a href=\"https://github.com/deepseek-ai/deepseek-recipe/blob/8cadfede7063c896b944e7bae05daa3549ae97ea/README.zh.md\">recipe</a></p>\n\n\n<h3>推理强度的兼容差异</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>入口 / 快照</strong></th>\n<th><strong>命名档位</strong></th>\n<th><strong>默认 high</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>旧 HF <code>fb2764a</code> Python 参考</td>\n<td>low 25 / high 50 / xhigh 75 / max 100</td>\n<td>50</td>\n</tr>\n<tr>\n<td>1017 HF Python 参考</td>\n<td>low 50 / high 75 / max 100；xhigh 拒绝</td>\n<td>75</td>\n</tr>\n<tr>\n<td>当前 vLLM / recipe 固定源码</td>\n<td>low 50 / high 75 / xhigh 75 / max 100</td>\n<td>75</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>HF Python 仍支持整数 1–100，但不同 API 层是否暴露数字取决于接口 schema。做同成本比较时，需要同时固定实际编码后的预算、采样参数、输出上限、输入和工具环境；仅写“high”不足以复现旧结果。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/encoding.py\">HF 映射</a>、<a href=\"https://github.com/vllm-project/vllm/blob/f98ae6a9fd2c73a2f80dd9fe4c534676f689394d/vllm/tokenizers/deepseek_v41_encoding.py\">vLLM 映射</a>、<a href=\"https://github.com/deepseek-ai/deepseek-recipe/blob/8cadfede7063c896b944e7bae05daa3549ae97ea/deepseek-recipe-encoding/src/v4/dsv41.rs\">recipe 映射</a></p>\n\n\n<h3>工具与图像的顺序</h3>\n\n\n<p>新版对 <code>namespace::name</code> 做拆分、校验及往返编码，避免不同命名空间下同名工具碰撞；工具结果先合并排序，再提取图像，使媒体列表与最终 Prompt 顺序一致。只有工具结果的消息不会被当成新的用户回合，影响历史思考内容保留边界。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/encoding.py\">tools_from_openai_format / encode_messages / find_last_user_index</a></p>\n\n\n<p>DSML 标签中的前导空格是协议一部分，例如 <code>&lt;｜DSML｜ calls&gt;</code>、<code>&lt;｜DSML｜ invoke&gt;</code>。本次实际运行官方 <code>test_encoding.py</code>，<strong>55 passed</strong>，包括 golden fixtures、命名空间冲突、工具图像及 TXT/JSON 编码一致性；这是 CPU 格式验证，不是生成质量测试。<a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/test_encoding.py\">测试源码</a>、<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/function_call/deepseekv41_detector.py\">SGLang detector</a></p>",
+      "diagram": {
+        "title": "1017 接入协议的关键变化（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Messages / ChatResponses",
+            "detail": "Messages / ChatResponses",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "统一 Conversation工具命名空间保真",
+            "detail": "统一 Conversation工具命名空间保真",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "排序工具结果再收集图像",
+            "detail": "排序工具结果再收集图像",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "解析输出 / 流事件工具调用交外部执行",
+            "detail": "解析输出 / 流事件工具调用交外部执行",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "推理后端模型 + KV + 采样",
+            "detail": "推理后端模型 + KV + 采样",
+            "column": 0,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n5",
+            "label": "编码 Prompt / IDsDSML 带空格标签",
+            "detail": "编码 Prompt / IDsDSML 带空格标签",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "社区适配与部署",
+      "html": "<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-013.svg\" alt=\"从开源资产走到可服务模型\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<h3>当前源码落点</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>实现</strong></th>\n<th><strong>已获取并检查的核心代码</strong></th>\n<th><strong>证据边界</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>SGLang 主分支</td>\n<td><code>deepseek_v4.py</code>、<code>dsv41_sparse.py</code>、<code>engram.py</code>、DSpark、视觉塔与回放辅助逻辑</td>\n<td>源码覆盖 V4.1；配方默认模型名仍为旧版，未对 1017 跑 GPU</td>\n</tr>\n<tr>\n<td>vLLM 主分支</td>\n<td><code>models/deepseek_v41/</code>、Tokenizer、DSML/reasoning parser、Engram 配置和 DSpark 工具</td>\n<td>目录已从早期 PR 的 <code>deepseek_v4_1</code> 重构；不能按旧路径判断缺少支持</td>\n</tr>\n<tr>\n<td>deepseek-recipe 官方库</td>\n<td>完整固定提交源码归档及 Rust / Python 协议实现</td>\n<td>是接入工具库；不负责推理、工具执行或会话存储</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>早期 vLLM #56201 是 Closed，不能把它当作已合并证明；前端支持曾拆分到 #56208，执行实现应按当前固定源码复核。本文使用当前目录，而不是拿历史 patch 代替现状。<a href=\"https://github.com/vllm-project/vllm/pull/56201\">旧 PR</a>、<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx\">SGLang 配方</a>、<a href=\"https://github.com/vllm-project/vllm/blob/f98ae6a9fd2c73a2f80dd9fe4c534676f689394d/vllm/models/deepseek_v41/nvidia/model.py\">vLLM 执行实现</a></p>\n\n\n<h3>启动与优化顺序</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v41-1017/figures/figure-014.svg\" alt=\"上线验收按依赖顺序逐层推进\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>以下命令沿用所查 SGLang <strong>H200 / 8 卡</strong> 配方的关键配置，将模型替换为本地固定 1017 检查点；属于待 GPU 验收的启动起点，不是本机已跑通的结果。先不启用 DSpark，建立普通 AR 基线后再单项打开。</p>\n\n\n<p>低延迟候选再增加 <code>--speculative-algorithm DSPARK --speculative-dspark-block-size 5</code>。高吞吐配方会移除投机解码；选择依据应是同一请求集、相同 token 预算及并发条件下的 TTFT、TPOT、吞吐、峰值 HBM 和质量回归。Engram 主机驻留还要纳入 CPU 内存、NUMA、PCIe/互连和查表预取成本；原始磁盘大小除以单卡显存无法得到可靠卡数。<a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx\">配方原文</a></p>\n\n\n<hr>\n\n\n<p><strong>附录 · 备查资料</strong></p>\n\n\n<p>以下保存固定版本、源码检索与复核入口；正文图 14 为部署阅读终点。</p>\n\n\n<p><strong>A. 固定快照</strong></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>对象</strong></th>\n<th><strong>固定 revision</strong></th>\n<th><strong>入口</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1017 官方权重 / 源码</td>\n<td><code>1bae0e1088993b9b82de08f59de5be5a34e42170</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/tree/1bae0e1088993b9b82de08f59de5be5a34e42170\">HF 文件树</a></td>\n</tr>\n<tr>\n<td>旧比较基线</td>\n<td><code>fb2764a5cf321eaa5070ca8f9e892818f477c16d</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/blob/fb2764a5cf321eaa5070ca8f9e892818f477c16d/config.json\">旧配置</a></td>\n</tr>\n<tr>\n<td>SGLang</td>\n<td><code>80f40522cdc53a000577c57a9b0285c204e4c74b</code></td>\n<td><a href=\"https://github.com/sgl-project/sglang/commit/80f40522cdc53a000577c57a9b0285c204e4c74b\">commit</a></td>\n</tr>\n<tr>\n<td>vLLM</td>\n<td><code>f98ae6a9fd2c73a2f80dd9fe4c534676f689394d</code></td>\n<td><a href=\"https://github.com/vllm-project/vllm/commit/f98ae6a9fd2c73a2f80dd9fe4c534676f689394d\">commit</a></td>\n</tr>\n<tr>\n<td>deepseek-recipe</td>\n<td><code>8cadfede7063c896b944e7bae05daa3549ae97ea</code></td>\n<td><a href=\"https://github.com/deepseek-ai/deepseek-recipe/commit/8cadfede7063c896b944e7bae05daa3549ae97ea\">commit</a></td>\n</tr>\n</tbody>\n</table>\n\n\n<p><strong>B. 精确源码索引</strong></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>问题</strong></th>\n<th><strong>路径 / 符号</strong></th>\n<th><strong>源码</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>配置规模与源层</td>\n<td><code>config.json / text_config</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/config.json\">HF</a></td>\n</tr>\n<tr>\n<td>共享缓存与索引</td>\n<td><code>inference/model.py / SharedAttentionRuntime, Compressor, Indexer, Attention</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">HF</a></td>\n</tr>\n<tr>\n<td>MoE / mHC / DSpark</td>\n<td><code>Gate, MoE, Block, DSparkBlock, Transformer.forward_spec</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/model.py\">HF</a></td>\n</tr>\n<tr>\n<td>图像 token 与对齐</td>\n<td><code>image_processor.py / vision.py / merge_image_embeddings</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/inference/image_processor.py\">HF</a></td>\n</tr>\n<tr>\n<td>工具、图像、推理强度</td>\n<td><code>encoding.py / encode_messages, find_last_user_index</code></td>\n<td><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/1bae0e1088993b9b82de08f59de5be5a34e42170/encoding/encoding.py\">HF</a></td>\n</tr>\n<tr>\n<td>CSA2 的引擎实现</td>\n<td><code>srt/layers/attention/dsv4/dsv41_sparse.py</code></td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/layers/attention/dsv4/dsv41_sparse.py\">SGLang</a></td>\n</tr>\n<tr>\n<td>主干调度与截尾</td>\n<td><code>srt/models/deepseek_v4.py</code></td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/models/deepseek_v4.py\">SGLang</a></td>\n</tr>\n<tr>\n<td>Engram 主机表与查表</td>\n<td><code>srt/layers/engram.py</code></td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/80f40522cdc53a000577c57a9b0285c204e4c74b/python/sglang/srt/layers/engram.py\">SGLang</a></td>\n</tr>\n<tr>\n<td>Decoder 回放与状态</td>\n<td><code>models/deepseek_v41/nvidia/model_state.py</code></td>\n<td><a href=\"https://github.com/vllm-project/vllm/blob/f98ae6a9fd2c73a2f80dd9fe4c534676f689394d/vllm/models/deepseek_v41/nvidia/model_state.py\">vLLM</a></td>\n</tr>\n<tr>\n<td>当前 V4.1 执行目录</td>\n<td><code>models/deepseek_v41/</code></td>\n<td><a href=\"https://github.com/vllm-project/vllm/tree/f98ae6a9fd2c73a2f80dd9fe4c534676f689394d/vllm/models/deepseek_v41\">vLLM</a></td>\n</tr>\n<tr>\n<td>协议库强度映射</td>\n<td><code>deepseek-recipe-encoding/src/v4/dsv41.rs</code></td>\n<td><a href=\"https://github.com/deepseek-ai/deepseek-recipe/blob/8cadfede7063c896b944e7bae05daa3549ae97ea/deepseek-recipe-encoding/src/v4/dsv41.rs\">recipe</a></td>\n</tr>\n</tbody>\n</table>\n\n\n<p><strong>C. 本地复核产物</strong></p>\n\n\n<p><code>Report.md</code> / <code>Report.html</code> 为正文与离线矢量阅读器；<code>figures/</code> 保留 SVG 和 PNG。<code>evidence/weight-audit.json</code> 保存张量核验，<code>release-source-diff.json</code> 与 <code>release-weight-diff.json</code> 保存新旧差异，<code>source-symbols.json</code> 保存代码符号与行号；<code>weights-samples/</code> 是明确标记为不可加载完整模型的 PARTIAL 样本。</p>\n\n\n<p>下载的官方辅助文件中，有 20 个从此前本地快照复用，并与新远端 manifest 的 Git blob 哈希逐项验证一致；其余文件直接获取。社区仅将成功下载并有内容哈希的关键文件计入源码证据；两个超时的仓库归档属于不完整下载，不计为完整仓库交付。完整 recipe 归档独立校验。</p>\n\n\n<p><strong>D. 尚未证实的事项</strong></p>\n\n\n<p>1017 的具体训练数据、训练步数和后训练配方未在新模型卡中披露；全量文件 SHA-256、1017 在所选镜像的生成质量、百万上下文恢复质量和端到端性能尚未运行验证。报告没有将官方评测或社区运行记录转写为本次实测。</p>",
+      "diagram": {
+        "title": "上线验收按依赖顺序逐层推进（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "文件与加载48 SHA · dtype · 映射",
+            "detail": "文件与加载48 SHA · dtype · 映射",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "协议正确性强度 · 工具 · 多图",
+            "detail": "协议正确性强度 · 工具 · 多图",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "单请求基线纯 AR · 短 / 长文本",
+            "detail": "单请求基线纯 AR · 短 / 长文本",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "容量与性能TTFT / TPOT / HBM",
+            "detail": "容量与性能TTFT / TPOT / HBM",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "CED / 回放 / DSpark逐项开关比较",
+            "detail": "CED / 回放 / DSpark逐项开关比较",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "多模态与缓存图像顺序 · 前缀复用",
+            "detail": "多模态与缓存图像顺序 · 前缀复用",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    }
+  ],
+  "diagram": {
+    "title": "CED：编码已有前缀，再让 Decoder 查询共享历史（逻辑依赖）",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "已有前缀 token",
+        "detail": "输入模板、文本与视觉位置",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "20 层 Encoder",
+        "detail": "因果编码前缀，生成共享历史状态",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "KV 来源层",
+        "detail": "全局 KV 与索引状态，后续层可引用",
+        "column": 2,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n3",
+        "label": "20 层 Decoder",
+        "detail": "每步新位置仍经过主干；部分 Prefill 路径可有界回放",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "token IDs"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "写共享状态"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "查询/读取历史"
+      }
+    ]
+  }
+}

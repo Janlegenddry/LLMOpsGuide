@@ -1,0 +1,650 @@
+{
+  "kind": "model-study",
+  "id": "study-step-5-preview",
+  "title": "Step-5-Preview 技术解读",
+  "summary": "模型主干、稀疏注意力、多模态、MTP 与权重部署约束。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（官方模型许可）",
+    "url": "https://huggingface.co/stepfun-ai/Step-5-Preview/tree/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "StepFun",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "step-5-preview",
+    "StepFun",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "官方模型许可",
+  "licenseUrl": "https://huggingface.co/stepfun-ai/Step-5-Preview/tree/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "从哪些问题读起",
+      "html": "<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-001.svg\" alt=\"从权重到部署的阅读地图\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>图中主线对应三个判断：<strong>模型本身怎样计算、运行时怎样保存状态、工程配置怎样转化为可复核结果</strong>。官方的 600B / 27B 是总参数与每 token 激活参数的近似口径；计算量、权重磁盘体积和显存占用需要分别看待。</p>\n\n\n<h3>已取得的开源资产</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>官方仓库</strong></th>\n<th><strong>量化身份</strong></th>\n<th><strong>Safetensors 文件 / 索引引用</strong></th>\n<th><strong>索引张量数</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>Step-5-Preview</code></td>\n<td>FP8 E4M3 与 BF16 混合</td>\n<td>28 / 26</td>\n<td>2,704</td>\n</tr>\n<tr>\n<td><code>Step-5-Preview-BF16</code></td>\n<td>BF16 主权重，含 FP32 辅助张量</td>\n<td>28 / 26</td>\n<td>2,449</td>\n</tr>\n<tr>\n<td><code>Step-5-Preview-NVFP4</code></td>\n<td>ModelOpt NVFP4 与 BF16 混合</td>\n<td>95 / 95</td>\n<td>3,214</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/config.json\">FP8 配置</a>、<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview-BF16/blob/7734b7ffac118d70d8398bfa3eb0fab007eb45b1/model.safetensors.index.json\">BF16 索引</a>、<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview-NVFP4/blob/bc246cc2848e17b37f377eda8fd825c5b3018d1f/config.json\">NVFP4 配置</a>及本地文件头核验。</p>\n\n\n<p>本地保留完整配置、Tokenizer、Chat Template、许可证、权重索引、每文件下载 URL / 尺寸 / LFS SHA-256 和显式标识的 LFS 指针文本。<code>weights-samples/</code> 是实际读取的小张量数据，<strong>不是可以启动服务的完整 checkpoint</strong>；文件名包含 <code>PARTIAL</code>。</p>\n\n\n<p>公开权重足以核查推理结构，无法单独还原预训练数据配比、完整训练 token 规模、路由负载均衡训练目标或全部后训练过程。官方能力与榜单属于发布方报告，本次没有把它们转写成独立复测结论。早期转载仓库未用作模型结构的依据。</p>",
+      "diagram": {
+        "title": "从权重到部署的阅读地图（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "开源资产3 套精度 · 固定版本",
+            "detail": "开源资产3 套精度 · 固定版本",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "模型主干92 层 + 3 层 MTP",
+            "detail": "模型主干92 层 + 3 层 MTP",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "Step-5-Preview600B · A27B",
+            "detail": "Step-5-Preview600B · A27B",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "区域稀疏注意力8 token 区域 · Top-512",
+            "detail": "区域稀疏注意力8 token 区域 · Top-512",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "多模态视觉塔 → 文本主干",
+            "detail": "多模态视觉塔 → 文本主干",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "社区适配vLLM · SGLang · RL",
+            "detail": "社区适配vLLM · SGLang · RL",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "部署边界权重 · KV · 内核 · 验收",
+            "detail": "部署边界权重 · KV · 内核 · 验收",
+            "column": 2,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n2",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "模型主干怎样组织",
+      "html": "<h3>多模态入口与文本主干</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-002.svg\" alt=\"多模态模型的组件边界\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>顶层是 <code>Step5ForConditionalGeneration</code>，嵌套 <code>text_config.model_type=step5</code> 和 <code>vision_config.model_type=perception_encoder</code>。视觉特征先映射到语言模型的隐藏维度，再替换特定文本 embedding 位置；主要自回归计算发生在文本主干中。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>配置维度</strong></th>\n<th><strong>发布值</strong></th>\n<th><strong>工程含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>文本隐藏维 / 词表</td>\n<td>4,096 / 128,896</td>\n<td>embedding、LM Head 和视觉 projector 的接口尺寸</td>\n</tr>\n<tr>\n<td>主注意力</td>\n<td>64 Q 头 / 4 KV 组 / head dim 192</td>\n<td>GQA；KV 组少于 TP 度数时存在复制</td>\n</tr>\n<tr>\n<td>上下文配置</td>\n<td>1,048,576 token</td>\n<td>结构上限；输入与输出共享请求长度预算</td>\n</tr>\n<tr>\n<td>视觉主干</td>\n<td>47 层 / width 1,536 / 16 头</td>\n<td>视觉塔与 projector 具有独立权重</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/config.json\">固定版本 config.json</a>。引擎的 KV 分配、最大生成长度和并发限制仍需满足该上限；配置中的 1M 不能推出任意硬件上都能完成 1M 输入再生成 1M 输出。</p>\n\n\n<p><strong>视频边界</strong>：官方介绍提到视频，但模型规格表列出 text / image；本次取得的独立实现接收图像像素、裁剪图或预计算特征，SGLang 包装层所核验的映射入口为 <code>Modality.IMAGE</code>。图中视频帧只表示送入视觉塔之前需要前端处理，未验证原生视频请求、帧采样或时序位置编码接口。未发现可据以解释音频生成的模块。</p>\n\n\n<h3>92 层与 95 项配置并不矛盾</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-003.svg\" alt=\"92 层主干与 3 层 MTP 的排布\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>所有层号从 0 开始。<code>num_hidden_layers=92</code> 描述目标主干；序列化的 <code>layer_types</code>、RoPE 等数组包含三个 MTP 层，因而有 95 项。直接统计整个数组会得到 72 个 <code>sliding_attention</code>，其中 3 个属于 MTP；主干实际为 <strong>69 个 SWA + 23 个 CSA</strong>。</p>\n\n\n<p><code>full_attention</code> 是配置中的层类型名称。由于 <code>sparse_config.enabled=true</code> 且 <code>apply_to_layer_types=[\"full_attention\"]</code>，这些层实际走区域稀疏注意力。看到字符串 <code>full_attention</code> 就断言“每层稠密扫描全部历史”会读错执行路径。前馈层的 Dense / MoE 分布与注意力类型独立。</p>\n\n\n<p>定位：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/model.py#L122\">Step5Config / is_sparse_layer</a>。</p>\n\n\n<h3>一个块内的数值路径</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-004.svg\" alt=\"一个解码器块怎样计算\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>主干残差连接使用 FP32；矩阵计算主要接收 BF16 激活，量化路由专家另有 FP8 / FP4 路径。归一化使用带零中心权重语义的 RMSNorm 实现，适配时不能只按张量形状替换成任意同名 Norm。</p>\n\n\n<p>注意力输出以 <code>sigmoid(g_proj(x))</code> 按头门控，再进入 O 投影。SWA 层使用完整的 192 维 RoPE，base 为 10,000；CSA 主注意力只旋转其中 1/3，即 64 维，base 为 10,000,000；Indexer 另有 32 维旋转范围。逐层位置编码配置必须与权重一起保留。</p>\n\n\n<p>定位：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/model.py#L1231\">Step5Attention / _gate_and_project</a>、<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/model.py#L2080\">Step5DecoderLayer</a>。</p>",
+      "diagram": {
+        "title": "多模态模型的组件边界（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "文本 / 工具消息",
+            "detail": "文本 / 工具消息",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Tokenizer + Embedding",
+            "detail": "Tokenizer + Embedding",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "图片 / 视频帧由前端预处理",
+            "detail": "图片 / 视频帧由前端预处理",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "47 层视觉编码器卷积下采样 + 投影",
+            "detail": "47 层视觉编码器卷积下采样 + 投影",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "合并文本与视觉特征",
+            "detail": "合并文本与视觉特征",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "92 层文本主干SWA / CSA + FFN",
+            "detail": "92 层文本主干SWA / CSA + FFN",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "3 层 MTP 草稿分支",
+            "detail": "3 层 MTP 草稿分支",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "Norm → LM Head文本 / 工具调用",
+            "detail": "Norm → LM Head文本 / 工具调用",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n7",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-03",
+      "title": "稀疏计算怎样减少每个 token 的工作",
+      "html": "<h3>先检索区域，再读取原始 K/V</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-005.svg\" alt=\"区域稀疏注意力怎样检索历史\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>每 8 个 token 的 Indexer K 被压缩为一份 256 维区域摘要。Z 为区域内各 token、各特征维度提供 softmax 权重，因此摘要是<strong>逐维加权平均</strong>，不是简单平均池化，也不是用一个标量权重混合完整向量。摘要以 FP8 E4M3 保存。</p>\n\n\n<p>每个 query 产生 16 个索引 Q 头，按 4 个 provider group 划分，每组 4 头；组与主注意力 KV 组对齐。区域打分可概括为：</p>\n\n\n<pre><code>summary[r,d] = Σ(t∈region r) softmax_t(Z[t,d]) × K_index[t,d]\nscore[g,q,r] = Σ(h∈group g) W[q,h] × ReLU(dot(Q_index[q,h], summary[r]))\nselected[g,q] = TopK(history_regions, 512) ∪ {current_region}\n</code></pre>\n\n\n<p>W 可以带符号，因而加权后的区域分数不保证非负。配置保留了 <code>sparse_indexer_softmax_variant=\"ssmax\"</code> 等字段，但发布的独立内核明确以 Weighted-ReLU 计算索引分数；不能仅按字段名把检索过程解释成对全部区域做 softmax。主注意力随后才对选中 token 的原始 K/V 做因果 softmax。</p>\n\n\n<p>每组最多选择 512 个历史区域，再追加当前区域，即至多读取 <code>512×8+8=4,104</code> 个 token 位置；短历史、因果可见范围和当前区域未填满时更少。此上限<strong>不是所有计算的常数复杂度证明</strong>：Indexer 仍须对历史区域打分、选择 Top-k，缓存管理、投影、MoE 和通信也有成本。</p>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/kernel.py#L283\">CSA 压缩与 Indexer kernel</a>、<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/kernel.py#L1921\">Step5SparseIndexer</a>。</p>\n\n\n<h3>区域闭合、尾部和投机回退</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-006.svg\" alt=\"区域选择的因果边界与缓存生命周期\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>已闭合历史区域可以生成稳定摘要；当前区域保留尚未闭合的 K/Z 尾部，逐 token 推进。区域选择必须排除未来信息，且当前区域不能再作为普通历史区域重复计入，否则会在注意力 softmax 中重复加权。</p>\n\n\n<p>这也是引擎适配不能只新增一个模型类的原因。Chunked Prefill、分页地址、CUDA Graph 固定缓冲和 MTP 接受 / 回退都需要共同维护区域编号、摘要及尾部。SGLang 的 <code>get_step5_ring_capacity</code> 按 <code>R−1+verify_width</code> 计算需求，再向完整区域取整，给验证候选留出空间。</p>\n\n\n<p>定位：<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/mem_cache/step5_kv_pool.py\">Step5TokenToKVPool</a>、<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/layers/attention/step5_backend.py\">Step5AttentionBackend</a>。</p>\n\n\n<h3>MoE 怎样选专家并形成输出</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-007.svg\" alt=\"352 选 8 的 MoE 路由与合并\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>路由分数为 <code>sigmoid(xW_gate)</code> 加 <code>router_bias</code>，Top-8 根据该和选择；选中后移除 bias 的贡献，对原始 sigmoid 值归一化，再乘 <code>moe_router_scaling_factor=3.0</code>。偏置参与选择，最终加权系数的语义需要与之分开。</p>\n\n\n<p>每个路由专家的中间维为 1,536，共享专家也是 1,536；Dense 层中间维为 13,824。激活为带上界处理的 SwiGLU：<code>silu(gate).clamp(max=7) × up.clamp(-7,7)</code>。将它替换为普通、无 clamp 的 SwiGLU 会改变数值结果。</p>\n\n\n<p><strong>参数口径交叉核验</strong>：BF16 索引实际张量形状求和得到主模型 600,457,068,736 个存储元素，其中正文文本主干 598,476,053,952，视觉塔 1,955,848,960，projector 25,165,824；不含 3 层 MTP。将文本主干中每层 352 份专家权重替换为激活的 8 份，得到约 <strong>27.11B</strong> 的文本路径参数估算，与官方 A27B 的近似口径一致。该算法计入完整 embedding / 输出矩阵，不能当作精确逐 token FLOPs；图片的视觉前处理和 MTP 也不在这个估算内。</p>\n\n\n<p>定位：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/model.py#L1971\">Step5MoE.route / Step5DecoderLayer._feed_forward</a>；逐张量统计见本地 <code>evidence/weight-audit.json</code>。</p>",
+      "diagram": {
+        "title": "区域稀疏注意力怎样检索历史（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "归一化后的隐藏状态",
+            "detail": "归一化后的隐藏状态",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "主注意力 Q / K / V64 Q 头 · 4 KV 组",
+            "detail": "主注意力 Q / K / V64 Q 头 · 4 KV 组",
+            "column": 1,
+            "row": 0,
+            "tone": "kv"
+          },
+          {
+            "id": "n2",
+            "label": "Indexer Q / K / Z / Wproxy_dim = 256",
+            "detail": "Indexer Q / K / Z / Wproxy_dim = 256",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "每 8 个历史 token压缩为一个摘要",
+            "detail": "每 8 个历史 token压缩为一个摘要",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "分组 Weighted-ReLU16 索引头 / 4 provider",
+            "detail": "分组 Weighted-ReLU16 索引头 / 4 provider",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "读取原始 token K/V因果 Mask + Softmax",
+            "detail": "读取原始 token K/V因果 Mask + Softmax",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "Top-512 历史区域追加当前区域",
+            "detail": "Top-512 历史区域追加当前区域",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "注意力输出",
+            "detail": "注意力输出",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n7",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-04",
+      "title": "多模态与 MTP 怎样接入",
+      "html": "<h3>视觉特征的尺寸与顺序</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-008.svg\" alt=\"像素怎样变成语言模型的视觉 token\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>主图与裁剪图走同一视觉结构，输入尺寸决定最终空间网格。视觉 Transformer 无 CLS token，使用非因果注意力、二维 RoPE、绝对位置编码和 LayerScale。两次 3×3 卷积 stride=2、padding=1，通道由 1,536 变为 3,072、6,144；最后通过无 bias 的线性投影进入文本隐藏维度。</p>\n\n\n<p><code>image_token_id=128001</code> 的占位数量必须等于所有视觉 token 数量。替换的是占位位置的 embedding；<code>&lt;im_start&gt;</code> / <code>&lt;im_end&gt;</code> 仍用文本 embedding。独立实现只在 Prefill 编码像素，后续 Decode 使用已建立的缓存。像素输入与已投影的 <code>image_embeds</code> 互斥。</p>\n\n\n<p>图中 898 token 是“9 张裁剪图 + 1 张主图”的具体算例，不能据此推断每张图片始终需要同样数量。独立实现接收对应 processor 的预处理产物，未在推理目录中重新定义完整 JPEG / 裁剪策略。</p>\n\n\n<p>定位：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/vision_encoder.py\">vision_encoder.py</a>、<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/model.py#L2343\">Step5ForConditionalGeneration</a>。</p>\n\n\n<h3>MTP 是有权重的草稿网络</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-009.svg\" alt=\"三层 MTP 如何参与投机解码\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>每个 MTP 深度把 token embedding 与前一深度 hidden state 分别归一化，拼为 8,192 维，经 <code>eh_proj</code> 回到 4,096，再走一个 Dense SWA block 和该深度的输出头。Checkpoint 的 <code>model.layers.92–94</code> 包含这些权重；不能只加一个“推测三个 token”的服务参数而忽略草稿层加载。</p>\n\n\n<p>vLLM 按 <code>spec_step_idx % num_mtp_layers</code> 选择深度；SGLang 的发布适配对冻结的 <code>92+3</code> 结构、TP / attention DP 组合及草稿 hidden-state 接口有显式检查。SGLang 的三步草稿采用 EAGLE 运行框架承载 checkpoint 内的 MTP，<strong>命令中的 EAGLE 不代表需要另外训练一个外置 EAGLE 模型</strong>。</p>\n\n\n<p>参考配置：vLLM 使用 <code>--spec-method mtp --spec-tokens 3</code>；SGLang 使用 <code>--speculative-algorithm EAGLE --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4 --enable-multi-layer-eagle</code>。三枚草稿加一枚目标模型 token 是一轮的最大推进量，不是固定四倍加速。</p>\n\n\n<p>定位：<a href=\"https://github.com/jeejeelee/vllm/blob/02e28ab2a3c4a87bc51ece1b092c290297897884/vllm/models/step5/nvidia/mtp.py\">vLLM Step5MultiTokenPredictor</a>、<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/models/step5_mtp.py\">SGLang Step5DraftModel</a>。</p>\n\n\n<h3>工具调用也是适配的一部分</h3>\n\n\n<p>消息模板用 <code>&lt;think&gt;…&lt;/think&gt;</code> 区分推理片段，以 <code>&lt;tool_call&gt;&lt;function=...&gt;&lt;parameter=...&gt;</code> 表达工具请求。<code>reasoning_effort</code> 写入 system 段；模板默认保留历史 thinking。请求长度评估应基于实际渲染后的消息，不能只数用户可见文本。</p>\n\n\n<p>SGLang <code>Step5Detector</code> 还处理直接出现 <code>&lt;tool_call&gt;</code>、未先生成 <code>&lt;/think&gt;</code> 的情况：将工具标记作为隐式推理结束边界，使后续工具解析器拿到完整载荷。若只按普通文本输出处理，可能把工具调用留在 reasoning 字段，或丢失结构化 <code>tool_calls</code>。</p>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/chat_template.jinja\">chat_template.jinja</a>、<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/parser/reasoning_parser.py#L465\">Step5Detector</a>、<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/function_call/step5_detector.py\">工具解析器</a>。</p>",
+      "diagram": {
+        "title": "像素怎样变成语言模型的视觉 token（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "裁剪图 504×50436 → 18 → 9 → 81 token",
+            "detail": "裁剪图 504×50436 → 18 → 9 → 81 token",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "按“裁剪图在前、主图在后”排列",
+            "detail": "按“裁剪图在前、主图在后”排列",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "替换 image_token_id = 128001对应的文本 embedding 位置",
+            "detail": "替换 image_token_id = 128001对应的文本 embedding 位置",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "社区源码适配到了哪一层",
+      "html": "<h3>服务支持与源码合入状态</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-010.svg\" alt=\"社区适配覆盖了哪些系统层\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>路径</strong></th>\n<th><strong>已核实的公开入口</strong></th>\n<th><strong>本次状态与限制</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>官方独立实现</td>\n<td>HF <code>inference/{model,kernel,convert,generate,vision_encoder}.py</code></td>\n<td>代码已下载；离线贪心生成，不提供服务引擎的完整调度功能</td>\n</tr>\n<tr>\n<td>SGLang</td>\n<td><a href=\"https://github.com/sgl-project/sglang/pull/44356\">PR #44356</a>、<code>lmsysorg/sglang:step-5-preview</code></td>\n<td>PR Open；官方 Cookbook 要求预览镜像，不能假定 stock pip release 已支持</td>\n</tr>\n<tr>\n<td>vLLM NVIDIA</td>\n<td><a href=\"https://github.com/vllm-project/vllm/pull/61727\">PR #61727</a>、<code>vllm/vllm-openai:step-5-preview</code></td>\n<td>PR Draft；已取得对应社区 head 的模型 / MTP / 配置 / VL 封装等文件</td>\n</tr>\n<tr>\n<td>vLLM ROCm</td>\n<td><a href=\"https://github.com/vllm-project/vllm/pull/61837\">PR #61837</a></td>\n<td>Draft；另有 AMD 模型和通用 CSA 路径，作者验证范围为 8×MI300X、32K 等负载</td>\n</tr>\n<tr>\n<td>Miles 文本 RL</td>\n<td><a href=\"https://github.com/radixark/miles/blob/main/docs/models/stepfun/step5.md\">Step5 recipe</a></td>\n<td>已保存文档快照；只对文档能支持的训练流程作解读，不当作本次复现</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>两种引擎的 VL 入口都复用 Step3.7 的多模态封装，再选择 Step5 文本主干。这是前端代码复用；不能因此把 Step3.7 的全部架构参数套到 Step5 上。</p>\n\n\n<p>本地社区源码是<strong>固定 commit 的相关文件快照</strong>，覆盖报告中的主要分析入口，不是带完整依赖、可直接编译安装的全量工程 checkout。完整仓库获取命令保存在附录；已下载文件均有内容 SHA-256。</p>\n\n\n<h3>两种 NVIDIA 适配的关键实现</h3>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>适配问题</strong></th>\n<th><strong>SGLang 源码入口</strong></th>\n<th><strong>vLLM 源码入口</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>权重命名、融合与完整性</td>\n<td><code>Step5ForCausalLM.load_weights</code>，索引优先解决重复权重</td>\n<td><code>Step5FusedQKVIndexerLinear</code>，加载后检查 Q/K/V / Indexer / Gate 全部子片</td>\n</tr>\n<tr>\n<td>区域选择与缓存</td>\n<td><code>Step5Indexer</code>、<code>compressor.py</code>、<code>region_selection.py</code>、<code>step5_kv_pool.py</code></td>\n<td><code>Step5SparseAttention</code>、目标 Attention backend / model-state 接口</td>\n</tr>\n<tr>\n<td>混合专家精度</td>\n<td>按层选择 FP8 / BF16 / NVFP4 method</td>\n<td><code>Step5MoE</code> 与量化配置、FusedMoE 后端</td>\n</tr>\n<tr>\n<td>投机解码</td>\n<td><code>Step5DraftModel</code> 与多层 EAGLE 接口</td>\n<td><code>Step5MTP</code>、三深度 predictor 与独立 head</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>vLLM 的融合投影把主注意力 Q/K/V 与 Indexer Q/K/Z、头门控投影放在同一大 GEMM 的布局内；权重加载时仍接收 checkpoint 的分立键。SGLang 也有针对 B300 的融合和后端选择，但其开关、几何约束及 fallback 路径属于特定 commit，不能直接外推至其他 GPU。</p>\n\n\n<p>SGLang 的 <a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/docker/patches/step5/README.md\">FlashInfer 补丁说明</a>是环境的一部分。预览镜像集成补丁，不等于随便安装同名 FlashInfer 版本即可得到相同行为。镜像 tag 会变化，正式实验还应记录实际 digest 和容器内引擎 commit。</p>\n\n\n<h3>TP、EP 与 attention DP</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-011.svg\" alt=\"TP 与 EP 如何映射到 GPU\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>在四卡 EP4 下，352 个专家均分为每 rank 88 个；八卡 EP8 为 44 个。共享专家使用张量并行。纯 TP8 的查询头可以继续分片，但只有 4 个 KV group，KV 与对应 Indexer provider 需要按实现复制；主干 KV 容量不会无条件变成 TP4 的一半。</p>\n\n\n<p>SGLang ATTN DP2 方案让两组 attention TP4 处理不同数据分片，同时专家在 EP8 范围中分布。视觉塔 / projector 在该模式下使用复制权重。这会同时改变批处理、通信、权重复制和缓存分配，不能只改变 <code>--tp</code> 后沿用原来的容量估算。</p>\n\n\n<p>来源：<a href=\"https://github.com/sgl-project/sglang/blob/dfcafb2d952b6472d62626b13f94bc7c4b482841/python/sglang/srt/models/step5.py\">SGLang 主模型与分组 Indexer</a>、<a href=\"https://github.com/jeejeelee/vllm/blob/02e28ab2a3c4a87bc51ece1b092c290297897884/vllm/models/step5/nvidia/model.py#L365\">vLLM 几何检查</a>。</p>\n\n\n<h3>文本 RL 路径的适用范围</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-012.svg\" alt=\"文本 RL 适配连接了哪些模块\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>公开 Miles recipe 描述了 FP8 SGLang Rollout 与 BF16 Megatron Trainer 的组合：Rollout 专家选择通过 routing replay 传给 Trainer，TIS 处理其余采样分布差异；训练固定 DSA Indexer，视觉塔和 MTP 不参与该文本 RL 训练。优化器状态放在 Host，并以块为单位经过 GPU。</p>\n\n\n<p>其配置使用 2×8 张 B300、Trainer TP4 / EP16 / PP1 / CP1，不应迁移成“任意两台 8 卡机器都可运行”。文档还明确没有实现该路径的 context parallelism。采样引擎可用的 TP8 与训练配置的 TP4 约束来自不同实现，不能混为一个统一限制。</p>\n\n\n<p>本节依据保存的 <code>main</code> 文档内容快照，内容 SHA-256 在证据清单中；未完成训练工程全量获取或训练运行。文档中的 step time 属于作者特定配置结果，本报告未将其作为部署性能基线。</p>",
+      "diagram": {
+        "title": "文本 RL 适配连接了哪些模块（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "FP8 checkpoint专家按需反量化",
+            "detail": "FP8 checkpoint专家按需反量化",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "BF16 Megatron TrainerTP4 / EP16 / PP1 / CP1",
+            "detail": "BF16 Megatron TrainerTP4 / EP16 / PP1 / CP1",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "FP8 SGLang Rollout每节点 TP8 / EP8",
+            "detail": "FP8 SGLang Rollout每节点 TP8 / EP8",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "GRPO / 奖励 / TIS路由选择重放",
+            "detail": "GRPO / 奖励 / TIS路由选择重放",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-06",
+      "title": "权重体积怎样转化为部署约束",
+      "html": "<h3>三种精度都需要按组件加载</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-013.svg\" alt=\"精度降低发生在哪些权重上\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>FP8 版的路由专家 L3–87 使用 E4M3，128×128 block scale；L88–90 保留 BF16。255 个 FP8 主权重张量恰好对应 85 层 × gate / up / down。Norm、router bias 和缩放等辅助张量含 FP32，因此 <code>torch_dtype=bfloat16</code> 与真实文件 dtype 不是同一件事。</p>\n\n\n<p>NVFP4 的路由专家权重以 U8 打包，例如 <code>gate_proj.weight</code> 从逻辑 <code>[352,1536,4096]</code> 存为 <code>[352,1536,2048]</code>；其 group size 为 16，并配套 E4M3 block scale 与 FP32 的二级缩放 / 输入缩放。<strong>张量存储元素减半不表示模型参数量减半</strong>。BF16 主模型结构与三套配置一致。</p>\n\n\n<p>设置 <code>--dtype bfloat16</code> 不会把已量化 checkpoint 变回原始 BF16 权重。需要 BF16 模型时应使用对应仓库；转换与反量化也需要检查原始缩放和实际模块排除规则。</p>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview-NVFP4/blob/bc246cc2848e17b37f377eda8fd825c5b3018d1f/hf_quant_config.json\">NVFP4 hf_quant_config</a>及全部头部的 dtype / shape 对照。</p>\n\n\n<h3>下载空间有三种口径</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-014.svg\" alt=\"原报告技术图示\">\n</div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>口径</strong></th>\n<th><strong>FP8（GiB）</strong></th>\n<th><strong>BF16（GiB）</strong></th>\n<th><strong>NVFP4（GiB）</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>索引引用文件的磁盘体积</td>\n<td>599.87</td>\n<td>1,125.67</td>\n<td>367.09</td>\n</tr>\n<tr>\n<td>索引实际选择的张量 payload</td>\n<td>597.32</td>\n<td>1,123.13</td>\n<td>367.09</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>图 14 是整个目录的 <code>.safetensors</code> 体积；表中是另外两种口径。FP8 / BF16 各有 <code>vit.safetensors</code>、<code>model-mtp3-00001.safetensors</code> 两个未被当前索引引用的兼容 sidecar，合计约 5.782 GiB。即便只下载索引引用的文件，部分文件内部仍保留未被索引选用的 embedding / MTP 副本，约 2.545 GiB；加载器应遵从 <code>weight_map</code>。</p>\n\n\n<p>本次未发现上述差异意味着损坏：151 个文件头的 offset 连续性与文件总尺寸相符，所有索引键都能在指定分片找到。<code>metadata.total_size</code> 在本快照等于引用文件尺寸之和；不能把它直接当成去重张量 payload。仅读取头部仍无法验证完整大文件 SHA-256 或浮点数值正确性。</p>\n\n\n<p>本机开始调查时只有约 136 GiB 可用，三套完整权重都无法容纳。实际已下载的是小文件、全体头部和部分张量样本；完整权重的固定版本下载与 hash 校验由随附脚本在足够空间的机器上执行。</p>\n\n\n<h3>KV 容量并未按检索 Top-k 缩小</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-015.svg\" alt=\"稀疏读取为何仍需要历史 KV\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>以 BF16、单序列、主干逻辑去重 K/V 计算：每层每 token 为 <code>2 × 4 × 192 × 2 = 3,072 bytes</code>。CSA 的 23 层保留全部历史，所以原始 K/V 随 T 线性增长；SWA 的 69 层按 512 窗口估算。</p>\n\n\n<pre><code>CSA 原始 KV = 23 × T × 2(K/V) × 4(KV groups) × 192 × 2 bytes\nIndexer 摘要 ≈ 23 × floor(T/8) × 256 × 1 byte\nSWA 窗口 KV ≈ 69 × 512 × 2 × 4 × 192 × 2 bytes\n</code></pre>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>总序列长度</strong></th>\n<th><strong>CSA 原始 K/V</strong></th>\n<th><strong>区域摘要</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>32,768</td>\n<td>2.156 GiB</td>\n<td>0.022 GiB</td>\n</tr>\n<tr>\n<td>131,072</td>\n<td>8.625 GiB</td>\n<td>0.090 GiB</td>\n</tr>\n<tr>\n<td>1,048,576</td>\n<td>69.000 GiB</td>\n<td>0.719 GiB</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>本表用于展示容量随长度变化；图 15 强调缓存分工。真实 HBM 还受 TP 复制、分页 padding、MTP KV、环形尾部、元数据、激活、通信工作区与框架开销影响。HiCache 将可驱逐前缀移至 Host / 外部存储，改变缓存的留存与复用策略，不能保证每次 Decode 的 TPOT 一定下降。</p>\n\n\n<h3>内核支持要按引擎分别确认</h3>\n\n\n<p>SGLang Cookbook 的 B300 路径使用 FA4，可选 FlashInfer TRT-LLM MoE 或 MegaMoE；H200 路径使用 FA3 与 Triton MoE。SGLang 当前的 NVFP4 recipe 面向 Blackwell，不能启用 MegaMoE；vLLM 当前的 NVFP4 recipe 则列出自己的 TEP / DEP MegaMoE 组合。<strong>同名后端在两种运行时中的接线和支持范围不可互相替代</strong>。</p>\n\n\n<p>SGLang 可选 FP8 K/V 的范围是 FULL/CSA 层，不能按命令名推断 SWA K/V 也全部改为 FP8。精度变化应增加相应质量验收。ROCm PR 的 CSA 路径又有独立约束：BF16 KV、Triton MoE，以及所要求的 unified KV 布局。</p>\n\n\n<p>来源：<a href=\"https://docs.sglang.io/cookbook/autoregressive/StepFun/Step-5-Preview\">SGLang Cookbook</a>、<a href=\"https://recipes.vllm.ai/stepfun-ai/Step-5-Preview\">vLLM recipe</a>、<a href=\"https://github.com/akii96/vllm/blob/d7f0caa5549770c083cd36b9d919032c87539879/vllm/models/step5/common/csa_attention.py\">ROCm CSA 实现</a>。这些是本次文档 / 源码快照支持的配置，不是跨版本承诺。</p>"
+    },
+    {
+      "id": "chapter-07",
+      "title": "怎样从可用环境走到可比较结果",
+      "html": "<h3>先选一个明确的部署起点</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-016.svg\" alt=\"部署起点怎样选择\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>图 16 的 NVIDIA 卡数来自官方部署示例，是加载与验证的起点；它不承诺全部卡型都能在相同并发下跑满 1M。AMD 的 32K 是作者公开验证范围，不是模型上下文配置上限。其他卡型、推理后端或国产卡适配，本次未取得足够 Step5 专用证据，不能据此承诺兼容。</p>\n\n\n<p>完整权重下载脚本默认只输出计划，检查磁盘余量，显式执行后按固定 revision 下载，最后校验 LFS SHA-256：</p>\n\n\n<p>下载依赖 <code>huggingface_hub</code>；只规划和校验使用 Python 标准库。脚本中的 URL / revision / hash 来自本次已保存 manifest，不重新指向浮动 <code>main</code>。</p>\n\n\n<h3>第一条服务命令保持可定位</h3>\n\n\n<p>下面是官方预览镜像内的 H200 FP8 配置起点，实际将模型参数换为已校验的固定版本本地目录。此命令未在本机执行：</p>\n\n\n<p>这是完整功能配置示例。建立性能 / 质量基线时先关闭整组投机参数，再开启 MTP 对照；请求长度和并发从可容纳的短负载递增。<code>--mem-fraction-static 0.9</code> 是引擎预算，不能读成 GPU 有 90% 空闲；<code>--swa-full-tokens-ratio</code> 是池分配调节，不是注意力层数比。</p>\n\n\n<p>vLLM 对应的基础关键参数为 <code>--tensor-parallel-size 8 --reasoning-parser step5 --enable-auto-tool-choice --tool-call-parser step5</code>；打开 MTP 再加 <code>--spec-method mtp --spec-tokens 3</code>。该启动路径使用 vLLM 自己的预览镜像，不能直接套 SGLang 后端名称或参数。</p>\n\n\n<p>来源：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/README.md\">固定官方部署说明</a>。</p>\n\n\n<h3>独立实现更适合结构核查</h3>\n\n\n<p>官方 <code>inference/convert.py --check-only</code> 读取头部，验证权重名称与 TP / EP 形状，不读取全部 payload；转换命令生成固定的 TP 分片，TP 与 EP 共用同一进程组。已公开的独立生成路径仅实现贪心解码，不加载 MTP，也没有服务引擎的连续动态批处理、分页前缀缓存和 CUDA Graph。</p>\n\n\n<p>官方说明报告了 FP8 单节点 8×H200、BF16 双节点 16×H200 的流式加载生成验证；同时明确完整 BF16 的“<code>convert.py → generate.py --tp-dir</code> 文件分片流程”尚未单独端到端执行。短图文功能验证不能扩展成 1M 长上下文、RDMA 或吞吐结论。</p>\n\n\n<p>定位：<a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/inference/README.zh.md\">独立实现的中文说明</a>。</p>\n\n\n<h3>用相同负载做最终验收</h3>\n\n\n<figure><div><img src=\"/LLMOpsGuide/knowledge-assets/study-step-5-preview/figures/figure-017.svg\" alt=\"从下载到可比较结果的验收路径\"></div><figcaption><span>SVG 图源</span><span>PNG</span></figcaption></figure>\n\n\n<p>性能比较至少固定 GPU 型号 / 数量 / 拓扑、权重 revision、引擎 commit、KV dtype、上下文分布、输出长度、并发、<code>reasoning_effort</code> 与采样设置。记录 TTFT / TPOT 的分位值、端到端吞吐、MTP 平均接受长度及质量结果；长请求还需要区分视觉编码、Prefill、Decode 和排队时间。</p>\n\n\n<p>本次可复核结果为：<strong>151 个文件头全部读取，8,367 个索引张量的指定位置全部存在，文件内 offset 连续性和尾部尺寸一致，相关源码完成 AST 语法检查，图示已渲染并人工检查</strong>。完整权重哈希、服务启动、文本 / 图像 / 视频质量、长上下文及性能指标均未在本机验证。</p>\n\n\n<hr>\n\n\n<p><strong>附录 · 备查资料</strong></p>\n\n\n<p>以下资料用于定位来源、复算结构和迁移实验；正文到此已给出架构与部署边界。</p>\n\n\n<p><strong>A. 固定版本与来源入口</strong></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>证据</strong></th>\n<th><strong>固定版本 / 快照</strong></th>\n<th><strong>用途</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>E01 FP8</td>\n<td><code>364b3b03fed2477aa0953fe855a2c4c8c48ee3cc</code></td>\n<td>配置、权重索引、独立实现与模板</td>\n</tr>\n<tr>\n<td>E02 BF16</td>\n<td><code>7734b7ffac118d70d8398bfa3eb0fab007eb45b1</code></td>\n<td>非打包张量形状与参数求和</td>\n</tr>\n<tr>\n<td>E03 NVFP4</td>\n<td><code>bc246cc2848e17b37f377eda8fd825c5b3018d1f</code></td>\n<td>打包布局与缩放</td>\n</tr>\n<tr>\n<td>E04 官方 GitHub</td>\n<td><code>acf39aef5d395e582c678ef89878e56f019a0b2a</code></td>\n<td>发布说明、许可证、原始 benchmark 图</td>\n</tr>\n<tr>\n<td>E05 SGLang</td>\n<td><code>dfcafb2d952b6472d62626b13f94bc7c4b482841</code></td>\n<td><code>step5-preview-support</code> 核心文件；PR #44356</td>\n</tr>\n<tr>\n<td>E06 vLLM NVIDIA</td>\n<td><code>02e28ab2a3c4a87bc51ece1b092c290297897884</code></td>\n<td><code>jeejeelee/vllm</code> 的 PR #61727 head 快照</td>\n</tr>\n<tr>\n<td>E07 vLLM ROCm</td>\n<td><code>d7f0caa5549770c083cd36b9d919032c87539879</code></td>\n<td><code>akii96/vllm</code> 的 PR #61837 快照</td>\n</tr>\n<tr>\n<td>E08 引擎配方</td>\n<td>SGLang Cookbook / vLLM recipe，2026-10-16 查询</td>\n<td>预览镜像与硬件适配范围</td>\n</tr>\n<tr>\n<td>E09 Miles</td>\n<td><code>main</code> 文档内容快照，按内容 SHA-256 留档</td>\n<td>文本 RL 流程；版本身份弱于固定 commit</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>独立推理源代码位于 HF <code>inference/</code>，官方 GitHub 快照主要是发布说明与资源；二者不应混写。PR 的 head 源码与 Docker tag 尚未建立逐字节构建对应，报告不主张本地源码快照就是该镜像的完整构建输入。</p>\n\n\n<p><strong>B. 主要符号索引</strong></p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>问题</strong></th>\n<th><strong>文件入口</strong></th>\n<th><strong>符号 / 字段</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>配置层号</td>\n<td>HF <code>inference/model.py</code></td>\n<td><code>Step5Config.layer_type / is_sparse_layer / is_moe_layer</code></td>\n</tr>\n<tr>\n<td>主注意力</td>\n<td>同上</td>\n<td><code>Step5Attention._project / _gate_and_project</code></td>\n</tr>\n<tr>\n<td>区域压缩 / 检索</td>\n<td>HF <code>inference/kernel.py</code></td>\n<td><code>_csa_compress_regions_kernel / _indexer_logits_kernel / region_topk_ids</code></td>\n</tr>\n<tr>\n<td>原始 KV 与尾部</td>\n<td>同上</td>\n<td><code>DSALayerCache / update_summaries_prefill / update_summaries_decode</code></td>\n</tr>\n<tr>\n<td>Router</td>\n<td>HF <code>inference/model.py</code></td>\n<td><code>Step5MoE.route</code></td>\n</tr>\n<tr>\n<td>视觉输入</td>\n<td>HF <code>inference/model.py</code>、<code>vision_encoder.py</code></td>\n<td><code>get_multimodal_embeddings / Step5VisionEncoder</code></td>\n</tr>\n<tr>\n<td>SGLang 缓存</td>\n<td><code>srt/mem_cache/step5_kv_pool.py</code></td>\n<td><code>get_step5_ring_capacity / Step5TokenToKVPool</code></td>\n</tr>\n<tr>\n<td>SGLang MTP</td>\n<td><code>srt/models/step5_mtp.py</code></td>\n<td><code>Step5DraftModel</code></td>\n</tr>\n<tr>\n<td>vLLM 融合加载</td>\n<td><code>models/step5/nvidia/model.py</code></td>\n<td><code>Step5FusedQKVIndexerLinear / assert_fully_loaded</code></td>\n</tr>\n<tr>\n<td>vLLM MTP</td>\n<td><code>models/step5/nvidia/mtp.py</code></td>\n<td><code>Step5MultiTokenPredictor / Step5MTP</code></td>\n</tr>\n</tbody>\n</table>\n\n\n<p>完整自动生成的文件 / 行号 / 符号索引保存在 <code>evidence/source-symbols.json</code>。除正文明确展开的实现外，不把“下载了文件”算作每行完成语义审计。</p>\n\n\n<p><strong>C. 下载和复核文件</strong></p>\n\n\n<pre><code>Report.md                      语雀格式正文\nReport.html                    离线阅读版，目录与矢量图放大\nfigures/                       SVG 可编辑源图、PNG 与图索引\nsources/huggingface/            三套小文件与官方独立推理实现\nsources/github/                固定 commit 的相关适配文件\nweights-samples/                3 个 PARTIAL Safetensors；共 6 个实际小张量\nevidence/hf/*/manifest.json     每文件尺寸、URL、LFS SHA-256、固定 revision\nevidence/hf/*/headers/          151 个真实权重头部\nevidence/weight-audit.json      结构、精度、重复文件和容量复算\nevidence/source-symbols.json    源码符号定位\nqa/                            图文审校记录与预览\ntools/                         获取、下载、校验、绘图与渲染脚本\n</code></pre>\n\n\n<p>在完整 GPU 工程环境中获取同版本社区仓库的示例：</p>\n\n\n<pre><code>git clone https://github.com/sgl-project/sglang.git sglang-step5\ngit -C sglang-step5 fetch origin refs/pull/44356/head\ngit -C sglang-step5 checkout --detach dfcafb2d952b6472d62626b13f94bc7c4b482841\n\ngit clone https://github.com/jeejeelee/vllm.git vllm-step5\ngit -C vllm-step5 checkout --detach 02e28ab2a3c4a87bc51ece1b092c290297897884\n</code></pre>\n\n\n<p>本次 GitHub API 存在公共限流，部分整库归档传输超时，最终采用已核验 commit 的 raw 文件下载。未把失败的 API 查询当作“没有该适配”。核心来源采用每文件 SHA-256 记录；候选路径探测失败不代表对应功能不存在。整库 checkout 命令未在本机成功执行。</p>\n\n\n<p><strong>D. 授权文件</strong></p>\n\n\n<p>官方权重附带 <strong>StepFun Model License 1.0</strong>，不能仅按引擎代码的 Apache-2.0 判断权重使用条件。原文包含再分发保留与修改标识要求；相关商业产品月活超过 1 亿或月营收超过 2,000 万美元，触发品牌归属要求。硬件制造商 / 品牌方将模型能力作为设备或配套服务的商业功能，以及经营 MaaS 且关联主体合计连续 12 个月总收入超过 2,000 万美元时的商业使用，另有商业授权条件。具体适用范围以已下载并固定版本的 <a href=\"https://huggingface.co/stepfun-ai/Step-5-Preview/blob/364b3b03fed2477aa0953fe855a2c4c8c48ee3cc/LICENSE.txt\">LICENSE.txt</a> 为准。</p>",
+      "diagram": {
+        "title": "部署起点怎样选择（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "Blackwell B300FP8：4 卡起BF16：8 卡起",
+            "detail": "Blackwell B300FP8：4 卡起BF16：8 卡起",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "Hopper H200FP8：8 卡起BF16：16 卡起",
+            "detail": "Hopper H200FP8：8 卡起BF16：16 卡起",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "AMD MI300XROCm Draft PR8 卡 / 32K 已报验证",
+            "detail": "AMD MI300XROCm Draft PR8 卡 / 32K 已报验证",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "先短请求验证 → 再扩上下文 / 并发 / MTP",
+            "detail": "先短请求验证 → 再扩上下文 / 并发 / MTP",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    }
+  ],
+  "diagram": {
+    "title": "区域稀疏注意力怎样检索历史（原图带箭头的局部关系，非实测时序）",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "归一化后的隐藏状态",
+        "detail": "归一化后的隐藏状态",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "主注意力 Q / K / V64 Q 头 · 4 KV 组",
+        "detail": "主注意力 Q / K / V64 Q 头 · 4 KV 组",
+        "column": 1,
+        "row": 0,
+        "tone": "kv"
+      },
+      {
+        "id": "n2",
+        "label": "Indexer Q / K / Z / Wproxy_dim = 256",
+        "detail": "Indexer Q / K / Z / Wproxy_dim = 256",
+        "column": 2,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n3",
+        "label": "每 8 个历史 token压缩为一个摘要",
+        "detail": "每 8 个历史 token压缩为一个摘要",
+        "column": 3,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n4",
+        "label": "分组 Weighted-ReLU16 索引头 / 4 provider",
+        "detail": "分组 Weighted-ReLU16 索引头 / 4 provider",
+        "column": 0,
+        "row": 1,
+        "tone": "control"
+      },
+      {
+        "id": "n5",
+        "label": "读取原始 token K/V因果 Mask + Softmax",
+        "detail": "读取原始 token K/V因果 Mask + Softmax",
+        "column": 1,
+        "row": 1,
+        "tone": "control"
+      },
+      {
+        "id": "n6",
+        "label": "Top-512 历史区域追加当前区域",
+        "detail": "Top-512 历史区域追加当前区域",
+        "column": 2,
+        "row": 1,
+        "tone": "control"
+      },
+      {
+        "id": "n7",
+        "label": "注意力输出",
+        "detail": "注意力输出",
+        "column": 3,
+        "row": 1,
+        "tone": "control"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n2",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n2",
+        "to": "n4",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n4",
+        "to": "n6",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n6",
+        "to": "n5",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n1",
+        "to": "n5",
+        "label": "原图箭头所示关系"
+      },
+      {
+        "from": "n5",
+        "to": "n7",
+        "label": "原图箭头所示关系"
+      }
+    ]
+  }
+}

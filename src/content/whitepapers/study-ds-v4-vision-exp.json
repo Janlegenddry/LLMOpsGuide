@@ -1,0 +1,611 @@
+{
+  "kind": "model-study",
+  "id": "study-ds-v4-vision-exp",
+  "title": "DeepSeek-V4-Flash-Vision-Exp 技术解读",
+  "summary": "视觉增量、N-layout、DFlash 以及社区适配风险。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（MIT）",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/tree/aa1acf9ce7f7aaf43963c9474f171928a3f2532b"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "DeepSeek",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "ds-v4-vision-exp",
+    "DeepSeek",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "MIT",
+  "licenseUrl": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/tree/aa1acf9ce7f7aaf43963c9474f171928a3f2532b",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "先说结论",
+      "html": "<p>DeepSeek-V4-Flash-Vision-Exp 不是“给 V4-Flash 接一个 ViT”这么简单。它在 DeepSeek-V4-Flash 上加入视觉编码器和对齐器后，又把图像语义嵌入到语言模型内部的三处机制：图像块使用越界哨兵 ID，哈希路由层需要对这些 ID 做保护，MoE Gate 还会对图像位置采用独立的 <code>bias_vl</code> 选择专家。官方参考实现进一步让每个图像 span 在层内双向可见，并要求一个图像块在一次 prefill 中完成。</p>\n\n\n<p>这带来三个工程判断：</p>\n\n\n<ul>\n<li>开源权重和参考推理代码是完整的研究入口，但官方代码明确定位为<strong>可读参考实现</strong>，不是生产 serving 引擎。</li>\n<li>截至 2026-09-01，vLLM 主线还不能直接加载这个 checkpoint；社区已有一份 8 文件、+651/−1 的实验实现，但缺少图像 span 双向注意力，尚未提交 PR。</li>\n<li>Hugging Face 模型页展示的 Transformers、vLLM、SGLang 启动片段不能单独作为兼容性证据。checkpoint 仍声明与文本 V4 相同的 <code>DeepseekV4ForCausalLM</code>，这正是社区适配需要 <code>--hf-overrides</code> 的原因。</li>\n</ul>\n\n\n<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-001.svg\" alt=\"DeepSeek-V4-Flash-Vision-Exp 总体架构\"></p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "DFlash æ³¨æå",
+            "detail": "çªå£ 128 + C4 ç´¢å¼ Top-512 + C128",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "å¾åé¢å¤ç",
+            "detail": "ç¼©æ¾ Â· å½ä¸å Â· Patch 14",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "Vision Transformer",
+            "detail": "32 å± Â· 1024 ç»´ Â· 2D RoPE",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "Aligner",
+            "detail": "3Ã3 ä¸éæ · Â· MLPâ4096",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "43 å± V4 è§£ç å¨",
+            "detail": "1M ä¸ä¸æ Â· FP8/FP4 æéè·¯å¾",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "DeepSeekMoE",
+            "detail": "256 è·¯ç±ä¸å®¶ Â· Top-6 + 1 å ±äº«ä¸å®¶",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "ç»ä¸å¤æ¨¡æåºå",
+            "detail": "ææ¬ token + 5 ç±»è¶çå¾åå¨å µ + è§è§ embedding",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "Tokenizer",
+            "detail": "129,280 è¯è¡¨",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n8",
+            "label": "DSpark",
+            "detail": "å± 40â42 Â· 3 å± MTP Â· åé¿ 5",
+            "column": 0,
+            "row": 2,
+            "tone": "control"
+          },
+          {
+            "id": "n9",
+            "label": "mHC è¶ è¿æ¥",
+            "detail": "4 è·¯éèæµ Â· Sinkhorn æ··å",
+            "column": 1,
+            "row": 2,
+            "tone": "control"
+          },
+          {
+            "id": "n10",
+            "label": "ææ¬è¾åº",
+            "detail": "èªåå½çæ",
+            "column": 2,
+            "row": 2,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n7",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n9",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n9",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n8",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n8",
+            "to": "n10",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "开源物料与证据边界",
+      "html": "<h3>权重仓库</h3>\n\n\n<p>官方仓库是 <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp\">deepseek-ai/DeepSeek-V4-Flash-Vision-Exp</a>，模型卡标注 MIT License、Image-Text-to-Text、Safetensors、FP8，并将其定位为 DeepSeek-V4 家族首个实验性多模态模型。权重上传固定到提交 <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/commit/aa1acf9ce7f7aaf43963c9474f171928a3f2532b\"><code>aa1acf9ce7f7aaf43963c9474f171928a3f2532b</code></a>，共 48 个 <code>model-xxxxx-of-00048.safetensors</code> 分片和一个 <code>model.safetensors.index.json</code>。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>项目</strong></th>\n<th><strong>核验结果</strong></th>\n<th><strong>备注</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>仓库体积</td>\n<td>约 168 GB</td>\n<td>十进制口径，约 156.5 GiB</td>\n</tr>\n<tr>\n<td>分片数</td>\n<td>48</td>\n<td>Safetensors</td>\n</tr>\n<tr>\n<td>许可证</td>\n<td>MIT</td>\n<td>以仓库 LICENSE 为准</td>\n</tr>\n<tr>\n<td>模型类型</td>\n<td><code>deepseek_v4</code></td>\n<td>架构字符串仍是 <code>DeepseekV4ForCausalLM</code></td>\n</tr>\n<tr>\n<td>HF 参数估算</td>\n<td>约 305B</td>\n<td>V4 技术报告中的基础 V4-Flash 为 284B 总参数、13B 激活；Vision-Exp 没有单独给出完整参数核算，不能直接混用两个口径</td>\n</tr>\n<tr>\n<td>量化路径</td>\n<td>主体 FP8，路由专家配置 FP4</td>\n<td>激活动态量化，E4M3 权重块 128×128，UE8M0 scale；视觉塔与 Aligner 为 BF16</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>本地已经生成以下可复现物料：</p>\n\n\n<ul>\n<li><code>sources/WEIGHT_MANIFEST.md</code>：固定版本、48 个分片名与官方提交入口。</li>\n<li><code>scripts/download_weights.sh</code>：强制使用绝对路径，目标盘不足 180 GB 时拒绝下载。</li>\n<li><code>scripts/fetch_sources.sh</code>：只下载官方非权重文件，并以 sparse checkout 固定社区 vLLM 提交。</li>\n</ul>\n\n\n<pre><code># 在具有至少 180 GB 可用空间的目标盘执行\nbash scripts/download_weights.sh /absolute/path/DeepSeek-V4-Flash-Vision-Exp\n\n# 只获取官方参考实现与社区适配源码\nbash scripts/fetch_sources.sh /absolute/path/deepseek-v4-vision-sources\n</code></pre>\n\n\n<h3>官方参考实现</h3>\n\n\n<p>官方仓库的 <code>encoding/</code> 与 <code>inference/</code> 目录不是演示壳。模型卡明确列出它覆盖 Vision Encoder、Aligner、DFlash、MoE、Hyper-Connections 和 DSpark forward path。其核心文件分工如下：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>路径</strong></th>\n<th><strong>作用</strong></th>\n<th><strong>分析价值</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>encoding/</code></td>\n<td>OpenAI 风格消息转模型 prompt</td>\n<td>确定图文块如何进入 tokenizer</td>\n</tr>\n<tr>\n<td><code>inference/image_processor.py</code></td>\n<td>resize、patchify、图像 token 计数与 N-layout</td>\n<td>多模态适配最容易出错的部分</td>\n</tr>\n<tr>\n<td><code>inference/vision.py</code></td>\n<td>ViT、2D RoPE、Aligner</td>\n<td>解释视觉特征如何映射到 4096 维 LM 空间</td>\n</tr>\n<tr>\n<td><code>inference/model.py</code></td>\n<td>DFlash、MoE、mHC、图像可见性、DSpark</td>\n<td>判断它是否只是 embedding splice</td>\n</tr>\n<tr>\n<td><code>inference/convert.py</code></td>\n<td>checkpoint 转换为每个 TP rank 的文件</td>\n<td>官方参考推理的必经步骤</td>\n</tr>\n<tr>\n<td><code>inference/generate.py</code></td>\n<td>简单自回归采样</td>\n<td>没有 OpenAI API 或连续批处理能力</td>\n</tr>\n</tbody>\n</table>"
+    },
+    {
+      "id": "chapter-03",
+      "title": "模型配置：V4-Flash 的多模态增量",
+      "html": "<p>从 <a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/blob/main/config.json\">官方 config.json</a> 可以看到，Vision-Exp 仍以 V4-Flash 语言模型为主体，但在顶层追加视觉参数，而不是使用常见的 <code>vision_config</code> / <code>text_config</code> 双层结构。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>子系统</strong></th>\n<th><strong>关键配置</strong></th>\n<th><strong>含义</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Decoder</td>\n<td>43 层，hidden size 4096</td>\n<td>语言模型主干</td>\n</tr>\n<tr>\n<td>Attention</td>\n<td>64 heads，head dim 512，1 KV head</td>\n<td>DFlash 的 Q/K/V 与索引路径配置</td>\n</tr>\n<tr>\n<td>上下文</td>\n<td>1,048,576，YaRN factor 16</td>\n<td>从原始 65,536 扩展到 1M</td>\n</tr>\n<tr>\n<td>局部窗口</td>\n<td>128</td>\n<td>DFlash 近邻精细注意力</td>\n</tr>\n<tr>\n<td>索引器</td>\n<td>64 heads × 128 dim，Top-512</td>\n<td>C4 压缩块的候选筛选</td>\n</tr>\n<tr>\n<td>MoE</td>\n<td>256 路由专家，Top-6，1 共享专家</td>\n<td>每个 token 稀疏激活</td>\n</tr>\n<tr>\n<td>哈希路由</td>\n<td>前 3 层</td>\n<td>对越界图像哨兵必须做安全替换</td>\n</tr>\n<tr>\n<td>mHC</td>\n<td>4 路隐藏流，Sinkhorn 20 次</td>\n<td>受约束的多路残差混合</td>\n</tr>\n<tr>\n<td>DSpark</td>\n<td>block size 5；target layers 40/41/42</td>\n<td>3 层 MTP 与 Markov rank 256</td>\n</tr>\n<tr>\n<td>Vision Transformer</td>\n<td>32 层，dim 1024，16 heads</td>\n<td>图像内部全双向注意力</td>\n</tr>\n<tr>\n<td>图像 patch</td>\n<td>14×14</td>\n<td>输入线性投影到 1024 维</td>\n</tr>\n<tr>\n<td>Aligner</td>\n<td>下采样比 3</td>\n<td>3×3 space-to-depth 后映射到 4096 维</td>\n</tr>\n<tr>\n<td>视觉 token 上限</td>\n<td>384</td>\n<td>与配置 <code>vision_max_n_token</code> 一致</td>\n</tr>\n<tr>\n<td>最小像素数</td>\n<td>147,456</td>\n<td>预处理 resize 下界</td>\n</tr>\n<tr>\n<td>最大宽高比</td>\n<td>8</td>\n<td>避免极端长宽图破坏 token 布局</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>V4 技术报告解释了基础语言模型的三条主线：混合压缩注意力、mHC 与 MoE / MTP。Vision-Exp 没有独立技术报告，因此本文把“基础 V4 论文明确说明的机制”和“Vision-Exp 源码新增的行为”分开：前者用于解释长上下文设计，后者以 checkpoint 配置和随仓库发布的代码为准。</p>"
+    },
+    {
+      "id": "chapter-04",
+      "title": "视觉链路：从像素到 N-layout",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-002.svg\" alt=\"视觉 token 流程\"></p>\n\n\n<h3>1. 图像预处理</h3>\n\n\n<p>图像首先按最小像素数、最大宽高比和 384 token 上限求解目标尺寸；空白区域通常用灰度 127 补齐，然后按 <code>(x - 0.5) / 0.5</code> 归一化为 BF16。接着以 14×14 patch、按 channel-major 顺序展开。这个顺序不是实现细节：只要 flatten 次序不一致，视觉塔第一层收到的权重语义就会错位。</p>\n\n\n<h3>2. Vision Transformer</h3>\n\n\n<p>视觉塔共 32 层，维度 1024、16 头。每张图内部采用全双向注意力和 2D RoPE，没有 CLS token、可学习位置向量或局部窗口。2D RoPE 把 head 的旋转维度一分为二，分别编码 patch 行和列，因此可以保留二维相对位置。</p>\n\n\n<h3>3. Aligner</h3>\n\n\n<p>Aligner 先把 3×3 邻域做 space-to-depth，必要时在右侧和底部补零，再经过两层 GELU MLP 映射到语言模型的 4096 维。这个设计把 9 个 1024 维视觉 patch 聚合为一个 LM token 位置，直接把视觉 token 数压到可控范围。</p>\n\n\n<h3>4. N-layout 与越界哨兵</h3>\n\n\n<p>每张图被展开为 5 类特殊位置：<code>IMAGE_START</code>、<code>IMAGE_PAD</code>、<code>IMAGE</code>、<code>IMAGE_NEWLINE</code>、<code>IMAGE_END</code>。它们的 ID 不是 tokenizer 词表成员，而是 <code>vocab_size + type</code>。真正的视觉向量由多模态路径写入隐藏状态，因此这些 ID 不能直接查词嵌入表。</p>\n\n\n<p>图像块前还会插入 <code>3 - start_pos % 4</code> 个对齐 token，使第一个网格 token 落在 C4 压缩块边界。这意味着同一张图的 token 数与它在整段 prompt 中的绝对起点有关。通用多模态框架常见的“每张图独立处理后缓存”在这里并不可靠。</p>",
+      "diagram": {
+        "title": "V4-Flash-Vision-Exp：视觉位置不是普通词表 ID",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "图像 14×14 patch",
+            "detail": "按预处理规范组织像素，别混用 flatten 顺序",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "32 层 ViT",
+            "detail": "每张图内双向 Attention，输出 1024 维视觉特征",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "3×3 Aligner",
+            "detail": "space-to-depth 聚合，映射到 4096 维",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "N-layout → 语言模型",
+            "detail": "特殊视觉位置以向量填充，不直接查词表",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "像素块"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "特征向量"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "同语言宽度的 embedding"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-05",
+      "title": "DFlash：在 1M 上下文中分层读取历史",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-003.svg\" alt=\"DFlash 三级记忆视野\"></p>\n\n\n<p><code>compress_ratios</code> 配置在主体层之间交替出现 4 和 128，并在边界层使用 0。结合官方参考实现，可以把一条 Query 的历史视野分为三层：</p>\n\n\n<ul>\n<li>最近 128 token 保留精细的滑动窗口注意力。</li>\n<li>4-token 压缩块保留中程细节，再由 learned Indexer 选出 Top-512 候选块。</li>\n<li>128-token 压缩块提供更粗粒度的全局历史摘要。</li>\n</ul>\n\n\n<p>Compressor 不是固定池化，而是学习式门控聚合。<code>sparse_attn</code> 最终把局部窗口槽位与被选中的压缩块索引合并，再读取相应 Value。它的目的不是把 1M 上下文“一次性平均”，而是在局部细节、中程检索和长程覆盖之间分配不同分辨率。</p>\n\n\n<p>官方模型卡把这一路径称为 DFlash；参考源码个别注释仍写 “MLA”。鉴于配置、压缩器和稀疏索引结构都指向压缩注意力路径，本文采用 DFlash / 压缩稀疏注意力的表述，不把旧注释进一步外推为完整 MLA 结构。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "å±é¨çªå£",
+            "detail": "æè¿ 128 token Â· ç²¾ç»å ææ³¨æå",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "ç¨çç´¢å¼éå",
+            "detail": "çªå£æ§½ + åç¼©åç´¢å¼",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "Sparse Attention",
+            "detail": "æç´¢å¼èåå±é¨ä¸åç¼©åå²",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "C4 åç¼©è·¯å¾",
+            "detail": "4-token å Â· Indexer é Top-512",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "å½å Query",
+            "detail": "ç¬¬ t ä¸ª token",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "åç¼© Value",
+            "detail": "é¨æ§èååçåå²è¡¨å¾",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "C128 åç¼©è·¯å¾",
+            "detail": "128-token å Â· å ¨å±ç²ç²åº¦è®°å¿",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n7",
+            "label": "ä¸ä¸æè¾åº",
+            "detail": "ä¸ä¸æè¾åº",
+            "column": 3,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n4",
+            "to": "n0",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n4",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n6",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n5",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n7",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-07",
+      "title": "社区适配：离 vLLM 主线还有多远",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-004.svg\" alt=\"社区适配状态\"></p>\n\n\n<p>vLLM <a href=\"https://github.com/vllm-project/vllm/issues/54561\">Issue #54561</a> 在 2026-08-31 打开。问题描述给出的现状很明确：上游会按 checkpoint 中的 <code>DeepseekV4ForCausalLM</code> 把它分派到文本类，316 个视觉相关 tensor 没有去处，模型无法加载。</p>\n\n\n<p>社区提交 <a href=\"https://github.com/tacos8me/vllm/commit/30e526f4992cfaa63e3f71f9bdac3e53628701ad\"><code>30e526f</code></a> 修改 8 个文件，主要覆盖：</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>适配点</strong></th>\n<th><strong>实现情况</strong></th>\n<th><strong>仍有问题</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Vision Tower / Aligner</td>\n<td>已移植，视觉塔 259 个 BF16 tensor、Aligner 4 个 BF16 tensor</td>\n<td>需继续与官方权重转换和多卡加载对齐</td>\n</tr>\n<tr>\n<td>resize / token 数 / N-layout</td>\n<td>已从参考实现逐式移植，并做差分验证</td>\n<td>token 展开依赖 prompt 起始位置</td>\n</tr>\n<tr>\n<td>多模态类注册</td>\n<td>新增 <code>DeepseekV4VForConditionalGeneration</code></td>\n<td>checkpoint 不会自动选择它，需 <code>--hf-overrides</code></td>\n</tr>\n<tr>\n<td>越界哨兵输入</td>\n<td>放宽 validator，并避免进入词嵌入表</td>\n<td>属于 vLLM 核心输入语义改动</td>\n</tr>\n<tr>\n<td>哈希路由保护</td>\n<td>分支无关地替换越界 ID</td>\n<td>必须兼容 <code>torch.compile</code> 区域</td>\n</tr>\n<tr>\n<td><code>bias_vl</code></td>\n<td>图像位置切换专家选择偏置</td>\n<td>需要与 tensor parallel 下的 Gate 保持一致</td>\n</tr>\n<tr>\n<td>预处理缓存</td>\n<td>强制走整段 prompt 的无缓存路径</td>\n<td>正确但牺牲逐图复用效率</td>\n</tr>\n<tr>\n<td>图像 span 双向注意力</td>\n<td>未实现</td>\n<td>当前仍为因果注意力，是明确的一致性缺口</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>该分支作者报告在 2× RTX PRO 6000 Blackwell、TP=2 环境中，两个官方示例的图像 token 数分别为 313 和 109，与参考计算一致；图像描述、计数与属性可用，文本和 DSpark 未受影响，单流约 144 tok/s。这个结果说明实现方向成立，但其测试仍是作者自报、单一硬件与少量样例，且缺少图像 span 双向可见性，不能视作生产验收。</p>\n\n\n<p>截至核验日，Issue 仍为 Open，没有关联 PR。SGLang 主线虽然已有 DeepSeek-V4 文本模型与 DSpark 实现，但没有找到 Vision-Exp 的视觉预处理、视觉塔、越界哨兵和 <code>bias_vl</code> 适配。部署评估时应把“支持 V4 文本”与“支持 V4 Vision-Exp”分开。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "å®æ¹æéä»åº",
+            "detail": "48 shards Â· 168 GB Â· MIT",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "å®æ¹åèå®ç°",
+            "detail": "å¯è¯» PyTorch Â· éæéè½¬æ¢",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "ç¤¾åº vLLM åæ¯",
+            "detail": "8 æä»¶ Â· +651/â1",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "çäº§ serving",
+            "detail": "å°æªè¿å ¥ vLLM ä¸»çº¿ï¼SGLang æªè§è§è§éé ",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-08",
+      "title": "能力结果：文字基本守住，视觉 Agent 明显补齐",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-005.svg\" alt=\"官方 Agent 基准对比\"></p>\n\n\n<p>官方模型卡采用 DeepSeek Harness minimal mode、<code>max</code> reasoning effort、<code>temperature=1.0</code>、<code>top_p=0.95</code> 测试文本 Agent。结果显示 Vision-Exp 在 Terminal Bench 2.1、NL2Repo、DeepSWE、Toolathlon-Verified、DSBench-Hard 等任务上总体保持或略高于 Flash-0731；Cybergym 则从 76.7 降到 75.3，说明“纯文本能力完全无损”不能逐项成立。</p>\n\n\n<table>\n<thead>\n<tr>\n<th><strong>基准</strong></th>\n<th><strong>Vision-Exp</strong></th>\n<th><strong>Flash-0731</strong></th>\n<th><strong>Opus-4.8</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Terminal Bench 2.1</td>\n<td>83.9</td>\n<td>82.7</td>\n<td>85.0</td>\n</tr>\n<tr>\n<td>NL2Repo</td>\n<td>57.7</td>\n<td>54.2</td>\n<td>69.7</td>\n</tr>\n<tr>\n<td>Cybergym</td>\n<td>75.3</td>\n<td>76.7</td>\n<td>78.3</td>\n</tr>\n<tr>\n<td>DeepSWE</td>\n<td>59.3</td>\n<td>54.4</td>\n<td>58.0</td>\n</tr>\n<tr>\n<td>Toolathlon-Verified</td>\n<td>75.9</td>\n<td>70.3</td>\n<td>76.2</td>\n</tr>\n<tr>\n<td>DSBench-Hard</td>\n<td>63.6</td>\n<td>59.6</td>\n<td>71.7</td>\n</tr>\n<tr>\n<td>AutomationBench Public</td>\n<td>25.7</td>\n<td>25.1</td>\n<td>27.2</td>\n</tr>\n<tr>\n<td>ApexBench Pass@1</td>\n<td>36.5</td>\n<td>26.2†</td>\n<td>39.4</td>\n</tr>\n<tr>\n<td>Agents’ Last Exam</td>\n<td>27.3</td>\n<td>25.2†</td>\n<td>25.7</td>\n</tr>\n<tr>\n<td>Chartography</td>\n<td>64.3</td>\n<td>—</td>\n<td>65.0</td>\n</tr>\n<tr>\n<td>ZeroBench Pass@5</td>\n<td>35.0</td>\n<td>—</td>\n<td>34.0</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>† Flash-0731 在 ApexBench 与 Agents’ Last Exam 中忽略输入里的多模态元素，所以这两个数字不能当作公平的视觉对照。</p>\n\n\n<p>Vision-Exp 在 Agents’ Last Exam 和 ZeroBench 上略高于 Opus-4.8，但在 ApexBench、Chartography 和多数文本 Agent 基准上仍有差距。更稳妥的结论是：它把 V4-Flash 从“文本 Agent”扩展成了有竞争力的视觉 Agent，并没有在所有维度超过闭源对手。</p>"
+    },
+    {
+      "id": "chapter-09",
+      "title": "获取与部署建议",
+      "html": "<p><img src=\"/LLMOpsGuide/knowledge-assets/study-ds-v4-vision-exp/figures/figure-006.svg\" alt=\"权重获取与部署决策\"></p>\n\n\n<h3>只验证能力</h3>\n\n\n<p>优先调用官方 API。DeepSeek 在 2026-08-21 将 API 模型名设为 <code>deepseek-v4-flash-vision-exp</code>，支持 Chat Completions、Responses 等图文输入路径。官方 <a href=\"https://api-docs.deepseek.com/guides/vision/\">Vision 指南</a> 支持 JPEG、PNG、GIF、WebP，可使用 Base64、外部 URL 或 Files API；外链图像上限 32 MiB，内联请求体上限 48 MiB，Files API 图像上限 64 MiB。</p>\n\n\n<h3>做源码研究</h3>\n\n\n<p>下载官方非权重文件即可完成绝大多数结构分析，体积只在 MB 级。应同时固定：</p>\n\n\n<ul>\n<li>官方权重 / 源码共同快照 <code>aa1acf9ce7f7aaf43963c9474f171928a3f2532b</code>。</li>\n<li>社区 vLLM 提交 <code>30e526f4992cfaa63e3f71f9bdac3e53628701ad</code>。</li>\n<li>vLLM Issue #54561 的状态日期，避免把后续主线变更倒推到当前报告。</li>\n</ul>\n\n\n<h3>做私有化推理</h3>\n\n\n<p>先准备至少 180 GB 可用存储，再下载官方 48 分片。随后还要为官方参考实现执行按 TP rank 的权重转换；若选择社区 vLLM 分支，则需显式指定视觉架构，并接受三个风险：图像 span 仍是因果注意力、逐图预处理缓存被禁用、代码没有进入主线。</p>\n\n\n<p>社区 Unsloth GGUF 页面提供 155 GB 的 UD-Q4_K_XL 和 162 GB 的 UD-Q8_K_XL。155 GB 十进制约 144.4 GiB，在当前 147 GiB 空闲盘上只剩约 2.6 GiB，连下载临时空间和运行开销都无法容纳，因此也不适合当前环境。</p>",
+      "diagram": {
+        "title": "原图机制关系（原图带箭头的局部关系，非实测时序）",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "æ¯å¦éè¦æ¬å°æ§è¡ï¼",
+            "detail": "æ¯å¦éè¦æ¬å°æ§è¡ï¼",
+            "column": 0,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n1",
+            "label": "åªåè½åéªè¯",
+            "detail": "è°ç¨å®æ¹ Vision API",
+            "column": 1,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n2",
+            "label": "åæºç ç ç©¶",
+            "detail": "ä¸è½½éæéæä»¶ + åºå®æäº¤",
+            "column": 2,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n3",
+            "label": "åç§æåæ¨ç",
+            "detail": "ä¸è½½ 48 åç + è½¬æ¢",
+            "column": 3,
+            "row": 0,
+            "tone": "control"
+          },
+          {
+            "id": "n4",
+            "label": "æä½å·¥ç¨è´æ",
+            "detail": "æ éæ¬å° GPU / æé",
+            "column": 0,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n5",
+            "label": "æ¨èå½åç¯å¢",
+            "detail": "çº¦ 0.5 MB æºç ä¸æ¸ å",
+            "column": 1,
+            "row": 1,
+            "tone": "control"
+          },
+          {
+            "id": "n6",
+            "label": "éé¢å¤å­å¨ä¸å¤å¡",
+            "detail": "å»ºè®®é¢ç â¥180 GB åä¸è½½",
+            "column": 2,
+            "row": 1,
+            "tone": "control"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n2",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n0",
+            "to": "n3",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n1",
+            "to": "n4",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n2",
+            "to": "n5",
+            "label": "原图箭头所示关系"
+          },
+          {
+            "from": "n3",
+            "to": "n6",
+            "label": "原图箭头所示关系"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-10",
+      "title": "风险清单与建议验收项",
+      "html": "<table>\n<thead>\n<tr>\n<th><strong>风险</strong></th>\n<th><strong>影响</strong></th>\n<th><strong>上线前验收</strong></th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>图像 span 双向注意力缺失</td>\n<td>与官方参考实现不等价，可能影响空间关系和密集视觉理解</td>\n<td>对同一批图像比较官方参考、API、社区分支的 token 级输出与注意力可见性</td>\n</tr>\n<tr>\n<td>架构字符串与文本模型相同</td>\n<td>框架可能静默路由到文本类或直接加载失败</td>\n<td>启动时断言视觉类、视觉 tensor 数和未消费权重数为 0</td>\n</tr>\n<tr>\n<td>token 数依赖 prompt 起点</td>\n<td>逐图缓存可能返回错误占位范围</td>\n<td>对不同前缀长度做 4 个模余类的差分测试</td>\n</tr>\n<tr>\n<td>越界哨兵进入哈希表</td>\n<td>运行时越界或错误路由</td>\n<td>覆盖 3 个哈希层和多图 prompt</td>\n</tr>\n<tr>\n<td><code>bias_vl</code> 未生效</td>\n<td>图像 token 选择错误专家</td>\n<td>检查图像 / 文本位置的 Top-k expert 分布</td>\n</tr>\n<tr>\n<td>168 GB 权重下载中断</td>\n<td>占满磁盘、留下残片</td>\n<td>先做空间预检，固定 revision，逐分片校验</td>\n</tr>\n<tr>\n<td>官方参考实现非 serving</td>\n<td>无连续批处理与标准 API</td>\n<td>单独评估吞吐、并发、超时、取消与显存回收</td>\n</tr>\n</tbody>\n</table>\n\n\n<p>建议把“能描述一张图片”只当作 smoke test。真正的适配验收至少要覆盖：多图、图像位于不同 prompt 偏移、极端宽高比、384 token 上限、图像中文字、图表空间关系、工具调用、长上下文混合图文，以及纯文本 / DSpark 回归。</p>"
+    },
+    {
+      "id": "chapter-11",
+      "title": "参考资料",
+      "html": "<ul>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp\">DeepSeek-V4-Flash-Vision-Exp 官方模型仓库</a></li>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/blob/main/README.md\">官方模型卡与仓库结构</a></li>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/blob/main/config.json\">官方模型配置</a></li>\n<li><a href=\"https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-Vision-Exp/commit/aa1acf9ce7f7aaf43963c9474f171928a3f2532b\">官方权重上传提交</a></li>\n<li><a href=\"https://arxiv.org/abs/2606.19348\">DeepSeek-V4 技术报告</a></li>\n<li><a href=\"https://api-docs.deepseek.com/updates/\">DeepSeek API 发布记录</a></li>\n<li><a href=\"https://api-docs.deepseek.com/guides/vision/\">DeepSeek Vision API 指南</a></li>\n<li><a href=\"https://github.com/vllm-project/vllm/issues/54561\">vLLM Vision-Exp 跟踪 Issue #54561</a></li>\n<li><a href=\"https://github.com/tacos8me/vllm/commit/30e526f4992cfaa63e3f71f9bdac3e53628701ad\">vLLM 社区适配提交 30e526f</a></li>\n</ul>"
+    }
+  ],
+  "diagram": {
+    "title": "V4-Flash-Vision-Exp：视觉位置不是普通词表 ID",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "图像 14×14 patch",
+        "detail": "按预处理规范组织像素，别混用 flatten 顺序",
+        "column": 0,
+        "row": 0,
+        "tone": "control"
+      },
+      {
+        "id": "n1",
+        "label": "32 层 ViT",
+        "detail": "每张图内双向 Attention，输出 1024 维视觉特征",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "3×3 Aligner",
+        "detail": "space-to-depth 聚合，映射到 4096 维",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "N-layout → 语言模型",
+        "detail": "特殊视觉位置以向量填充，不直接查词表",
+        "column": 3,
+        "row": 0,
+        "tone": "control"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "像素块"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "特征向量"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "同语言宽度的 embedding"
+      }
+    ]
+  }
+}

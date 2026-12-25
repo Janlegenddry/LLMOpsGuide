@@ -1,0 +1,261 @@
+{
+  "kind": "model-study",
+  "id": "study-glm-54",
+  "title": "GLM-5.4 技术解读",
+  "summary": "Loop Transformer、权重、稀疏 KV、MTP 与公开社区适配。",
+  "institution": "个人模型技术研读 · 非官方出版",
+  "source": {
+    "title": "官方模型卡 / 公开资料（官方模型许可）",
+    "url": "https://huggingface.co/zai-org/GLM-5.4"
+  },
+  "publishedAt": null,
+  "topics": [
+    "模型技术白皮书",
+    "GLM / 智谱",
+    "模型架构",
+    "推理适配",
+    "KV Cache"
+  ],
+  "keywords": [
+    "glm-54",
+    "GLM / 智谱",
+    "模型技术白皮书",
+    "架构",
+    "部署",
+    "推理",
+    "源码"
+  ],
+  "license": "官方模型许可",
+  "licenseUrl": "https://huggingface.co/zai-org/GLM-5.4",
+  "scope": "个人原稿的公开技术版，按公开模型卡、源码与社区资料阅读。保留可独立核对的架构、原理与容量推导；实际生产/内部部署、原始权重、日志、内部引用、下载/执行指令及不能验证的本地数据不对外发布。图解为机制示意，不等同 GPU 实测；版本与来源以原稿和官方资料为准。",
+  "publicationApproved": true,
+  "containsPrivateData": false,
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "title": "模型架构",
+      "html": "<p>从同一张折线图复算视觉位置，再追踪两次经过中间层时各自保留的状态。</p>\n\n\n<h3>1.2　与 GLM-5.3 相比，变的是执行路径</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>项目</th>\n<th>GLM-5.3 旗舰版</th>\n<th>GLM-5.4 主仓</th>\n<th>工程影响</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>模型入口</td>\n<td><code>GlmMoeDsaForCausalLM</code></td>\n<td><code>GlmLoopForConditionalGeneration</code></td>\n<td>新增视觉塔、循环状态和条件生成入口</td>\n</tr>\n<tr>\n<td>宽度与层数</td>\n<td>6,144，78 层</td>\n<td>6,144，78 个物理层，106 个执行槽</td>\n<td>原先逐层一一装载的假设失效</td>\n</tr>\n<tr>\n<td>稀疏注意力</td>\n<td>64 头，MLA 512+64，Top-2,048</td>\n<td>基本几何相同，循环第二轮读两套 KV</td>\n<td>需要对齐位置、页表和联合归一化</td>\n</tr>\n<tr>\n<td>专家</td>\n<td>256 选 8，另有 1 个共享</td>\n<td>同结构，中段重新路由</td>\n<td>每个请求可能访问两组不同专家</td>\n</tr>\n<tr>\n<td>长度上限</td>\n<td>1,048,576</td>\n<td>1,048,576</td>\n<td>旧版同样支持 1M，5.4 的主要改动在如何利用上下文</td>\n</tr>\n<tr>\n<td>首次上线需要重验</td>\n<td>文字、DSA、MTP</td>\n<td>还要测图文、双缓存、跨轮索引、门控与量化映射</td>\n<td>旧版质量基线可沿用，同等性能要重新测</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>对照固定的 <a href=\"https://huggingface.co/zai-org/GLM-5.3/blob/935644c05e76fc198714f4cca449fd8b970ff6d7/config.json\">5.3 旗舰版配置</a> 和 <a href=\"https://huggingface.co/zai-org/GLM-5.4/blob/e123c583d8cea643b7fec941d9b4b925a4ca4c2b/config.json\">5.4 配置</a>。此处只比较发布制品，未假定两版共用训练权重，也没有把 5.3 Flash 的配置套到旗舰版。</p>\n\n\n<h3>1.3　循环为什么要加门</h3>\n\n\n<div><div><span>核对本帧 ↓</span>　<span>回到演示 ↑</span></div></div>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-54/figures/figure-001.svg\" alt=\"物理层与执行槽\"></figure>\n\n\n<p>把中间 28 层记作函数 F。第一轮从前段得到 x₀，产生候选 z₀。若直接把它交给同一段再算一遍，后段看到的激活幅度和分布可能偏离原来训练时的范围。<a href=\"https://docs.z.ai/guides/llm/GLM-5.4\">智谱技术说明</a> 描述了从已有基座继续训练、为两轮分别学习写入量的做法。</p>\n\n\n<div><pre><code>第 k 轮，k = 0 或 1\nzₖ     = F(xₖ, 第 k 轮的注意力状态)\nβₖ     = sigmoid(Wₖ · RMSNorm(xₖ) + bₖ)      [282, 1]\nxₖ₊₁  = xₖ + βₖ × (zₖ − xₖ)                 [282, 6144]\n</code></pre></div>\n\n\n<p>每轮门都从<strong>本轮输入</strong>计算。一个位置只得到一个标量，广播给 6,144 个通道。中间结果还要与原输入做差，执行层不能原地覆盖保留的输入。第二轮提交之后才进入尾段。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L290\">参考实现</a> 与 <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L668\">边界融合</a> 对应这两件事。</p>\n\n\n<aside>\n<p><strong>只看一个通道</strong>　若输入为 2、第一轮候选为 6、门值为 0.25，写回得到 3。第二轮从 3 起步，候选为 7、门值为 0.75，最终得到 6。门值是假设值。即使门很小，本轮的 28 层也已经计算完毕，所以调低推理级别不能直接省掉一轮。</p>\n</aside>\n\n\n<p>我读取了两个门的完整 BF16 向量和偏置。每轮 <code>[1,6144] + [1]</code>，共 12,290 个参数，24,580 字节。三仓对应四个张量逐个 SHA-256 相同。第 0、1 轮偏置分别是 −0.033447 和 −0.014954，权重 RMS 分别约 0.00350 和 0.00219。<strong>只看偏置推不出平均门值</strong>，还得拿真实隐藏态计算。官方观察到第一轮更保守、第二轮写入更充分，这是训练侧观察，本文没有复测门值分布。</p>\n\n\n<h3>1.4　稀疏注意力怎样记住一百万个位置</h3>\n\n\n<p>一层要解决三个问题。MLA 决定每个历史位置存什么，DSA 决定本次去哪些位置读，第二轮的滑窗决定哪里可以读到更新后的局部信息。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>计算</th>\n<th>用实际矩阵复原</th>\n<th>为什么这样做</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>构造查询</td>\n<td><code>q_a</code> 将 6,144 压到 2,048，归一化后 <code>q_b</code> 投到 16,384，拆为 64×(192+64)</td>\n<td>192 维内容分量与 64 维位置分量分开处理。纯 TP8 每卡逻辑上处理 8 个头</td>\n</tr>\n<tr>\n<td>写主 KV</td>\n<td><code>kv_a_proj_with_mqa</code> 为 [576,6144]，每行存 512 维潜变量与 64 维位置键</td>\n<td>64 个头共用压缩表示，无需把所有头的 K 和 V 长期展开</td>\n</tr>\n<tr>\n<td>还原 K 与 V</td>\n<td><code>kv_b_proj</code> 为 [28672,512]，28,672 = 64×(192+256)</td>\n<td>可把变换吸收进查询与输出投影，Decode 避免反复展开整段历史</td>\n</tr>\n<tr>\n<td>检索候选</td>\n<td><code>wq_b</code> 为 [4096,2048]，形成 32×128 查询。<code>wk</code> 为 [128,6144]，每个位置另存一条索引键</td>\n<td>对因果可见位置打分，长序列只选最多 2,048 行进入较贵的注意力。筛选本身仍有成本</td>\n</tr>\n<tr>\n<td>汇总输出</td>\n<td>每个头的值宽 256，64×256 经 <code>o_proj [6144,16384]</code> 回写</td>\n<td>稀疏读取不改变后续 FFN 接收的 6,144 维</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>只建 21 份主索引。</strong> 索引器权重在物理层 0、1、2，以及从 6 到 74 每隔 4 层出现一次。其余 57 个物理层借前面选好的位置，各自仍要读写自己的主 KV。例如 26 选位置，27–29 沿用。第二轮的槽 54–57 按偏移回到第一轮相应槽取位置。物理层 78 还有一个索引器，归入草稿预算。</p>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-54/figures/figure-002.svg\" alt=\"双缓存的地址和共同归一化\"></figure>\n\n\n<aside>\n<p><strong>跟踪最后一个位置 281</strong>　第一轮可以看到 0–281，尚未触及 2,048 上限。第二轮在槽 54 读槽 26 的候选，还读本轮的 154–281。两路最多 410 行。位置 200 同时出现时，一行描述第一轮的它，另一行描述第二轮的它。把行号去重会丢失其中一份信息。</p>\n</aside>\n\n\n<p>对于位置 9,999，若第一轮恰好选满 2,048 行，本轮再读 9,872–9,999 共 128 行，两路合计最多 2,176 行。注意力要在两组分数上<strong>一起归一化</strong>。若两路指数和为 9 和 1，各自归一化后的结果为 10 和 2，正确合并是 0.9×10 + 0.1×2 = 9.2，直接平均得到 6。后端可以合并计算，也可以利用各自的 log-sum-exp 做等价合并。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/attention/dsa/dsa_loop.py#L1627\">双路注意力</a> · <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/attention/dsa/dsa_loop.py#L1998\">结果合并</a></p>\n\n\n<p><strong>为什么只读 2,048 行却要留 1M 历史？</strong> 每次查询选到的位置会变。下一句话可能要求找首段的一串数字。被省掉的是本轮大部分注意力计算与读流量，第一轮全长池仍要能取回任何候选。第二轮新增的局部表示才有明确的过期范围。</p>\n\n\n<h3>1.5　MoE 到底激活了多少参数</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-54/figures/figure-003.svg\" alt=\"路由专家与共享专家\"></figure>\n\n\n<p>前三层用宽 12,288 的稠密 SwiGLU。物理层 3–77 改用 MoE。路由矩阵为 <code>[256,6144]</code>，先对分数做 sigmoid，加校正偏置决定入选的 8 个专家，再从未加偏置的分数取得混合权重，按配置归一化并施加 2.5 的路由缩放。共享专家独立计算。融合内核可以把最后的缩放移到输出端。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/moe/topk.py#L1659\">路由参考代码</a></p>\n\n\n<div><pre><code>一个专家   3 × 6,144 × 2,048 = 37,748,736 个矩阵参数\n一层常驻   (256 + 1) × 37,748,736 ≈ 9.701B\n一次参与   (  8 + 1) × 37,748,736 ≈ 0.340B\nMoE 层调用 75 + 28 = 103 次，另有 3 次稠密 FFN\n</code></pre></div>\n\n\n<p>共享的是专家参数。第二轮看到的隐藏态已经更新，路由器可以选出另一批专家。对 282 个位置，单次 MoE 最多要处理 282×8 = 2,256 个路由分配，另有 282 个共享分支输入。热门专家收到更多 token 时，对应 GPU 可能拖慢整批。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>统计口径</th>\n<th>本次从张量重算</th>\n<th>如何使用</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>全部不含量化尺度</td>\n<td>753.986B</td>\n<td>包含视觉和 NextN。仓库标注的 754B 取整来自这里</td>\n</tr>\n<tr>\n<td>主模型含视觉</td>\n<td>744.033B</td>\n<td>减去 9.953B 草稿，视觉本身约 0.656B</td>\n</tr>\n<tr>\n<td>文字主干及词表</td>\n<td>743.377B</td>\n<td>再减视觉塔。输入词表与输出投影不绑权</td>\n</tr>\n<tr>\n<td>每层只计一次的文字路径</td>\n<td>40.299B</td>\n<td>每个 MoE 按 8+1 计，算输出头，排除整张输入词表、视觉和草稿</td>\n</tr>\n<tr>\n<td>按实际执行次数加权</td>\n<td>54.477B</td>\n<td>上一行加第二轮 28 层，排除不重算的索引投影。相同参数再次使用也计入</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>若把完整输入嵌入表和视觉塔也归进去，两行近似为 41.91B 和 56.08B，能对上 <a href=\"https://github.com/sgl-project/sglang/blob/d2f2828c11263e10e13169222cf6ef4ff02d87be/docs/cookbook/autoregressive/GLM/GLM-5.4.mdx#L65\">SGLang 配方约 42B / 56B 的量级</a>。这是口径对照。它们没有计入与序列长度相关的注意力成本，不能当作 FLOPs 或直接换算 TPOT。官方提到的 2T–3T 是能力对标，不能据此采购显存。</p>",
+      "diagram": {
+        "title": "GLM-5.4：78 份物理层权重与 106 次逻辑层执行",
+        "nodes": [
+          {
+            "id": "n0",
+            "label": "前 26 层",
+            "detail": "共同前段",
+            "column": 0,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n1",
+            "label": "中间 28 层第 1 轮",
+            "detail": "使用共享物理参数，建立首轮长程状态",
+            "column": 1,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n2",
+            "label": "中间 28 层第 2 轮",
+            "detail": "再次使用同一参数，读取首轮长程 KV，并维护独立窗口状态",
+            "column": 2,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n3",
+            "label": "后 24 层",
+            "detail": "离开 Loop，继续模型前向",
+            "column": 3,
+            "row": 0,
+            "tone": "compute"
+          },
+          {
+            "id": "n4",
+            "label": "共享权重",
+            "detail": "中间 28 份权重，而不是 56 份",
+            "column": 0,
+            "row": 1,
+            "tone": "weights"
+          },
+          {
+            "id": "n5",
+            "label": "首轮长程 KV",
+            "detail": "供第二轮读取",
+            "column": 1,
+            "row": 1,
+            "tone": "kv"
+          },
+          {
+            "id": "n6",
+            "label": "第二轮窗口 KV",
+            "detail": "单独分配/恢复",
+            "column": 2,
+            "row": 1,
+            "tone": "kv"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n0",
+            "to": "n1",
+            "label": "前向输入"
+          },
+          {
+            "from": "n1",
+            "to": "n2",
+            "label": "循环门与中间结果"
+          },
+          {
+            "from": "n2",
+            "to": "n3",
+            "label": "下一段前向"
+          },
+          {
+            "from": "n4",
+            "to": "n1",
+            "label": "同一物理参数"
+          },
+          {
+            "from": "n4",
+            "to": "n2",
+            "label": "同一物理参数"
+          },
+          {
+            "from": "n1",
+            "to": "n5",
+            "label": "写长程状态"
+          },
+          {
+            "from": "n5",
+            "to": "n2",
+            "label": "读首轮状态"
+          },
+          {
+            "from": "n2",
+            "to": "n6",
+            "label": "写窗口状态"
+          }
+        ]
+      }
+    },
+    {
+      "id": "chapter-02",
+      "title": "权重与 SGLang 适配",
+      "html": "<p>检查模型类、权重映射和内核，特别留意循环第二轮读写的地址。</p>\n\n\n<h3>2.1　三套官方权重，先确定装哪一套</h3>\n\n\n<p><a href=\"https://huggingface.co/zai-org/GLM-5.4\">官方仓库</a> 公开可读。三套制品的下载清单、完整提交号、文件大小、发布端 LFS SHA-256 和本地头部摘要均在离线包。以下容量按张量数据区计，1 GiB = 2³⁰ 字节。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>官方制品</th>\n<th>分片 / 张量</th>\n<th>数据区</th>\n<th>精度与分组</th>\n<th>适用起点</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://huggingface.co/zai-org/GLM-5.4/tree/e123c583d8cea643b7fec941d9b4b925a4ca4c2b\">GLM-5.4</a></td>\n<td>282 / 118,980</td>\n<td>726.64 GiB</td>\n<td>MXFP8 E4M3，1×32 分组，UE8M0 尺度</td>\n<td>Blackwell，本文主路径</td>\n</tr>\n<tr>\n<td><a href=\"https://huggingface.co/zai-org/GLM-5.4-FP8/tree/8821d1de13c36c09d7eb89c3b5c95dc6d24599cd\">GLM-5.4-FP8</a></td>\n<td>142 / 118,980</td>\n<td>704.95 GiB</td>\n<td>E4M3，128×128 分组，FP32 尺度</td>\n<td>Hopper，单列估算</td>\n</tr>\n<tr>\n<td><a href=\"https://huggingface.co/zai-org/GLM-5.4-BF16/tree/a546af7b525aac32187222e5fcff6a67ed960a08\">GLM-5.4-BF16</a></td>\n<td>282 / 59,936</td>\n<td>1,404.41 GiB</td>\n<td>无 FP8 分组尺度，少量 FP32 校正量</td>\n<td>精度对照，部署先核对内核支持</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>主仓为何更大？</strong> 同一块第 26 层专家 0 的 <code>gate_proj</code>，权重都是 [2048,6144]。MXFP8 每行 32 个元素共享一个尺度，<code>weight_scale_inv</code> 为 [2048,192]，U8 占 393,216 字节。块 FP8 只要 [16,48]，FP32 占 3,072 字节。全模型相同的 751,226,191,872 个 FP8 元素，对应尺度分别占 <strong>21.864 与 0.171 GiB</strong>。多出的 21.693 GiB 正好解释两仓的数据区差额。视觉、词嵌入和输出头等保留 BF16，不能把全模型直接乘每参数 1 字节。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>主仓权重分类</th>\n<th>数据区</th>\n<th>装载时重点检查</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>75 层路由专家</td>\n<td>696.09 GiB</td>\n<td>占数据区 95.8%。检查权重、分组尺度、专家编号和 TP/EP 分片是否一起重排</td>\n</tr>\n<tr>\n<td>主干 MLA 与索引器</td>\n<td>12.36 + 0.19 GiB</td>\n<td>区分 KV 的投影参数和运行后生成的历史缓存</td>\n</tr>\n<tr>\n<td>草稿层</td>\n<td>9.63 GiB</td>\n<td>只有开启对应投机路径才按独立草稿常驻计入</td>\n</tr>\n<tr>\n<td>输入与输出词表</td>\n<td>3.54 GiB</td>\n<td>两张不同的 BF16 表，各约 1.77 GiB</td>\n</tr>\n<tr>\n<td>共享专家、稠密层、路由器</td>\n<td>2.72 + 0.65 + 0.22 GiB</td>\n<td>留意共享专家是否融合和复制方式</td>\n</tr>\n<tr>\n<td>视觉塔及适配器</td>\n<td>1.22 GiB</td>\n<td>本文按各 rank 全部保留，给视觉侧留出保守预算</td>\n</tr>\n<tr>\n<td>其余归一化与循环门</td>\n<td>约 1.86 MiB</td>\n<td>容量小，漏装或错装仍会改变输出</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>许可提醒。</strong> 三个模型仓使用 GLM-5.4 自定义许可证。第 2 条涉及经营模型即服务业务的主体及关联方、连续 12 个月合计收入超过 10 亿美元以及商业使用前的 Z.AI 安全审查。原文另列产品嵌入和单纯转发的例外。接入对客平台前请由业务和法务按实际服务形态核对适用性。<a href=\"https://huggingface.co/zai-org/GLM-5.4/blob/e123c583d8cea643b7fec941d9b4b925a4ca4c2b/LICENSE\">中英文条款</a></p>\n\n\n<h3>2.3　从加载配置到第一批 token</h3>\n\n\n<p><strong>最危险的错误是层号看起来合法，权重却落到了错误的计算位置。</strong> 引擎为每次调用分配独立的槽位，这样可以复用已有逐层执行、缓存地址和并行框架。装载时再把第二轮的参数指回第一轮。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>权重中的物理编号</th>\n<th>目标模型执行槽</th>\n<th>参数与状态</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>0–25</td>\n<td>0–25</td>\n<td>直接加载，长历史池</td>\n</tr>\n<tr>\n<td>26–53</td>\n<td>26–53</td>\n<td>第一轮直接加载，保留长历史与本次选中的位置</td>\n</tr>\n<tr>\n<td>同一组 26–53</td>\n<td>54–81</td>\n<td>参数别名。独立层对象，写窗口池，读配对的第一轮 KV</td>\n</tr>\n<tr>\n<td>54–77</td>\n<td>82–105</td>\n<td>装载目的地整体加 28，恢复长历史路径</td>\n</tr>\n<tr>\n<td>78</td>\n<td>草稿命名空间 106</td>\n<td>主模型先过滤，NextN 单独接收，不能误写主槽 78</td>\n</tr>\n<tr>\n<td><code>loop_region_gate_1_0/1</code></td>\n<td>两个 <code>loop_damp_gates</code></td>\n<td>权重和偏置都要到齐</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>最容易混的一行</strong>　<code>model.language_model.layers.54.*</code> 属于尾段，必须放到槽 82。槽 54 指到物理 26，它需要新的注意力对象，却不需要新的大矩阵。按主仓张量账，中段一份约 265.47 GiB。如果把中段全部复制，理想 TP8 也会多出约 33.18 GiB/卡，尚未计算复制项。</p>\n</aside>\n\n\n<div><table>\n<thead>\n<tr>\n<th>适配动作</th>\n<th>实现与目的</th>\n<th>漏掉会发生什么</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>注册与识别</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/registry.py#L130\">注册器</a> 发现 <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L1274\">EntryClass</a>。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/configs/glm_loop.py#L634\">配置展开</a> 将 78 项表扩为 106 项，第二轮索引类型改为 shared</td>\n<td>通用加载器可能找不到架构，或拿错误层表建立缓存</td>\n</tr>\n<tr>\n<td>划分两类池</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/configs/model_config.py#L3629\">模型配置</a> 将 54–81 标为窗口槽，其余 78 个为 full。full 指长期保留，与每次是否稀疏读取是两个维度</td>\n<td>错当 106 个长历史层会浪费显存，覆盖第一轮则丢信息</td>\n</tr>\n<tr>\n<td>名称迁移</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L69\">名称重映射</a> 先移除语言、视觉外层前缀，再过滤草稿，最后平移尾段。量化排除表也按物理层扩展到别名</td>\n<td>被排除的层可能意外量化。检查 missing、unexpected 之外还要比对精度</td>\n</tr>\n<tr>\n<td>参数复用</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L869\">构建别名</a> 复用 Parameter，保留独立层号。先临时构建一层，再替换它的引用</td>\n<td>装载峰值高于稳定态，不能仅看加完所有参数的总量</td>\n</tr>\n<tr>\n<td>量化后再绑定</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L1053\">rebind_shared_parameters</a> 在后处理后更新派生的 <code>w_kc / w_vc</code> 和别名。块 FP8 路径可能重排 <code>kv_b_proj</code> 的尺度</td>\n<td>参数形状一致也可能使用旧派生矩阵。建议对比两轮指针和重排后的数值</td>\n</tr>\n<tr>\n<td>TP 与专家</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/deepseek_v2.py#L3422\">MLA 投影</a> 的低秩 A 合并后复制，B 按列切，输出按行切。专家按 TP 切内部宽度或按 EP 分布</td>\n<td>低秩 A、索引和路由存在复制项，整机字节除卡数只给出理想下界</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>本次实际执行的检查。</strong> 使用固定 SHA 下的原始纯函数，CPU 上把配置对象简化为字段对象，用 dataclass 代替布局容器，不导入 GPU 运行栈。把全部索引名分别送入目标和草稿映射，断言每个名字唯一、空槽集合正好是 54–81、两个门完整、草稿只进入 106。测试通过证明名称分配正确，不能证明显存指针已真的共享。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>仓库</th>\n<th>主模型名称</th>\n<th>草稿名称</th>\n<th>重名或漏项</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>MXFP8</td>\n<td>117,411</td>\n<td>1,569</td>\n<td>0</td>\n</tr>\n<tr>\n<td>Block FP8</td>\n<td>117,411</td>\n<td>1,569</td>\n<td>0</td>\n</tr>\n<tr>\n<td>BF16</td>\n<td>59,145</td>\n<td>791</td>\n<td>0</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<h3>2.4　Prefill 与 Decode 走哪条路</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>环节</th>\n<th>以本例为准</th>\n<th>源码如何保证正确</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Prefill 一次处理 282 行</td>\n<td>上三角未来位置不可见，每行有自己的合法历史。第 281 行能看到 282 个位置，第 0 行只能看到自己</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L899\">循环槽设置</a> 要求 MLA 并返回 Top-K。普通短序列 MHA 快路可能没有候选索引，第二轮将失去输入</td>\n</tr>\n<tr>\n<td>跨轮传递</td>\n<td>第一轮把候选张量按 0–27 的偏移保存，第二轮根据相同偏移取回</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop.py#L253\">GlmLoopSlot</a> 保存的是本次前向的索引引用。完成后重置状态，不为每个历史 token 永久保存 2,048 个 ID</td>\n</tr>\n<tr>\n<td>窗口寻址</td>\n<td>不同请求共享物理页池，逻辑相邻不代表显存地址相邻</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/attention/dsa/dsa_loop.py#L1221\">窗口构造</a> 按请求行和因果位置查表，必要时把全长地址翻译为滑窗地址，再屏蔽无效行</td>\n</tr>\n<tr>\n<td>Decode 加入下一个位置</td>\n<td>新输入在位置 282，当前窗口变为 155–282，旧位置 154 离开本轮窗口，仍可通过第一轮检索</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/attention/dsa_backend.py#L4126\">双路读取</a> 联合处理前缀和窗口。候选可随新查询变化，不能永久复用上一个词的结果</td>\n</tr>\n<tr>\n<td>小批量与大批量</td>\n<td>小批 Decode 更怕调度和内核启动开销，大批或 Prefill 更看重吞吐</td>\n<td><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/layers/attention/dsa/dsa_loop.py#L168\">后端分派</a> 根据行数、头数、设备能力和布局选 split-K 或稀疏内核。仅指定 dsa 尚不能确定最终 kernel</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>两个容易低估的瞬时开销。</strong> 用 int32 保存一份 32,768×2,048 的候选表就是 256 MiB。如果同时保留 7 个独立锚点，约 1.75 GiB。共享引用不等于 28 份独立副本，CP 分行、实际有效行与后端缓冲区还会改变峰值。另一个是每轮要保留的 32,768×6,144 BF16 输入，单份为 384 MiB。装载能通过、Prefill 却 OOM 时，先比较分块和图捕获大小。</p>\n\n\n<h3>2.5　内置 MTP 如何少跑几次大模型</h3>\n\n\n<figure><img src=\"/LLMOpsGuide/knowledge-assets/study-glm-54/figures/figure-004.svg\" alt=\"草稿和目标验证的时序\"></figure>\n\n\n<p><strong>草稿头有自己的参数和缓存。</strong> 物理层 78 有 <code>enorm</code>、<code>hnorm</code>、<code>eh_proj [6144,12288]</code>、一个解码层和独立索引器。把新词嵌入与上一步隐藏态分别归一化，拼成 12,288 维，再压回 6,144 维。草稿只走轻量路径，主模型一次并行验证多个位置。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/glm_loop_nextn.py#L258\">NextN 装载</a> · <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/models/deepseek_nextn.py#L284\">输入拼接</a></p>\n\n\n<aside>\n<p><strong>3 / 1 / 4 的含义</strong>　走 3 步草稿，每步选 1 条分支，验证块有 4 个位置。假设 u 已经采出但还未写主 KV，草稿给出 A、B、C。主模型读 u 预测 A，读 A 预测 B，读 B 却预测 X。于是保留 u、A、B 的有效状态，废弃分歧后的候选状态。本轮对外可追加 A、B、X。X 尚未作为输入被计算，下一步才会写它的主 KV。这里用贪心解释，随机采样还要按验证规则处理接受与修正。</p>\n</aside>\n\n\n<p>三个“共享”不能混用。第二轮与第一轮共享参数。同一个请求的不同循环槽共享选中的位置。投机中 <code>index_share_for_mtp_iteration</code> 允许复用草稿侧的 DSA 位置种子，<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/speculative/eagle_worker_v2.py#L382\">EAGLE worker</a> 只在 top-k = 1 时启用，因为多分支重排可能让候选与请求行错位。后者不代表草稿直接读主模型 78 层的全部 KV。</p>\n\n\n<p><a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/arg_groups/glm_loop_hook.py#L40\">默认参数</a> 只在开启投机后生效。纯 TP 通常 3/1/4，MegaMoE 加注意力 DP 通常 5/1/6。B300 长文配方显式指定 5 步。增加两步会增加候选、验证和临时内存，是否划算要比较同负载下每次验证实际提交的词数和平均耗时。</p>\n\n\n<h3>2.6　从模板到 API，哪些行为会影响评测</h3>\n\n\n<p><a href=\"https://huggingface.co/zai-org/GLM-5.4/blob/e123c583d8cea643b7fec941d9b4b925a4ca4c2b/chat_template.jinja\">模板</a> 在末尾补 assistant 和思考起始标记。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/parser/template_detection.py#L1044\">SGLang 自动识别</a> 给 GLM Loop 配置 <code>glm45</code> 推理解析器和 <code>glm47</code> 工具解析器。前者划分推理与正文，后者识别函数名和参数。服务能流式出字，只能证明生成链路工作。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>本地模板输入</th>\n<th>实际渲染</th>\n<th>对客户端的影响</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>不传级别</td>\n<td>Max，末尾 <code>&lt;think&gt;</code></td>\n<td>需要分别读取推理内容与最终答案</td>\n</tr>\n<tr>\n<td><code>enable_thinking=false</code></td>\n<td>与默认完全相同，27 个 token ID 逐个一致</td>\n<td>单传这个参数不能证明关掉思考</td>\n</tr>\n<tr>\n<td><code>reasoning_effort=low / high</code></td>\n<td>级别对应 token 分别为 12035、5124，默认 Max 为 7487</td>\n<td>控制推理级别，物理循环仍按两轮执行</td>\n</tr>\n<tr>\n<td>历史工具调用与返回</td>\n<td>模板区分历史推理、函数、工具返回，并支持 <code>clear_thinking</code></td>\n<td>回放历史时保持模板一致，否则缓存命中、推理长度和工具参数可能发生变化</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><a href=\"https://docs.z.ai/guides/llm/GLM-5.4\">官方托管接口</a> 标出 1M 上下文、128K 输出上限和仅支持开启思考。自建服务仍要核实 <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/entrypoints/openai/serving_chat.py#L2570\">请求转换</a>、路由透传和输出预算。总长包括输入和输出。长思考任务单独统计触顶率、首个可见正文时间及有无正文。</p>"
+    },
+    {
+      "id": "chapter-03",
+      "title": "单机选卡与显存预算",
+      "html": "<p>先算权重，再把长历史、索引和窗口分开。按精度和并发对照每卡预算。</p>\n\n\n<h3>3.3　不同硬件下的下限</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>单机或单托盘</th>\n<th>版本和上下文</th>\n<th>每卡权重估算</th>\n<th>每卡历史池</th>\n<th>每卡规划可用量</th>\n<th>判断</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>8 × B300</td>\n<td>MXFP8，1M，AR</td>\n<td>91.62</td>\n<td>48.16</td>\n<td>163.39</td>\n<td>首选基准，f=0.88</td>\n</tr>\n<tr>\n<td>8 × B300</td>\n<td>MXFP8，1M，MTP</td>\n<td>92.97</td>\n<td>48.85</td>\n<td>165.71</td>\n<td>推荐验证吞吐和长文正确性</td>\n</tr>\n<tr>\n<td>4 × GB300</td>\n<td>MXFP8，1M，AR</td>\n<td>180.96</td>\n<td>48.16</td>\n<td>261.93</td>\n<td>社区长文配方，f=0.89。余量小，先关闭草稿</td>\n</tr>\n<tr>\n<td>8 × B200</td>\n<td>MXFP8，1M，AR</td>\n<td>91.62</td>\n<td>48.16</td>\n<td>167.18</td>\n<td>f=0.86，落在边界附近，官方此组合未验证</td>\n</tr>\n<tr>\n<td>8 × H200</td>\n<td>Block FP8，256K，AR</td>\n<td>88.91</td>\n<td>13.62</td>\n<td>123.87</td>\n<td>f=0.86，适合先验 128K 和 256K</td>\n</tr>\n<tr>\n<td>8 × H200</td>\n<td>Block FP8，1M，AR</td>\n<td>88.91</td>\n<td>54.47</td>\n<td>171.37</td>\n<td>标准单机配置不够，不能照搬 B300 数值</td>\n</tr>\n<tr>\n<td>8 卡 BF16 对照</td>\n<td>BF16 权重和 BF16 KV，1M，AR</td>\n<td>176.37</td>\n<td>93.61</td>\n<td>311.34</td>\n<td>f=0.88，超过常见 288 GB 级单卡预算</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>单位均为 GiB/卡。以 <a href=\"https://docs.nvidia.com/dgx/dgxb300-user-guide/dgxb300-user-guide.pdf#page=12\">DGX B300 规格</a> 的 288 GB 标称为例，若按十进制折算约 268.22 GiB。最终用节点装载前最小可用显存复核。TP2 即使不装草稿，主仓主模型理想均分也约 358.50 GiB/卡。常用 2、4、8 卡中，<strong>四卡 GB300 是有长文验证记录的低卡数方案，八卡 B300 留有更多并发和调优空间。</strong></p>\n\n\n<p>为什么 H200 每卡历史池更贵？该路径的 <a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/kernels/ops/quantization/dsa_quant_k_cache.py#L8\">FlashMLA 打包公式</a> 为 512 个 FP8 值、4 个 FP32 尺度、64 个 BF16 位置值，合计 656 B。Blackwell TRT-LLM 与满足条件的 Prims-TS 采用 576 B 原始行。选择后端同时决定了缓存布局。<a href=\"https://github.com/sgl-project/sglang/blob/d02244e9373bc948a5e4ae218b7f9c2c0b087240/python/sglang/srt/mem_cache/kv_cache_configurator.py#L4936\">实现分支</a></p>"
+    },
+    {
+      "id": "chapter-05",
+      "title": "评测与上线验收",
+      "html": "<h3>5.1　社区测到了什么</h3>\n\n\n<p>下表来自 <a href=\"https://github.com/sgl-project/sglang/blob/d2f2828c11263e10e13169222cf6ef4ff02d87be/docs/src/snippets/configs/zai-org/glm-5.4-benchmarks.jsx#L1\">SGLang 固定基准文件</a>，版本标注为 pre-release。都是 8 × B300、MXFP8，延迟为 P50。随机输入的压测、题库精度和长文召回是不同实验。</p>\n\n\n<div><table>\n<thead>\n<tr>\n<th>配方</th>\n<th>输入 / 输出</th>\n<th>并发 / 样本数</th>\n<th>TTFT</th>\n<th>TPOT</th>\n<th>单卡总 token/s</th>\n<th>单卡输出 token/s</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>TP8</td>\n<td>1,024 / 256</td>\n<td>1 / 32</td>\n<td>77.5 ms</td>\n<td>2.01 ms</td>\n<td>262.3</td>\n<td>52.46</td>\n</tr>\n<tr>\n<td>TP8</td>\n<td>1,024 / 256</td>\n<td>128 / 384</td>\n<td>2,319.2 ms</td>\n<td>18.71 ms</td>\n<td>2,676.2</td>\n<td>535.25</td>\n</tr>\n<tr>\n<td>DEP8</td>\n<td>8,192 / 512</td>\n<td>768 / 1,536</td>\n<td>30,116.2 ms</td>\n<td>121.57 ms</td>\n<td>8,421.9</td>\n<td>495.41</td>\n</tr>\n<tr>\n<td>DEP8</td>\n<td>32,768 / 2,048</td>\n<td>512 / 1,024</td>\n<td>72,473.1 ms</td>\n<td>102.06 ms</td>\n<td>7,257.0</td>\n<td>426.89</td>\n</tr>\n<tr>\n<td>TP8 + PCP8</td>\n<td>131,072 / 512</td>\n<td>8 / 24</td>\n<td>10,865.3 ms</td>\n<td>19.72 ms</td>\n<td>6,293.2</td>\n<td>未单列</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<aside>\n<p><strong>同一行的三个吞吐数字</strong>　TP8、并发 128 的整机输出为 4,282 token/s，除以 8 才是每卡 535.25。单卡总吞吐 2,676.2 还包含输入。并发 1 的 2.01 ms 是每词延迟中位数，取倒数约 498 token/s，只近似单流解码速度，不能再当成整机端到端输出。高并发 DEP8 的总吞吐看起来很高，首词却要等 30 秒以上，选型必须带延迟约束。</p>\n</aside>\n\n\n<div><table>\n<thead>\n<tr>\n<th>质量项</th>\n<th>社区结果</th>\n<th>可以支持的判断</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>B300 TP8，GSM8K</td>\n<td>1,285 / 1,319，97.42%，自然结束 100%</td>\n<td>按题独立近似，Wilson 95% 区间 96.42%–98.15%</td>\n</tr>\n<tr>\n<td>B300 DEP8，GSM8K</td>\n<td>1,286 / 1,319，97.50%，自然结束 100%</td>\n<td>区间 96.51%–98.21%。只多答对 1 题，缺逐题配对不能下优劣结论</td>\n</tr>\n<tr>\n<td>B300 PCP8，RULER2</td>\n<td>256K、120 例，94.58%</td>\n<td>按原始指标引用，未把聚合分数强行折算成正确题数</td>\n</tr>\n<tr>\n<td>热 JIT，三针检索</td>\n<td>991,232 个位置，8 × B300 49.05 秒、2×4 GB300 46.93 秒、4 × GB300 59.96 秒，均命中 3/3</td>\n<td>一个长提示中命中三条信息，不能当三次独立测试，更不能证明满长并发 SLO</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p><strong>最长测试还差 57,344 个位置才到配置总长。</strong> 官方的 991,232 输入案例能证明这条样本在指定条件下跑通。它既没有测到完整 1,048,576 总位置的临界条件，也不能用三针命中率推断长代码库推理质量。官方关于部分任务思考输出缩短 10%–14% 的讨论来自 30B 对照实验，不能写成这套 754B 制品的线上成本收益。<a href=\"https://docs.z.ai/guides/llm/GLM-5.4\">实验背景</a></p>\n\n\n<h3>5.2　最先要抓的五种静默错误</h3>\n\n\n<div><table>\n<thead>\n<tr>\n<th>回归样本</th>\n<th>怎样跑</th>\n<th>失败时先查哪里</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>折线图与反例</td>\n<td>用本包图，期望周四。再交换周三与周四的值，同时加入无图对照，题面不泄露答案</td>\n<td>图像网格、256 个占位、MRoPE、首尾标记。单答对周四不能证明读图</td>\n</tr>\n<tr>\n<td>127 / 128 / 129 与 63 / 64 / 65</td>\n<td>在窗口首尾放不同事实，跨页错位，各跑冷前缀和复用前缀，对比第一处分歧</td>\n<td>全长地址到 SWA 地址的映射，未来位置屏蔽、重叠位置误去重</td>\n</tr>\n<tr>\n<td>2,047 / 2,048 / 2,049</td>\n<td>固定 greedy，交替短长 batch，比较完整输入与不同分块</td>\n<td>索引锚点、候选复用、并列分数。记录第一处分歧处的候选位置和 logits</td>\n</tr>\n<tr>\n<td>MTP 拒绝与并发</td>\n<td>AR 对照 3/1/4、5/1/6，覆盖全拒、部分接受、全收、请求取消和重用页</td>\n<td>草稿与目标命名空间、提交长度、无效后缀回收、下一轮输入是否正确</td>\n</tr>\n<tr>\n<td>思考、工具与长输出</td>\n<td>low / high / max、流式与非流式，多轮工具参数嵌套，统计模型结束、长度触顶、空正文和复读</td>\n<td>模板是否生效，工具参数能否还原，推理内容是否混入正文，终止符和网关截断</td>\n</tr>\n</tbody>\n</table></div>\n\n\n<p>建议先以不投机、单请求、无跨请求前缀复用为对照，逐个打开变量。必要时按 <a href=\"https://github.com/sgl-project/sglang/blob/d2f2828c11263e10e13169222cf6ef4ff02d87be/docs/cookbook/autoregressive/GLM/GLM-5.4.mdx#L136\">官方确定性说明</a> 统一 <code>SGLANG_DSA_TOPK_FLASHINFER_DETERMINISTIC=1</code>、目标与草稿的 <code>--dsa-topk-backend flashinfer</code>、<code>--speculative-dsa-topk-backend flashinfer</code>。即使如此，仍要检查浮点误差和并发形状。</p>"
+    }
+  ],
+  "diagram": {
+    "title": "GLM-5.4：78 份物理层权重与 106 次逻辑层执行",
+    "nodes": [
+      {
+        "id": "n0",
+        "label": "前 26 层",
+        "detail": "共同前段",
+        "column": 0,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n1",
+        "label": "中间 28 层第 1 轮",
+        "detail": "使用共享物理参数，建立首轮长程状态",
+        "column": 1,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n2",
+        "label": "中间 28 层第 2 轮",
+        "detail": "再次使用同一参数，读取首轮长程 KV，并维护独立窗口状态",
+        "column": 2,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n3",
+        "label": "后 24 层",
+        "detail": "离开 Loop，继续模型前向",
+        "column": 3,
+        "row": 0,
+        "tone": "compute"
+      },
+      {
+        "id": "n4",
+        "label": "共享权重",
+        "detail": "中间 28 份权重，而不是 56 份",
+        "column": 0,
+        "row": 1,
+        "tone": "weights"
+      },
+      {
+        "id": "n5",
+        "label": "首轮长程 KV",
+        "detail": "供第二轮读取",
+        "column": 1,
+        "row": 1,
+        "tone": "kv"
+      },
+      {
+        "id": "n6",
+        "label": "第二轮窗口 KV",
+        "detail": "单独分配/恢复",
+        "column": 2,
+        "row": 1,
+        "tone": "kv"
+      }
+    ],
+    "edges": [
+      {
+        "from": "n0",
+        "to": "n1",
+        "label": "前向输入"
+      },
+      {
+        "from": "n1",
+        "to": "n2",
+        "label": "循环门与中间结果"
+      },
+      {
+        "from": "n2",
+        "to": "n3",
+        "label": "下一段前向"
+      },
+      {
+        "from": "n4",
+        "to": "n1",
+        "label": "同一物理参数"
+      },
+      {
+        "from": "n4",
+        "to": "n2",
+        "label": "同一物理参数"
+      },
+      {
+        "from": "n1",
+        "to": "n5",
+        "label": "写长程状态"
+      },
+      {
+        "from": "n5",
+        "to": "n2",
+        "label": "读首轮状态"
+      },
+      {
+        "from": "n2",
+        "to": "n6",
+        "label": "写窗口状态"
+      }
+    ]
+  }
+}
