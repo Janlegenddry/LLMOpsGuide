@@ -57,12 +57,17 @@ test('directory controller restores URL on refresh/back, filters, exposes empty 
   const nodes={'#library-query':input,'#library-count':count,'#library-empty':empty,'#library-reset':reset,'form':form};
   for(const [key,values]of Object.entries({domain:['all','ai-infra'],type:['all','article','report','whitepaper'],topic:['all','KV Cache'],state:['all','organized','unread']})){const select=new Element();select.value='all';select.options=values.map(value=>({value}));nodes[`#library-${key}`]=select;}
   const records=[{search:'GPU KV Cache',domain:'ai-infra',type:'report',topics:['KV Cache'],state:'organized'},{search:'Learning route',domain:'ai-infra',type:'article',topics:['学习路线'],state:'organized'}].map(data=>{const record=new Element();record.dataset={...data,topics:JSON.stringify(data.topics)};return record;});
-  const root={dataset:{},querySelector:key=>nodes[key],querySelectorAll:()=>records};
+  const labels=[new Element(),new Element()];
+  const groups=records.map((record,i)=>{const group=new Element();group.querySelectorAll=key=>key==='[data-library-record]'?[record]:[];group.querySelector=key=>key==='[data-group-count]'?labels[i]:undefined;return group;});
+  const jump=new Element();
+  const root={dataset:{},querySelector:key=>nodes[key],querySelectorAll:key=>key==='[data-library-record]'?records:key==='[data-library-group]'?groups:key==='[data-library-jump]'?[jump]:[]};
   const saved=Object.fromEntries(['window','location','history'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
   try {
     globalThis.window=new EventTarget();globalThis.location=new URL('https://local.invalid/LLMOpsGuide/library/?query=GPU&type=report');globalThis.history={replaceState(_state,_title,url){globalThis.location=new URL(url);}};
-    mountLibraryIndex(root);assert.equal(input.value,'GPU');assert.equal(count.textContent,'1 项内容');assert.equal(records[1].hidden,true);
-    input.value='absent';input.dispatchEvent(new Event('input'));assert.equal(count.textContent,'0 项内容');assert.equal(empty.hidden,false);assert.equal(reset.hidden,false);
+    mountLibraryIndex(root);assert.equal(input.value,'GPU');assert.equal(count.textContent,'1 项内容');assert.equal(records[1].hidden,true);assert.equal(groups[1].hidden,true);assert.equal(labels[0].textContent,'1');
+    input.value='absent';input.dispatchEvent(new Event('input'));assert.equal(count.textContent,'0 项内容');assert.equal(empty.hidden,false);assert.equal(reset.hidden,false);assert.equal(groups.every(g=>g.hidden),true);
+    jump.dispatchEvent(new Event('click'));assert.equal(count.textContent,'2 项内容');assert.equal(groups.every(g=>!g.hidden),true);
+    input.value='absent';input.dispatchEvent(new Event('input'));
     reset.dispatchEvent(new Event('click'));assert.equal(count.textContent,'2 项内容');assert.equal(empty.hidden,true);assert.equal(reset.hidden,true);assert.equal(input.focused,true);assert.equal(location.search,'');
     globalThis.location=new URL('https://local.invalid/LLMOpsGuide/library/?type=whitepaper');window.dispatchEvent(new Event('popstate'));assert.equal(count.textContent,'0 项内容');
     globalThis.location=new URL('https://local.invalid/LLMOpsGuide/library/?topic=KV+Cache');window.dispatchEvent(new Event('pageshow'));assert.equal(count.textContent,'1 项内容');
