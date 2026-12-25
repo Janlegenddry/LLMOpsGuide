@@ -34,6 +34,7 @@ export function initHardwareLabs() {
           explode.value = String(level); text("explode-value", `${level}%`); engine?.setExplosion(level);
         }
       }
+      text("scene-state", part.name);
       text("part-title", part.name); text("part-text", part.text); text("watch", part.watch);
       root.querySelectorAll<HTMLButtonElement>("[data-part]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.part === id)));
       engine?.highlight(id);
@@ -57,6 +58,8 @@ export function initHardwareLabs() {
       el<HTMLButtonElement>("next").disabled = index === steps.length - 1;
       engine?.setStep(step); if (engine) engine.playing = playing;
       showPart(step.part, false);
+      text("scene-stage", `STEP ${String(index+1).padStart(2,"0")} / ${steps.length}`);
+      text("scene-state", isCard ? parts.find(p=>p.id===step.part)?.name || "结构" : step.kind==="error"?"MR 生命周期风险":step.ready?"Ready":step.kind==="data"?`权重 · ${step.progress}%`:step.kind==="control"?"控制 / 完成检查":"未就绪");
       text("part-title", step.title); text("part-text", step.text);
       updatePlayback();
     }

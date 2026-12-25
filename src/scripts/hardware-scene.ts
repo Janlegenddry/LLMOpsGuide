@@ -43,7 +43,7 @@ export class HardwareScene {
   constructor(public host: HTMLElement, public mode: "card" | "rfork", public onSelect: (id: string) => void) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "low-power" });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-    this.renderer.setClearColor("#dde7e7");
+    this.renderer.setClearColor("#e6eef1");
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -63,9 +63,9 @@ export class HardwareScene {
     key.shadow.bias = -.001; this.scene.add(key);
     const rim = new THREE.DirectionalLight("#afcfff", 1.7); rim.position.set(10, 7, -8); this.scene.add(rim);
     this.scene.add(this.model, this.selection);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ color: "#dde7e7", roughness: .93 }));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), new THREE.MeshStandardMaterial({ color: "#e6eef1", roughness: .93 }));
     floor.rotation.x = -Math.PI / 2; floor.position.y = -.35; floor.receiveShadow = true; this.scene.add(floor);
-    const grid = new THREE.GridHelper(60, 60, "#bccdcd", "#ccdad9"); grid.position.y = -.34; this.scene.add(grid);
+    const grid = new THREE.GridHelper(60, 60, "#aebfc9", "#d1dce2"); grid.position.y = -.34; this.scene.add(grid);
     this.camera.position.set(12, 14, 16);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(0, 1, 0);
@@ -136,10 +136,10 @@ export class HardwareScene {
   }
   path(key: string, points: number[][], color: string, radius = .025) {
     const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p as [number, number, number])), false, "centripetal");
-    const line = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, radius, 6, false), this.material(color, .3, .5));
+    const line = new THREE.Mesh(new THREE.TubeGeometry(curve, 64, radius, 8, false), new THREE.MeshStandardMaterial({color, emissive:color,emissiveIntensity: .35,metalness:.15,roughness:.5}));
     this.model.add(line);
-    const dots = Array.from({ length: 5 }, () => {
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(radius * 3.8, 10, 8), new THREE.MeshBasicMaterial({ color }));
+    const dots = Array.from({ length: 9 }, () => {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(radius * 4.5, 12, 10), new THREE.MeshBasicMaterial({ color, toneMapped: false }));
       this.model.add(dot); dot.visible = false; return dot;
     });
     this.paths.push({ curve, line, dots, key });
@@ -307,7 +307,7 @@ export class HardwareScene {
     // Emissive tint marks all matching components; a single bounding rectangle would imply false physical unity.
     for (const mesh of this.pickables) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      mat.emissive.set(mesh.userData.part === part ? this.kind === "error" ? "#bc302b" : "#12646b" : "#000000"); mat.emissiveIntensity = this.kind === "error" ? .6 : .2;
+      mat.emissive.set(mesh.userData.part === part ? this.kind === "error" ? "#bc302b" : "#12646b" : "#000000"); mat.emissiveIntensity = this.kind === "error" ? .8 : .5;
     }
     this.needsRender = true;
   }
@@ -349,7 +349,7 @@ export class HardwareScene {
           const active = path.key === this.route;
           const physical = path.key.startsWith("cable") || path.key.endsWith("pcie");
           path.line.visible = active || physical;
-          path.dots.forEach((dot, i) => { dot.visible = active; dot.position.copy(path.curve.getPointAt((this.phase + i / path.dots.length) % 1)); });
+          path.dots.forEach((dot, i) => { dot.visible = active; const at=(this.phase + i / path.dots.length) % 1; dot.position.copy(path.curve.getPointAt(at)); dot.scale.setScalar(.65 + .35 * ((i % 3) / 2)); });
         }
         this.renderer.render(this.scene, this.camera); this.needsRender = false;
       }

@@ -155,6 +155,12 @@ export function initInferenceLab() {
       row.append(cells, node("code", `${n} 位置`)); cache.append(row);
     });
     const slots = f.cache.reduce((a, b) => a + b, 0);
+    const flight = f.key === "stream" || f.key === "done" ? "stream" : f.node === "scheduler" ? "scheduler" : ["client","gateway","tokenizer"].includes(f.node) ? "ingress" : ["head","sample"].includes(f.node) ? "sample" : "gpu";
+    root!.querySelectorAll<HTMLElement>("[data-flight]").forEach(item=>{item.dataset.active=String(item.dataset.flight===flight);});
+    text("flight-phase", f.phase === "请求" ? "请求调度" : f.phase === "结束" ? "结束 / 回收" : f.phase);
+    text("flight-count", `${f.delivered} 个已返回`);
+    text("flight-focus", `当前：${f.title}`);
+    text("flight-kv", `KV：${slots} 个逻辑位置（各层合计）`);
     text("cache-summary", `${slots * 2 * 2 * 4} 个浮点元素`);
     text("output", f.delivered ? OUTPUT.slice(0, f.delivered).join("") : "等待首个 token…");
     text("output-count", `${f.delivered} 个已返回 / ${f.generated} 个已选中（不含 EOS）`);

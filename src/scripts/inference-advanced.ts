@@ -42,7 +42,7 @@ export function initAdvancedInferenceLab() {
     text("output-count", `${frame.delivered} 个可见 token`);
     el("read-more").setAttribute("href", `#${mode === "speculative" ? "speculative-decoding" : mode === "prefix" ? "prefix-reuse" : "pd-disaggregation"}`);
     const lanes = frame.lanes.map((row, rowIndex) => {
-      const section = document.createElement("section"); section.className = "advanced-lane";
+      const section = document.createElement("section"); section.className = "advanced-lane"; section.dataset.active = String(row.cells.some(cell=>cell.state==="active"));
       const label = document.createElement("h4"); label.textContent = row.name;
       const detail = document.createElement("p"); detail.textContent = row.detail;
       const items = document.createElement("div"); items.className = "advanced-cells";
@@ -52,7 +52,7 @@ export function initAdvancedInferenceLab() {
         item.style.setProperty("--item-delay", `${Math.min(i, 8) * 35}ms`); items.append(item);
       });
       section.append(label, detail, items);
-      if (rowIndex < frame.lanes.length - 1) { const arrow = document.createElement("span"); arrow.className = "advanced-packet"; arrow.textContent = "↓"; arrow.setAttribute("aria-hidden", "true"); section.append(arrow); }
+      if (rowIndex < frame.lanes.length - 1) { const arrow = document.createElement("span"); arrow.className = "advanced-packet"; arrow.dataset.active = String(row.cells.some(cell=>cell.state==="active")); arrow.textContent = "↓"; arrow.setAttribute("aria-hidden", "true"); section.append(arrow); }
       return section;
     });
     el("lanes").replaceChildren(...lanes);
