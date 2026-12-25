@@ -1,4 +1,5 @@
 import { pdMission } from '../lib/pd-mission';
+import type { LabCinema } from './lab-cinema-scene';
 export function initLabMission() {
   const root = document.querySelector<HTMLElement>('.mission');
   if (!root || root.dataset.initialized) return;
@@ -8,6 +9,23 @@ export function initLabMission() {
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let k=20,c=120,t=reduced.matches?80:0,playing=!reduced.matches,visible=false,raf=0,last=0,hold=0;
   const range=(name:string)=>el<HTMLInputElement>(name);
+  let cinema:LabCinema|undefined,loading=false,view=reduced.matches?'diagram':'film',unavailable=false,lastPaint=0;
+  const poster=el('cinema-poster');const stage=el('cinema-stage'),svg=root.querySelector<SVGSVGElement>('.mission-svg')!,host=el('cinema-host');
+  function selectView(next:string){
+    view=next;root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.cinemaView===view)));
+    if(next==='diagram'||!cinema){stage.hidden=true;poster.hidden=true;svg.style.display='block';}
+    else{stage.hidden=false;poster.hidden=true;svg.style.display='none';cinema.setFree(next==='free');cinema.draw(k,c,t);}
+    el('cinema-note').textContent=next==='free'?'拖拽旋转 · 滚轮缩放 · 时间仍与当前场景同步':'实景化建模 · 蓝色 KV / 青色控制 · 非真实机房';
+  }
+  async function startCinema(){
+    if(cinema||loading||unavailable||reduced.matches)return;
+    loading=true;put('poster-note','正在载入实时 3D 场景…');
+    try{const {LabCinema}=await import('./lab-cinema-scene');cinema=new LabCinema(host,()=>{unavailable=true;cinema?.dispose();cinema=undefined;selectView('diagram');el('cinema-note').textContent='WebGL 已中断，保留拓扑与全部控制。';root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]:not([data-cinema-view=diagram])').forEach(b=>b.disabled=true);});selectView(view);el('cinema-controls').hidden=false;render();}
+    catch(err){unavailable=true;selectView('diagram');el('cinema-note').textContent='当前设备不支持实时 3D，已启用完整二维拓扑。';console.warn('Cinema unavailable',err);}
+    finally{loading=false;sync();}
+  }
+  root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]').forEach(b=>b.onclick=()=>selectView(b.dataset.cinemaView!));
+
   const ms=(n:number)=>Math.floor(n)+' ms';
   function render(){
     const m=pdMission(k,c,t), now=Math.floor(t);
@@ -30,20 +48,26 @@ export function initLabMission() {
     bar('kv-bar',0,Math.min(t,m.end));bar('ctrl-bar',0,Math.min(t,c));bar('wait-bar',m.start,Math.min(t,m.ready));
     for(let i=1;i<=3;i++)el('cursor'+i).style.left=t/5+'%';
     el('detail').setAttribute('href',el<HTMLAnchorElement>('detail').href.split('?')[0]+`?kv=${k}&control=${c}&t=${now}#timeline`);
-    put('play',playing?'暂停':'继续播放');el('play').setAttribute('aria-pressed',String(playing));
+    if(cinema&&view!=='diagram'&&visible){
+      const now=performance.now();if(!playing||now-lastPaint>=33){lastPaint=now;cinema.draw(k,c,t);put('cinema-shot',host.dataset.shot||'实时 3D');put('cinema-state',label+' · '+m.groups+'/4 KV · '+ms(m.wait)+' 额外等待');}
+    }
+    put('film-play',playing?'暂停':'继续');put('play',playing?'暂停':'继续播放');el('play').setAttribute('aria-pressed',String(playing));
   }
-  function sync(){cancelAnimationFrame(raf);raf=0;last=0;if(playing&&visible&&!document.hidden)raf=requestAnimationFrame(tick);}
-  function tick(n:number){raf=0;if(!playing||!visible||document.hidden)return;if(last){const dt=Math.min(100,n-last);if(t>=500){hold+=dt;if(hold>=1500){t=0;hold=0;}}else t=Math.min(500,t+dt*500/9500);}last=n;render();raf=requestAnimationFrame(tick);}
+  function sync(){cancelAnimationFrame(raf);raf=0;last=0;if(playing&&visible&&!document.hidden&&(view!=='film'||cinema||unavailable))raf=requestAnimationFrame(tick);}
+  function tick(n:number){raf=0;if(!playing||!visible||document.hidden)return;if(last){const dt=Math.min(100,n-last);const end=view==='diagram'?500:Math.min(500,Math.max(4*k,c)+45);if(t>=end){hold+=dt;if(hold>=1600){t=0;hold=0;}}else t=Math.min(end,t+dt*end/18000);}last=n;render();raf=requestAnimationFrame(tick);}
   function seek(v:number){t=Math.max(0,Math.min(500,v));hold=0;playing=false;render();sync();}
   function set(a:number,b:number){k=a;c=b;range('kv').value=String(k);range('ctrl').value=String(c);put('kv-value',ms(k));put('ctrl-value',ms(c));root.querySelectorAll('[data-case]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.getAttribute('data-case')===(k===20&&c===120?'late-control':k===20&&c===80?'equal':k===40&&c===120?'late-kv':''))));seek(t);}
   root.querySelectorAll<HTMLButtonElement>('[data-case]').forEach(b=>b.onclick=()=>{const v=b.dataset.case;set(v==='late-kv'?40:20,v==='equal'?80:120);});
   for(const n of ['kv','ctrl'])range(n).oninput=()=>set(Number(range('kv').value),Number(range('ctrl').value));
   range('seek').oninput=()=>seek(Number(range('seek').value));
-  el('play').addEventListener('click',()=>{playing=!playing;render();sync();});
-  el('replay').addEventListener('click',()=>{t=0;hold=0;playing=true;render();sync();});
+  for(const name of ['play','film-play']) el(name).addEventListener('click',()=>{playing=!playing;render();sync();});
+  for(const name of ['replay','film-replay']) el(name).addEventListener('click',()=>{t=0;hold=0;playing=true;render();sync();});
   el('reset').addEventListener('click',()=>{set(20,120);seek(80);});
+  el('expand').addEventListener('click',async()=>{try{if(document.fullscreenElement===stage)await document.exitFullscreen();else await stage.requestFullscreen();}catch{el('cinema-note').textContent='浏览器不允许全屏，仍可在页面中观看。';}});
+  document.addEventListener('fullscreenchange',()=>{const fullscreen=document.fullscreenElement===stage;put('expand',fullscreen?'退出全屏':'⛶ 全屏');if(fullscreen)visible=true;else{const rect=el('cinema-stage').getBoundingClientRect();visible=rect.bottom>0&&rect.top<innerHeight;}cinema?.draw(k,c,t);sync();});
+
   el('detail').addEventListener('click',()=>seek(t));
-  const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting;sync();},{threshold:.05});io.observe(root.querySelector('.mission-scene')!);
-  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',()=>{if(reduced.matches){playing=false;render();}sync();});window.addEventListener('pagehide',()=>{playing=false;sync();});
-  el('controls').hidden=false;el('top-controls').hidden=false;render();
+  const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting||document.fullscreenElement===stage;if(visible)void startCinema();sync();},{threshold:.05});io.observe(root.querySelector('.mission-scene')!);
+  document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',()=>{if(reduced.matches){playing=false;selectView('diagram');render();}else if(visible){void startCinema();}sync();});window.addEventListener('pagehide',e=>{playing=false;sync();if(!e.persisted){io.disconnect();cinema?.dispose();}});
+  if(reduced.matches){poster.hidden=true;}else{svg.style.display='none';}el('controls').hidden=false;el('top-controls').hidden=false;render();
 }

@@ -36,6 +36,8 @@ export class HardwareScene {
   stopped = false;
   needsRender = true;
   lastSelection = "";
+  cinema = true;
+  cameraTime = 0;
   fill?: THREE.Mesh;
   warning?: THREE.Sprite;
   abort = new AbortController();
@@ -76,7 +78,7 @@ export class HardwareScene {
     this.controls.update();
     const signal = this.abort.signal;
     let pointer = { x: 0, y: 0 };
-    canvas.addEventListener("pointerdown", e => { pointer = { x: e.clientX, y: e.clientY }; }, { signal });
+    canvas.addEventListener("pointerdown", e => { this.cinema=false; pointer = { x: e.clientX, y: e.clientY }; }, { signal });
     canvas.addEventListener("pointerup", e => {
       if (Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) > 5) return;
       const r = canvas.getBoundingClientRect();
@@ -213,7 +215,7 @@ export class HardwareScene {
     // Keep the flow anchored to the die/HBM assembly at every explosion position.
     inner.add(memoryPath.line, ...memoryPath.dots);
     this.labels.visible = this.labelsVisible;
-    this.setExplosion(this.targetExplosion * 100, true); this.preset("iso"); this.needsRender = true;
+    this.setExplosion(this.targetExplosion * 100, true); this.preset("cinema"); this.needsRender = true;
   }
 
   buildRFork() {
@@ -287,7 +289,7 @@ export class HardwareScene {
     this.warning = this.label("!  MR LIFETIME", [8.2, 1.9, -1.7], 3.2);
     this.warning.material.color.set("#ffb4a7"); this.warning.visible = false;
     this.labels.visible = this.labelsVisible;
-    this.setExplosion(65, true); this.preset("iso"); this.needsRender = true;
+    this.setExplosion(65, true); this.preset("cinema"); this.needsRender = true;
   }
   setExplosion(value: number, instant = false) {
     this.targetExplosion = THREE.MathUtils.clamp(value / 100, 0, 1);
@@ -316,8 +318,9 @@ export class HardwareScene {
     this.model.traverse(o => { if (o instanceof THREE.Sprite) o.visible = show; });
     this.labels.visible = show; this.needsRender = true;
   }
-  zoom(factor: number) { this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, .65, 2.8); this.camera.updateProjectionMatrix(); this.needsRender = true; }
+  zoom(factor: number) { this.cinema=false; this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * factor, .65, 2.8); this.camera.updateProjectionMatrix(); this.needsRender = true; }
   preset(view: string) {
+    this.cinema=view==="cinema"; this.cameraTime=0;
     this.controls.target.set(0, this.mode === "card" ? 1.7 : 1.8, this.mode === "card" ? -.5 : .6);
     this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...(view === "top" ? [0, 24, .01] : view === "front" ? [0, 8, 24] : [12, 18, 20]) as [number, number, number]));
     this.camera.zoom = 1; this.controls.update(); this.resize(); this.needsRender = true;
@@ -335,7 +338,15 @@ export class HardwareScene {
     if (this.visible && !document.hidden) {
       const moving = Math.abs(this.targetExplosion - this.explosion) > .001;
       if (moving) this.explosion += (this.targetExplosion - this.explosion) * Math.min(1, dt * 8);
-      if (this.playing && !this.reduced.matches) this.phase += dt * .24;
+      if (this.playing && !this.reduced.matches) {
+        this.phase += dt * .24;
+        if(this.cinema){
+          this.cameraTime+=dt;const angle=.62+Math.sin(this.cameraTime*.35)*.34;const radius=this.mode==="card"?24:27;
+          this.controls.target.set(0,this.mode==="card"?1.7:1.8,this.mode==="card"?-.5:.6);
+          this.camera.position.set(Math.sin(angle)*radius,this.mode==="card"?15+2*Math.sin(this.cameraTime*.22):15.5+2*Math.sin(this.cameraTime*.2),Math.cos(angle)*radius);
+          this.camera.zoom=this.mode==="card"?1.04+.14*this.explosion:1.02;this.camera.updateProjectionMatrix();this.controls.update();
+        }
+      }
       if (moving || this.needsRender || (this.playing && !this.reduced.matches)) {
         for (const item of this.moving) {
           item.object.position.y = item.base + item.lift * this.explosion; item.object.position.z = item.z + item.slide * this.explosion;

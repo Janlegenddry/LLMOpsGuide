@@ -1,3 +1,4 @@
+import type { InferenceCinema } from "./inference-cinema";
 import { buildTrace, toyTokens, OUTPUT, probabilities, type Frame } from "../lib/inference-demo";
 
 export function initInferenceLab() {
@@ -17,6 +18,16 @@ export function initInferenceLab() {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   playing = !reduced.matches;
   let visible = false;
+  let movie:InferenceCinema|undefined, movieLoading=false, movieFailed=false, movieVisible=false;
+  const movieStage=el("micro-cinema");
+  async function loadMovie(){
+    if(movie||movieLoading||movieFailed||reduced.matches)return;movieLoading=true;
+    try{const {InferenceCinema}=await import("./inference-cinema");movieStage.hidden=false;movie=new InferenceCinema(el("micro-canvas"),()=>{movieFailed=true;movie?.dispose();movie=undefined;movieStage.hidden=true;});movie.setVisible(movieVisible);render();}
+    catch(err){movieFailed=true;movieStage.hidden=true;console.warn("Inference 3D unavailable",err);}finally{movieLoading=false;}
+  }
+  el("micro-full").addEventListener("click",async()=>{try{if(document.fullscreenElement===movieStage)await document.exitFullscreen();else await movieStage.requestFullscreen();}catch{}});
+  el("micro-play").addEventListener("click",()=>play.click());el("micro-next").addEventListener("click",()=>el("next").click());
+  document.addEventListener("fullscreenchange",()=>{el("micro-full").textContent=document.fullscreenElement===movieStage?"退出全屏":"⛶ 全屏";movieVisible=document.fullscreenElement===movieStage||movieStage.getBoundingClientRect().top<innerHeight&&movieStage.getBoundingClientRect().bottom>0;movie?.setVisible(movieVisible);visible=movieVisible||viewSet.size>0;movie?.resize();schedule();});
   const wide = matchMedia("(min-width: 40rem)");
   const map = root.querySelector<HTMLDetailsElement>(".lab-map")!;
   map.open = wide.matches;
@@ -132,6 +143,7 @@ export function initInferenceLab() {
     text("step-label", `STEP ${String(index + 1).padStart(2, "0")} / ${f.phase.toUpperCase()}`);
     text("step-title", f.title); text("step-text", f.text); text("data-in", f.input);
     text("data-out", f.output); text("flow", f.flow); text("watch-text", f.watch);
+    text("micro-play", playing ? "暂停" : "播放");el<HTMLButtonElement>("micro-next").disabled=index===frames.length-1;
     text("play-status", playing ? "正在播放" : index === frames.length - 1 ? "演示完成" : "已暂停，可单步查看");
     root!.querySelectorAll<HTMLElement>("[data-node]").forEach(item => {
       const active = item.dataset.node === f.node;
@@ -157,6 +169,8 @@ export function initInferenceLab() {
     const slots = f.cache.reduce((a, b) => a + b, 0);
     const flight = f.key === "stream" || f.key === "done" ? "stream" : f.node === "scheduler" ? "scheduler" : ["client","gateway","tokenizer"].includes(f.node) ? "ingress" : ["head","sample"].includes(f.node) ? "sample" : "gpu";
     root!.querySelectorAll<HTMLElement>("[data-flight]").forEach(item=>{item.dataset.active=String(item.dataset.flight===flight);});
+    text("micro-title", f.title);
+    movie?.update(f,flight,playing&&!reduced.matches);
     text("flight-phase", f.phase === "请求" ? "请求调度" : f.phase === "结束" ? "结束 / 回收" : f.phase);
     text("flight-count", `${f.delivered} 个已返回`);
     text("flight-focus", `当前：${f.title}`);
@@ -218,10 +232,11 @@ export function initInferenceLab() {
       if (!wide.matches) map.open = false;
     }
   }));
-  const observer = new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;schedule();},{threshold:.16});
-  observer.observe(root.querySelector(".lab-workbench") || root);
-  document.addEventListener("visibilitychange", schedule);
-  reduced.addEventListener("change",()=>{if(reduced.matches){stop();render();}schedule();});
-  window.addEventListener("pagehide", stop);
+  const viewSet=new Set<Element>();
+  const observer = new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting)viewSet.add(e.target);else viewSet.delete(e.target);if(e.target===root.querySelector(".lab-flight")){movieVisible=e.isIntersecting||document.fullscreenElement===movieStage;if(movieVisible)void loadMovie();movie?.setVisible(movieVisible);}}visible=viewSet.size>0||document.fullscreenElement===movieStage;schedule();},{threshold:.05});
+  observer.observe(root.querySelector(".lab-workbench") || root);observer.observe(root.querySelector(".lab-flight")!);
+  document.addEventListener("visibilitychange",()=>{movie?.setVisible(movieVisible);schedule();});
+  reduced.addEventListener("change",()=>{if(reduced.matches){stop();movie?.dispose();movie=undefined;movieStage.hidden=true;render();}else if(movieVisible){void loadMovie();}schedule();});
+  window.addEventListener("pagehide", e=>{stop();if(!e.persisted){observer.disconnect();movie?.dispose();}});
   render();
 }
