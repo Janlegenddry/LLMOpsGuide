@@ -13,7 +13,7 @@ const plain = html => html.replace(/<[^>]*>/g, '').replace(/&(?:amp|lt|gt|quot|a
   const values = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&#39;': "'", '&#x27;': "'" };
   return values[entity] ?? String.fromCodePoint(parseInt(entity.slice(2, -1).replace(/^x/, ''), entity.startsWith('&#x') ? 16 : 10));
 });
-let reports = 0, figures = 0, textChecks = 0, relationPlayers = 0, relations = 0;
+let reports = 0, figures = 0, textChecks = 0, relationPlayers = 0, relations = 0, experimentPickers=0;
 for (const record of records) {
   const html = await readFile(join(root, `dist/radar/${record.id}/index.html`), 'utf8');
   if (!record.report) {
@@ -48,6 +48,8 @@ for (const record of records) {
   assert.equal((html.match(/data-mechanism-replay(?:\s|>)/g)||[]).length,expectedPlayers,`${record.id} missing mechanism player`);
   assert.equal((html.match(/data-relation(?:\s|>)/g)||[]).length,expectedRelations,`${record.id} lost original graph relations`);
   relationPlayers+=expectedPlayers;relations+=expectedRelations;
+  const experiment=record.report.sections.find(s=>s.id==='experiments')?.blocks.find(b=>b.type==='table');
+  if(experiment){assert.ok(html.includes('data-experiment-picker'),`${record.id} missing experiment selection`);assert.equal((html.match(/data-experiment-row="\d+"/g)||[]).length, experiment.rows.length);experimentPickers++;}
   const renderedFigures = html.match(/<figure\b[^>]*data-report-figure="(?:diagram|bars)"[^>]*>[\s\S]*?<\/figure>/g) || [];
   assert.equal(renderedFigures.length, expectedFigures);
   renderedFigures.forEach(figure => assert.ok(figure.includes('<svg') && figure.includes('role="img"') && figure.includes('<title') && figure.includes('<desc'), `${record.id} missing accessible SVG`));
@@ -55,4 +57,4 @@ for (const record of records) {
   assert.equal(new Set(elementIDs).size, elementIDs.length, `${record.id} duplicate element or SVG IDs`);
   figures += expectedFigures;
 }
-console.log(JSON.stringify({ reports, figures, relationPlayers, relations, textChecks, api: 'complete', undigested: records.length - reports }));
+console.log(JSON.stringify({ reports, figures, relationPlayers, relations, experimentPickers, textChecks, api: 'complete', undigested: records.length - reports }));
