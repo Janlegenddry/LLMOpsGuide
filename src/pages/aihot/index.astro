@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { aihot, latestScan, rankedHot, observedHeat, categories, statuses } from '../../aihot';
+import { withBase } from '../../paths';
+import '../../styles/aihot.css';
+const fmt = (s:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
+const recent = rankedHot.filter(r=>observedHeat(r,latestScan.checkedAt).count>0);
+const days=[...new Set(aihot.records.map(r=>r.firstSeen))].sort().reverse();
+const totalPosts=new Set(aihot.records.flatMap(r=>r.posts.map(p=>p.url))).size;
+---
+<BaseLayout title="AIHOT · X 热点观察 · Guanzhi Library" description="从公开 X 原帖精选 AI 模型、产品、Agent、研究与技术观点，按事件聚合并核验原始资料。">
+  <div class="library-shell hot-shell" data-aihot>
+    <header class="library-page-heading hot-hero">
+      <p class="library-eyebrow">GUANZHI LIBRARY / X OBSERVATORY</p>
+      <h1>AIHOT <span>· X 热点观察</span></h1>
+      <p>每天读懂 AI 圈的新动向。只保留能回到原帖与原始证据、值得花时间看的事件。</p>
+      {latestScan&&<div class="hot-coverage"><span class="hot-dot"></span><strong>{latestScan.coverage==='unavailable'?'本次访问受限':latestScan.coverage==='partial'?'公开样本 · 部分覆盖':'本次已巡检'}</strong><time datetime={latestScan.checkedAt}>最近核验 {fmt(latestScan.checkedAt)}（北京）</time><p>{latestScan.note}</p></div>}
+      <div class="hot-metrics"><div><strong>{recent.length}</strong><span>近 48 小时观察事件</span></div><div><strong>{totalPosts}</strong><span>已核验 X 原帖（累计）</span></div><div><strong>{days.length}</strong><span>已归档期数</span></div></div>
+    </header>
+    <section class="hot-leaders" aria-labelledby="hot-rank">
+      <div class="hot-section-head"><div><p class="library-eyebrow">OBSERVED NOW</p><h2 id="hot-rank">48 小时观察榜</h2></div><a href="#hot-method">热度怎么算 ↗</a></div>
+      <p class="hot-caption">按已核验的不同 X 账号和发帖新鲜度排序，不是 X 官方热搜，也不是点赞或转发榜。</p>
+      {recent.length ? <ol>{recent.map((r,i)=>{const h=observedHeat(r,latestScan.checkedAt);return <li><span class="hot-rank">{String(i+1).padStart(2,'0')}</span><div><a href={'#'+r.id}>{r.title}</a><small>{categories[r.category]} · {h.count} 个独立 X 账号</small></div><div class="hot-meter"><span style={'--heat:'+Math.min(100,h.score/Math.max(...recent.map(x=>observedHeat(x,latestScan.checkedAt).score))*100)+'%'}></span><b>{h.score.toFixed(2)}</b></div></li>})}</ol>:<p>暂无可确认的近期热点；历史归档仍可阅读。</p>}
+    </section>
+    <section id="hot-results" aria-labelledby="hot-digest">
+      <div class="hot-section-head"><div><p class="library-eyebrow">DAILY BRIEF</p><h2 id="hot-digest">每日精选与归档</h2></div><a href={withBase('/api/aihot.json')}>数据 JSON ↗</a></div>
+      <div class="hot-filters" role="search"><label for="hot-query">搜索热点<input id="hot-query" type="search" autocomplete="off" placeholder="Kimi、Agent、产品…"/></label><label for="hot-category">类别<select id="hot-category"><option value="all">全部类别</option>{Object.entries(categories).map(([id,name])=><option value={id}>{name}</option>)}</select></label><label for="hot-day">归档日期<select id="hot-day"><option value="all">全部日期</option>{days.map(d=><option value={d}>{d}</option>)}</select></label><button id="hot-reset" type="button">清除筛选</button></div>
+      <p id="hot-count" class="hot-caption" aria-live="polite">{aihot.records.length} 件独立事件</p>
+      <noscript><p class="hot-caption">无脚本模式保留所有事件、原帖、证据与归档日期；筛选需启用 JavaScript。</p></noscript>
+      {days.map(day=><section class="hot-day" data-hot-day={day}><h3><time datetime={day}>{day}</time><span>收录与核验日期 · 北京时间</span></h3>{rankedHot.filter(r=>r.firstSeen===day).map(r=><article class="hot-card" id={r.id} data-hot-record data-category={r.category} data-day={r.firstSeen} data-search={[r.title,r.summary,r.why,r.posts.map(p=>p.account).join(' ')].join(' ').toLowerCase()}>
+        <div class="hot-card-top"><span class="hot-category">{categories[r.category]}</span><span>{statuses[r.status]}</span><span>{r.posts.length} 条核验原帖</span></div>
+        <h4>{r.title}</h4><p>{r.summary}</p>
+        <div class="hot-why"><strong>为什么值得关注</strong><p>{r.why}</p></div>
+        <details><summary>原帖与交叉证据</summary><ul>{r.posts.map(p=><li><a href={p.url} target="_blank" rel="noopener noreferrer">X @{p.account} ↗</a><span>{fmt(p.publishedAt)} · {p.verifiedVia==='oembed'?'官方嵌入内容核验':'直接阅读'}</span></li>)}{r.evidence.map(e=><li><a href={e.url} target="_blank" rel="noopener noreferrer">{e.label} ↗</a></li>)}</ul></details>
+        <footer><a class="hot-primary" href={r.posts[0].url} target="_blank" rel="noopener noreferrer">阅读 X 原帖 ↗</a>{r.related&&<a href={withBase(r.related)}>站内相关记录 ↗</a>}<span>核验 {fmt(r.verifiedAt)}</span></footer>
+      </article>)}</section>)}
+      <p class="hot-empty" id="hot-empty" hidden>没有符合条件的热点，试试其他关键词或清除筛选。</p>
+    </section>
+    <aside class="hot-method" id="hot-method"><h2>收录规则</h2><div><section><h3>原帖 · 证据</h3><p>公开 X 原帖或官方嵌入内容核验后才收录；发布时间由原帖 ID 的时间戳确定，原帖日期另行核对。厂商资料、代码与论文核验事实，观点注明归属。</p></section><section><h3>聚合 · 观察热度</h3><p>同一事件一张卡，同账号多帖只用最新一条。48 小时内按 24 小时半衰期加权，不把转述、点赞或外部链接算成独立 X 讨论。</p></section><section><h3>精选 · 独立观察</h3><p>借鉴<a href="https://github.com/KKKKhazix/AIHOT" target="_blank" rel="noopener noreferrer">数字生命卡兹克的开源框架</a>的编辑方法。本站自行核验公开原帖与原始资料，独立撰写中文摘要；不是原站镜像、官方热搜或全网覆盖。</p></section></div></aside>
+  </div>
+</BaseLayout>
+<script>
+const root=document.querySelector('[data-aihot]');
+if(root){
+ const query=root.querySelector<HTMLInputElement>('#hot-query')!,category=root.querySelector<HTMLSelectElement>('#hot-category')!,day=root.querySelector<HTMLSelectElement>('#hot-day')!;
+ const cards=[...root.querySelectorAll<HTMLElement>('[data-hot-record]')],groups=[...root.querySelectorAll<HTMLElement>('[data-hot-day]')];
+ const filter=()=>{const q=query.value.trim().toLowerCase();let count=0;for(const card of cards){const match=(!q||card.dataset.search?.includes(q))&&(category.value==='all'||card.dataset.category===category.value)&&(day.value==='all'||card.dataset.day===day.value);card.hidden=!match;if(match)count++;}for(const g of groups)g.hidden=![...g.querySelectorAll<HTMLElement>('[data-hot-record]')].some(c=>!c.hidden);root.querySelector('#hot-count')!.textContent=count+' 件独立事件';(root.querySelector('#hot-empty') as HTMLElement).hidden=count!==0;};
+ query.addEventListener('input',filter);category.addEventListener('change',filter);day.addEventListener('change',filter);root.querySelector('#hot-reset')?.addEventListener('click',()=>{query.value='';category.value='all';day.value='all';filter();query.focus();});
+}
+</script>
