@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {validateHarness} from '../src/lib/harness-store.mjs';
+import {importHarness} from '../scripts/import-harness.mjs';
+const valid=()=>({schemaVersion:1,records:[{id:'example-card',category:'skills',origin:'hypothesis',title:'Example',summary:'One concrete lesson',date:'2026-12-26',updatedAt:'2026-12-26',problem:'An example',steps:['First step','Second step'],validation:'Check output',counterexample:'Failure mode',boundary:'No live test',template:'Original prompt',sources:[{label:'Official',url:'https://openai.com/index/harness-engineering/'}],visibility:'public',containsPrivateData:false}]});
+test('Harness rejects private data, missing evidence, unknown category and duplicate IDs',()=>{assert.equal(validateHarness(valid()).records.length,1);for(const patch of [{containsPrivateData:true},{category:'unknown'},{steps:['one']},{sources:[{label:'private',url:'https://localhost/secret'}]},{template:'file:///Users/private/file'}]){const v=valid();Object.assign(v.records[0],patch);assert.throws(()=>validateHarness(v));}const v=valid();v.records.push({...v.records[0]});assert.throws(()=>validateHarness(v));});
+test('Harness import upsert is idempotent and rejects date rollback',async()=>{const d=await mkdtemp(join(tmpdir(),'harness-'));try{const f=join(d,'harness.json');await writeFile(f,JSON.stringify({schemaVersion:1,records:[]}));assert.equal((await importHarness(valid(),f)).added,1);assert.equal((await importHarness(valid(),f)).unchanged,1);const v=valid();v.records[0].summary='Updated example';v.records[0].updatedAt='2026-12-27';assert.equal((await importHarness(v,f)).updated,1);await assert.rejects(importHarness(valid(),f));assert.equal(JSON.parse(await readFile(f,'utf8')).records[0].summary,'Updated example');}finally{await rm(d,{recursive:true,force:true});}});

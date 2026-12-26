@@ -1,0 +1,16 @@
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+import {validateHarness} from '../src/lib/harness-store.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const data=validateHarness(JSON.parse(readFileSync(join(root,'src/content/harness.json'),'utf8')));
+const api=JSON.parse(readFileSync(join(root,'dist/api/harness.json'),'utf8'));
+const page=readFileSync(join(root,'dist/harness/index.html'),'utf8');
+const home=readFileSync(join(root,'dist/index.html'),'utf8');
+assert.deepEqual(api,data);
+assert.equal((page.match(/data-harness-record(?:\s|>)/g)||[]).length,data.records.length);
+assert(page.includes('id="harness-query"')&&page.includes('id="harness-category"')&&page.includes('id="harness-origin"')&&page.includes('id="harness-method"'));
+assert(home.includes('href="/LLMOpsGuide/harness/"'));
+for(const r of data.records)assert(page.includes('id="'+r.id+'"'),'Missing Harness anchor '+r.id);
+console.log(JSON.stringify({records:data.records.length,categories:new Set(data.records.map(r=>r.category)).size,api:'exact',navigation:'connected'}));

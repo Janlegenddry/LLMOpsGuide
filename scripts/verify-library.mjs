@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import {parse} from 'parse5';
 import { verifyInfraSites } from './verify-infra-sites.mjs';
 const root = fileURLToPath(new URL('../',import.meta.url)), dist = join(root,'dist');
 const read = path => readFileSync(join(dist,path),'utf8');
@@ -25,9 +26,15 @@ function inspect(folder) {
       pages++; const html = readFileSync(path,'utf8');
       assert.ok(/<title>[^<]*Guanzhi Library<\/title>/.test(html),'old brand in page title');
       const standalone = path === join(dist,'handbooks/pd-handoff/index.html');
+      const authoredEdition=['vllm','sglang'].find(id=>path===join(dist,'editions',id,'index.html'));
       if (standalone) {
         assert.ok(html.includes('id="timeline"') && html.includes('id="diagnosis"') && html.includes('id="handbook-ui"'),'Standalone handbook missing trace or player');
         assert.ok(html.includes('https://janlegenddry.github.io/LLMOpsGuide/'));
+      } else if(authoredEdition){
+        assert.ok(html.includes('/LLMOpsGuide/knowledge/'+authoredEdition+'/'), 'Authored edition missing return link');
+        assert.match(html,/http-equiv=["']Content-Security-Policy["']/i,'Authored edition missing CSP');
+        assert.ok(!/<script[^>]*\bsrc\s*=/i.test(html),'Unexpected external script in authored edition');
+        assert.ok(!/<(?:iframe|object|embed)\b/i.test(html),'Unexpected embedded external frame in authored edition');
       } else {
       const marks = [...html.matchAll(/<img\b[^>]*src="\/LLMOpsGuide\/brand\/guanzhi-library-mark\.png"[^>]*>/g)];
       assert.equal(marks.length,2,`Missing sidebar or mobile brand: ${path}`);
@@ -37,8 +44,9 @@ function inspect(folder) {
         assert.ok(html.includes(`href="/LLMOpsGuide/${filename}"`),`Missing brand icon: ${path}`);
       }
       }
-      const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,`duplicate ID: ${path}`);
-      for(const match of html.matchAll(/(?:href|src|action)="(\/[^"]*)"/g)) {
+      const ids=authoredEdition?(()=>{const out=[];const walk=n=>{const id=n.attrs?.find(a=>a.name==='id');if(id)out.push(id.value);n.childNodes?.forEach(walk);};walk(parse(html));return out;})():[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length,`duplicate ID: ${path}`);
+      const localMatches=authoredEdition?(()=>{const out=[];const walk=n=>{for(const a of n.attrs||[])if(['href','src','action'].includes(a.name)&&a.value.startsWith('/'))out.push(['',a.value]);n.childNodes?.forEach(walk);};walk(parse(html));return out;})():[...html.matchAll(/(?:href|src|action)="(\/[^"]*)"/g)];
+      for(const match of localMatches) {
         const url=new URL(match[1].replaceAll('&amp;','&'),'https://local.invalid');
         if(!url.pathname.startsWith('/LLMOpsGuide/')) throw Error(`Missing base: ${match[1]}`);
         const relative=decodeURIComponent(url.pathname.slice('/LLMOpsGuide/'.length));
