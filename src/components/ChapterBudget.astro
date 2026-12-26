@@ -1,0 +1,49 @@
+---
+import {budget,type BudgetKind} from '../lib/chapter-budget';
+const {kind}=Astro.props as {kind:BudgetKind};
+const ling=kind==='ling';
+const sample=budget(kind,1048576,1,8,true,96);
+const fixed=(v:number)=>v.toFixed(3);
+const initialScale=Math.max(ling?12:96,sample.planning)*1.08;
+const initialParts=[['weight',sample.weight],['main',sample.main],['index',sample.index],['reserve',sample.reserve],['headroom',Math.max(0,sample.planning-sample.main-sample.index-sample.weight-sample.reserve)]] as [string,number][];
+---
+<section class="chapter-budget" data-chapter-budget data-kind={kind}>
+ <header class="evidence-replay-head"><div><p class="animation-eyebrow">机制试算 · 显存账本</p><strong>{ling?'只读 top-2048，1M 历史为什么仍要占 10.415 GiB？':'INT4 权重变小了，96 GiB 的卡为什么仍可能放不下 1M？'}</strong></div><div class="handbook-transport" data-budget-transport data-transport hidden><button type="button" data-budget-play>暂停</button><button type="button" data-budget-replay>重播</button><input type="range" min="0" max="1000" value="0" data-budget-seek aria-label="显存示意播放进度"/><output data-budget-progress></output></div></header>
+ <p class="evidence-replay-note">{ling?'根据本章 9 层 CSA、每位置 1,152 B 主池与平均 33 B 索引计算。这里只算随长度增长的历史池；不含权重、KDA 状态、页尾、共享工作区与其他占用，未校准生产 HBM。':'复用本章假设：平均分摊权重、42 层常规缓存每 token 1,284 B、固定额外 12 GiB，规划预算比例 0.90。不是实际最重 rank，未验证算子或运行时 HBM。'}</p>
+ <div data-budget-inputs hidden class="budget-inputs"><label>每条驻留 token<select data-budget-context><option value="8192">8K</option><option value="32768">32K</option><option value="131072">128K</option><option value="262144">256K</option><option value="1048576" selected>1M</option></select></label><label>无共享前缀的请求数<select data-budget-requests>{[1,2,4,8,16].map(n=><option value={n}>{n}</option>)}</select></label>{!ling&&<><label>权重<select data-budget-precision><option value="int4">腾讯 INT4</option><option value="bf16">标准版</option></select></label><label>TP<select data-budget-tp><option value="4">4</option><option value="8" selected>8</option></select></label><label>每卡可用 GiB<input type="number" min="1" max="1024" value="96" data-budget-available/></label></>}<button type="button" data-budget-default>恢复默认</button></div>
+ <div class="budget-visual" data-budget-visual>
+  {ling&&<div class="budget-read-compare"><span>单次最多读取</span><div><i data-budget-readbar style="width:0.1953125%"></i></div><strong data-budget-read>2,048 / 1,048,576 位置</strong></div>}
+  <div class="budget-axis"><span>每卡估算 · GiB</span><strong data-budget-tokens>{sample.tokens.toLocaleString('en-US')} 个槽</strong></div>
+  <div class="budget-track" aria-label="按实际估算值同尺度堆叠">{initialParts.map(([key,value],i)=><i data-budget-segment={key} style={`left:${initialParts.slice(0,i).reduce((n,p)=>n+p[1],0)/initialScale*100}%;width:${value/initialScale*100}%`}></i>)}<b data-budget-marker hidden={ling} style={`left:${96/initialScale*100}%`}>每卡预算</b></div>
+  <div class="budget-rulers"><span>当前呈现 <b data-budget-applied>{fixed(sample.planning)} GiB</b></span><span data-budget-max>{fixed(initialScale)} GiB</span></div>
+  <div class="budget-legend">{!ling&&<div data-budget-legend="weight"><i></i><span>平均每卡权重</span><b data-budget-value="weight">{fixed(sample.weight)}</b></div>}<div data-budget-legend="main"><i></i><span>{ling?'MLA 主 KV':'常规主 KV'}</span><b data-budget-value="main">{fixed(sample.main)}</b></div><div data-budget-legend="index"><i></i><span>{ling?'CSA 压缩索引':'附加索引估算'}</span><b data-budget-value="index">{fixed(sample.index)}</b></div>{!ling&&<><div data-budget-legend="reserve"><i></i><span>本例固定余量</span><b data-budget-value="reserve">12.000</b></div><div data-budget-legend="headroom"><i></i><span>0.90 预算校正</span><b data-budget-value="headroom">{fixed(sample.planning-sample.main-sample.index-sample.weight-sample.reserve)}</b></div></>}</div>
+ </div>
+ <div class="budget-verdict"><span>{ling?'历史池教学小计':'估算规划容量 / 卡'}</span><strong data-budget-total>{fixed(sample.planning)} GiB</strong><p data-budget-result>{ling?'top-k 表示本次选择，历史驻留仍随无共享前缀的 token 槽增长。':'按 96 GiB/卡和上述假设，规划值约 99.71 GiB，低于需要量；只能筛查，不能直接安排上线。'}</p><p class="budget-formula" data-budget-formula>{ling?'1,048,576 × 9 × (1,152 + 33) ÷ 2³⁰':'(200.599 / 8 + 1,048,576 × 42 × 1,284 / 2³⁰ + 12) / 0.90'}</p><a href="#chapter-text">核对原章公式、范围与数据 ↓</a></div>
+</section>
+<script>
+import {budget,type BudgetKind} from '../lib/chapter-budget';import {playbackClock} from '../scripts/handbook-playback';
+document.querySelectorAll<HTMLElement>('[data-chapter-budget]').forEach(root=>{
+ const q=<T extends HTMLElement=HTMLElement>(s:string)=>root.querySelector<T>(s)!;
+ const kind=root.dataset.kind as BudgetKind, ling=kind==='ling', select=q<HTMLSelectElement>('[data-budget-context]'), req=q<HTMLSelectElement>('[data-budget-requests]'), seek=q<HTMLInputElement>('[data-budget-seek]');
+ const precision=q<HTMLSelectElement>('[data-budget-precision]'),tp=q<HTMLSelectElement>('[data-budget-tp]'),available=q<HTMLInputElement>('[data-budget-available]');
+ const input=()=>({context:Number(select.value),requests:Number(req.value),tp:ling?8:Number(tp.value),int4:ling||precision.value==='int4',available:ling?96:Number(available.value)});
+ let values=input(),model=budget(kind,values.context,values.requests,values.tp,values.int4,values.available);
+ const n=(v:number)=>v.toFixed(3), put=(s:string,v:string)=>{const e=q(s);if(e&&e.textContent!==v)e.textContent=v;};
+ const clock=playbackClock(root,q('[data-budget-visual]'),(p,playing)=>{
+  const scale=Math.max(ling?12:values.available,model.planning)*1.08;
+  const parts={weight:model.weight,main:model.main,index:model.index,reserve:model.reserve,headroom:model.planning-model.weight-model.main-model.index-model.reserve};
+  let left=0;const keys=Object.keys(parts) as (keyof typeof parts)[];keys.forEach((key,i)=>{const w=parts[key],a=q<HTMLElement>(`[data-budget-segment="${key}"]`);const fill=Math.min(w,Math.max(0,model.planning*p-left));a.style.left=(100*left/scale)+'%';a.style.width=(100*fill/scale)+'%';put(`[data-budget-value="${key}"]`,n(w));left+=w;});
+  const marker=q<HTMLElement>('[data-budget-marker]');marker.hidden=ling;marker.style.left=(100*values.available/scale)+'%';put('[data-budget-max]',n(scale)+' GiB');
+  put('[data-budget-applied]',n(model.planning*p)+' GiB');if(ling){const reads=Math.min(values.context,2048);q<HTMLElement>('[data-budget-readbar]').style.width=(100*reads/values.context)+'%';put('[data-budget-read]',reads.toLocaleString('en-US')+' / '+values.context.toLocaleString('en-US')+' 位置');}put('[data-budget-tokens]',model.tokens.toLocaleString('en-US')+' 个槽');put('[data-budget-progress]',Math.round(p*100)+'%');seek.value=String(Math.round(p*1000));put('[data-budget-play]',playing?'暂停':'继续');
+  put('[data-budget-total]',n(model.planning)+' GiB');
+  put('[data-budget-result]',ling?'top-2048 是每次选择上限。驻留历史小计随槽数线性增长，未计入其他状态。':model.remaining!>=0?`本例预算尚余 ${n(model.remaining!)} GiB；仍需核对最重 rank、实际显存及后端兼容。`:`本例规划容量超过预算 ${n(-model.remaining!)} GiB/卡；不要直接判定可部署。`);
+  root.dataset.capacity=ling?'estimate':model.remaining!>=0?'within':'over';
+  put('[data-budget-formula]',ling?`${model.tokens.toLocaleString('en-US')} × 9 × (1,152 + 33) ÷ 2³⁰`:`(${values.int4?'200.599':'410.279'} / ${values.tp} + ${model.tokens.toLocaleString('en-US')} × 42 × 1,284 / 2³⁰ + 12) / 0.90`);
+ },8500);
+ function edit(){if(!ling&&(!available.validity.valid||!available.value)){available.reportValidity();return;}values=input();model=budget(kind,values.context,values.requests,values.tp,values.int4,values.available);clock.seek(1);}
+ root.querySelectorAll('[data-budget-inputs] select,[data-budget-inputs] input').forEach(x=>x.addEventListener('change',edit));
+ q('[data-budget-default]').addEventListener('click',()=>{select.value='1048576';req.value='1';if(!ling){tp.value='8';precision.value='int4';available.value='96';}edit();});
+ q('[data-budget-play]').addEventListener('click',clock.toggle);q('[data-budget-replay]').addEventListener('click',clock.replay);seek.addEventListener('input',()=>clock.seek(Number(seek.value)/1000));
+ q('[data-budget-inputs]').hidden=false;q('[data-budget-transport]').hidden=false;root.dataset.ready='true';
+});
+</script>

@@ -1,0 +1,36 @@
+---
+interface Props {title:string; columns:string[]; rows:string[][]; kind?:'comparison'|'plan'; sourceHref?:string;}
+const {title,columns,rows,kind='comparison',sourceHref='#chapter-text'}=Astro.props as Props;
+---
+<div class="evidence-replay" data-evidence-replay data-evidence-kind={kind} data-experiment-picker={kind==='plan'?'':undefined}>
+  <header class="evidence-replay-head"><div><p class="animation-eyebrow">{kind==='plan'?'验收证据 · 验证组':'原文证据 · 对照阅读'}</p><strong>{title}</strong></div><div class="handbook-transport" data-evidence-transport data-transport hidden><button type="button" data-evidence-play aria-label="暂停证据回放">暂停</button><button type="button" data-evidence-reset>重播</button><input data-evidence-seek type="range" min="0" max="1000" value="0" aria-label="证据呈现进度"/><output data-evidence-progress></output></div></header>
+  <p class="evidence-replay-note">{kind==='plan'?'选定同一验证组，先读条件，再读观测项。这里是原报告的验证计划，不代表实验已执行或验收通过。':'按原表选择一个对象，逐列揭示该行的原文数值与说明；顺序只用于阅读，不代表系统执行或计时。'}</p>
+  <div class="evidence-replay-input" data-evidence-input hidden><label>对照对象 <select data-evidence-select aria-label="选择原文对照对象">{rows.map((row,i)=><option value={i}>{row[0]}</option>)}</select></label><span data-evidence-mode>进入视口后循环</span></div>
+  <div class="evidence-replay-grid" data-evidence-grid>{columns.map((col,i)=><div class="evidence-cell" data-evidence-cell={i}><span>{col}</span><div class="evidence-value-slot"><b data-evidence-value>{rows[0][i]}</b><b aria-hidden="true" data-evidence-size>{rows[0][i]}</b></div><small data-evidence-status>原文</small></div>)}</div>
+  <div class="evidence-verdict"><strong data-evidence-verdict>原文对照 · {rows[0][0]}</strong><p data-evidence-explain>{kind==='plan'?'对照条件和观测项需要实际验证。':'完整原表保留在正文，选择不同对象时应核对原始口径。'}</p><a href={sourceHref}>{kind==='plan'?'阅读正式验收项 ↓':'看原文及证据 ↓'}</a></div>
+  <details data-evidence-static open><summary>原文固定数据（无脚本可读）</summary><div class="evidence-static-scroll"><table><thead><tr>{columns.map(c=><th scope="col">{c}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr data-evidence-row={i} data-experiment-row={kind==='plan'?i:undefined}>{r.map(c=><td>{c}</td>)}</tr>)}</tbody></table></div></details>
+</div>
+<script>
+import {playbackClock} from '../scripts/handbook-playback';
+document.querySelectorAll<HTMLElement>('[data-evidence-replay]').forEach(root=>{
+ if(root.dataset.ready)return;
+ const q=<T extends HTMLElement=HTMLElement>(s:string)=>root.querySelector<T>(s)!;
+ const rows=[...root.querySelectorAll('[data-evidence-row]')].map(row=>[...row.querySelectorAll('td')].map(td=>td.textContent||''));
+ const cells=[...root.querySelectorAll<HTMLElement>('[data-evidence-cell]')],select=q<HTMLSelectElement>('[data-evidence-select]'),seek=q<HTMLInputElement>('[data-evidence-seek]'),play=q<HTMLButtonElement>('[data-evidence-play]');
+ let selected=0, lastShown=-1, lastEnd=false, lastSelected=-1;
+ const kind=root.dataset.evidenceKind;
+ const put=(s:string,value:string)=>{const e=q(s);if(e.textContent!==value)e.textContent=value;};
+ const clock=playbackClock(root,q('[data-evidence-grid]'),(p,playing)=>{
+   const end=p>=1, count=end?cells.length:Math.min(cells.length,1+Math.floor(p*cells.length));
+   if(lastShown!==count||end!==lastEnd||selected!==lastSelected){cells.forEach((cell,i)=>{const shown=i<count;cell.dataset.state=shown?(i===count-1&&!end?'current':'read'):'pending';const val=cell.querySelector('[data-evidence-value]')!, size=cell.querySelector('[data-evidence-size]')!, status=cell.querySelector('[data-evidence-status]')!;size.textContent=rows[selected][i];val.textContent=shown?rows[selected][i]:'尚未呈现';status.textContent=shown?'原文值':'待读';});
+   lastShown=count;lastEnd=end;lastSelected=selected;put('[data-evidence-verdict]',end?(kind==='plan'?'验证组已读完 · 未执行':'该行已读完')+' · '+rows[selected][0]:`正在读第 ${count}/${cells.length} 个字段`);}
+   put('[data-evidence-explain]',end?(kind==='plan'?'仅完成阅读。是否通过要按原文验收条件实测。':'切换对象比较同一原表字段；没有依据不能把差异归因于某个单独变量。'):'先核对当前字段，未呈现字段不表示缺失或为零。');
+   seek.value=String(Math.round(p*1000));put('[data-evidence-progress]',Math.round(p*100)+'%');put('[data-evidence-mode]',playing?'自动循环当前对象':'已暂停');
+   play.textContent=playing?'暂停':'继续';play.setAttribute('aria-pressed',String(playing));play.setAttribute('aria-label',playing?'暂停证据回放':'继续证据回放');
+ },5200);
+ select.addEventListener('change',()=>{selected=Number(select.value);lastShown=-1;clock.seek(1);});
+ seek.addEventListener('input',()=>clock.seek(Number(seek.value)/1000));
+ play.addEventListener('click',clock.toggle);q('[data-evidence-reset]').addEventListener('click',clock.replay);
+ q('[data-evidence-input]').hidden=false;q('[data-evidence-transport]').hidden=false;q<HTMLDetailsElement>('[data-evidence-static]').open=false;root.dataset.ready='true';
+});
+</script>

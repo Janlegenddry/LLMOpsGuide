@@ -1,7 +1,9 @@
+import {installPlaybackControls} from './handbook-playback';
 import type { InferenceCinema } from "./inference-cinema";
 import { buildTrace, toyTokens, OUTPUT, probabilities, type Frame } from "../lib/inference-demo";
 
 export function initInferenceLab() {
+  const visual=document.querySelector<HTMLElement>("#inference-lab");if(visual)installPlaybackControls(visual);
   const root = document.querySelector<HTMLElement>("#inference-lab");
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "true";
@@ -195,7 +197,7 @@ export function initInferenceLab() {
     clearTimeout(timer);
     if (!playing || !visible || document.hidden) return;
     timer = setTimeout(() => {
-      index = index < frames.length - 1 ? index + 1 : 0;
+      if(reduced.matches&&index===frames.length-1){stop();render();return;} index = index < frames.length - 1 ? index + 1 : 0;
       render(); schedule();
     }, (index === frames.length - 1 ? 2200 : 1750) / Number(speed.value));
   }

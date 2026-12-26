@@ -1,7 +1,9 @@
+import {installPlaybackControls} from './handbook-playback';
 import { cards, cardParts, rforkParts, cardTour, rforkTour } from "../lib/hardware-lab";
 import type { HardwareScene } from "./hardware-scene";
 
 export function initHardwareLabs() {
+  document.querySelectorAll<HTMLElement>(".hardware-lab").forEach(installPlaybackControls);
   document.querySelectorAll<HTMLElement>("[data-hardware-mode]").forEach(root => {
     if (root.dataset.initialized) return;
     root.dataset.initialized = "true";
@@ -66,7 +68,7 @@ export function initHardwareLabs() {
     function schedule() {
       clearTimeout(timer);
       if (!playing || !visible || document.hidden) return;
-      timer = setTimeout(() => { index = index < steps.length-1 ? index+1 : 0; render(); schedule(); }, (index === steps.length-1 ? 2200 : 2200) / Number(speed.value));
+      timer = setTimeout(() => { if(reduced.matches&&index===steps.length-1){stop();render();return;} index = index < steps.length-1 ? index+1 : 0; render(); schedule(); }, (index === steps.length-1 ? 2200 : 2200) / Number(speed.value));
     }
     function seek(next: number) { stop(); index = Math.max(0, Math.min(steps.length - 1, next)); render(); }
     async function start() {

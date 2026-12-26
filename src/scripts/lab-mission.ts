@@ -1,6 +1,8 @@
+import {installPlaybackControls} from './handbook-playback';
 import { pdMission } from '../lib/pd-mission';
 import type { LabCinema } from './lab-cinema-scene';
 export function initLabMission() {
+  const playbackRoot=document.querySelector<HTMLElement>(".mission");if(playbackRoot)installPlaybackControls(playbackRoot);
   const root = document.querySelector<HTMLElement>('.mission');
   if (!root || root.dataset.initialized) return;
   root.dataset.initialized = 'true';
@@ -21,7 +23,7 @@ export function initLabMission() {
     if(cinema||loading||unavailable||reduced.matches)return;
     loading=true;put('poster-note','正在载入实时 3D 场景…');
     try{const {LabCinema}=await import('./lab-cinema-scene');cinema=new LabCinema(host,()=>{unavailable=true;cinema?.dispose();cinema=undefined;selectView('diagram');el('cinema-note').textContent='WebGL 已中断，保留拓扑与全部控制。';root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]:not([data-cinema-view=diagram])').forEach(b=>b.disabled=true);});selectView(view);el('cinema-controls').hidden=false;render();}
-    catch(err){unavailable=true;selectView('diagram');el('cinema-note').textContent='当前设备不支持实时 3D，已启用完整二维拓扑。';console.warn('Cinema unavailable',err);}
+    catch(err){unavailable=true;selectView('diagram');el('cinema-controls').hidden=false;el('cinema-note').textContent='实时 3D 未能载入，已切换完整二维拓扑；时间轴、证据与控制保持可用。';root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]:not([data-cinema-view=diagram])').forEach(b=>b.disabled=true);console.warn('Cinema unavailable',err);}
     finally{loading=false;sync();}
   }
   root.querySelectorAll<HTMLButtonElement>('[data-cinema-view]').forEach(b=>b.onclick=()=>selectView(b.dataset.cinemaView!));
@@ -54,7 +56,7 @@ export function initLabMission() {
     put('film-play',playing?'暂停':'继续');put('play',playing?'暂停':'继续播放');el('play').setAttribute('aria-pressed',String(playing));
   }
   function sync(){cancelAnimationFrame(raf);raf=0;last=0;if(playing&&visible&&!document.hidden&&(view!=='film'||cinema||unavailable))raf=requestAnimationFrame(tick);}
-  function tick(n:number){raf=0;if(!playing||!visible||document.hidden)return;if(last){const dt=Math.min(100,n-last);const end=view==='diagram'?500:Math.min(500,Math.max(4*k,c)+45);if(t>=end){hold+=dt;if(hold>=1600){t=0;hold=0;}}else t=Math.min(end,t+dt*end/18000);}last=n;render();raf=requestAnimationFrame(tick);}
+  function tick(n:number){raf=0;if(!playing||!visible||document.hidden)return;if(last){const dt=Math.min(100,n-last);const end=view==='diagram'?500:Math.min(500,Math.max(4*k,c)+45);if(t>=end){hold+=dt;if(hold>=1600){if(reduced.matches)playing=false;else t=0;hold=0;}}else t=Math.min(end,t+dt*end/18000);}last=n;render();if(playing)raf=requestAnimationFrame(tick);}
   function seek(v:number){t=Math.max(0,Math.min(500,v));hold=0;playing=false;render();sync();}
   function set(a:number,b:number){k=a;c=b;range('kv').value=String(k);range('ctrl').value=String(c);put('kv-value',ms(k));put('ctrl-value',ms(c));root.querySelectorAll('[data-case]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.getAttribute('data-case')===(k===20&&c===120?'late-control':k===20&&c===80?'equal':k===40&&c===120?'late-kv':''))));seek(t);}
   root.querySelectorAll<HTMLButtonElement>('[data-case]').forEach(b=>b.onclick=()=>{const v=b.dataset.case;set(v==='late-kv'?40:20,v==='equal'?80:120);});

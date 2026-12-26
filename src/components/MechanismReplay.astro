@@ -1,20 +1,19 @@
 ---
 import { animationLayout, buildAnimationScenes, wrapNodeLabel, type AnimationNode, type AnimationEdge } from '../lib/mechanism-animation';
-interface Props {nodes: AnimationNode[]; edges: AnimationEdge[]; title: string; compact?: boolean}
-const {nodes, edges, title, compact = false} = Astro.props;
+interface Props {nodes: AnimationNode[]; edges: AnimationEdge[]; title: string; compact?: boolean; derived?: boolean}
+const {nodes, edges, title, compact = false, derived = false} = Astro.props;
 const byId = new Map(nodes.map(n => [n.id,n]));
 const relations = edges.map(e => ({from:byId.get(e.from)!,to:byId.get(e.to)!,label:e.label})).filter(e=>e.from&&e.to);
-const scenes=buildAnimationScenes(title,nodes,edges), graph=animationLayout(nodes,edges);
+const scenes=buildAnimationScenes(title,nodes,edges).map(s=>derived?{...s,description:s.description.replaceAll('原图','本章重建图')}:s), graph=animationLayout(nodes,edges);
 const labels=(n:typeof graph.nodes[number])=>{const lines=wrapNodeLabel(n.shortLabel||n.label,Math.max(6,Math.floor((n.w-18)/15)));return lines.length>3?[...lines.slice(0,2),lines[2].slice(0,-1)+'…']:lines;};
 const arrow=(pts:number[][])=>{const a=pts.at(-2)!,b=pts.at(-1)!,dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len;return `${b[0]},${b[1]} ${b[0]-10*ux-4*uy},${b[1]-10*uy+4*ux} ${b[0]-10*ux+4*uy},${b[1]-10*uy-4*ux}`;};
 const midpoint=(pts:number[][])=>{let lengths=pts.slice(1).map((p,i)=>Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1]));let mid=lengths.reduce((a,b)=>a+b,0)/2;for(let i=0;i<lengths.length;i++){if(mid<=lengths[i]){let f=mid/(lengths[i]||1);return [pts[i][0]+(pts[i+1][0]-pts[i][0])*f,pts[i][1]+(pts[i+1][1]-pts[i][1])*f]};mid-=lengths[i]}return pts.at(-1)!;};
 ---
 {relations.length > 0 && <div class:list={['mechanism-replay','animated-mechanism',{'mechanism-replay--compact':compact}]} data-mechanism-replay>
-  <header class="animation-heading"><div><p class="animation-eyebrow">机制动画 · 原图关系</p><strong>{title}</strong></div><span class="animation-mode"><i></i> <span data-replay-mode>进入视口自动播放</span></span></header>
-  <div class="animation-controls" data-replay-live hidden>
+  <header class="animation-heading"><div><p class="animation-eyebrow">{derived?'机制动画 · 根据本章重建':'机制动画 · 原图关系'}</p><strong>{title}</strong></div><div class="handbook-transport animation-transport" data-replay-live data-transport hidden><button type="button" data-replay-toggle aria-label="暂停讲解" title="暂停讲解">暂停</button><button type="button" data-replay-reset title="重播讲解">重播</button><button type="button" data-replay-prev aria-label="上一步" title="上一步">←</button><button type="button" data-replay-next aria-label="下一步" title="下一步">→</button><input type="range" min="0" max="1000" value="0" data-replay-seek aria-label="拖动讲解进度"/><output data-replay-progress></output></div></header>
+  <div class="animation-controls" data-replay-scenes hidden>
     <label>切换场景 <select data-replay-select aria-label="选择动画场景">{scenes.map((s,i)=><option value={i}>{s.label}</option>)}</select></label>
-    <div class="animation-buttons"><button type="button" data-replay-toggle>暂停</button><button type="button" data-replay-reset>重播</button><button type="button" data-replay-prev aria-label="上一步">←</button><button type="button" data-replay-next aria-label="下一步">→</button></div>
-    <span class="animation-count" data-replay-count></span>
+    <span class="animation-count" data-replay-count></span><span class="animation-mode"><i></i> <span data-replay-mode>进入视口自动播放</span></span>
   </div>
   <div class="animation-viewport" tabindex="0" role="region" aria-label={`${title}：机制图可横向滚动`}>
     <svg class="animation-graph" viewBox={`0 0 ${graph.width} ${graph.height}`} role="img" aria-label={title}>
@@ -35,8 +34,8 @@ const midpoint=(pts:number[][])=>{let lengths=pts.slice(1).map((p,i)=>Math.hypot
       <g data-flow-packet class="animation-packet" visibility="hidden"><g data-packet-kind="kv"><rect x="-14" y="-7" width="8" height="14" rx="1.5"/><rect x="-4" y="-7" width="8" height="14" rx="1.5"/><rect x="6" y="-7" width="8" height="14" rx="1.5"/></g><g data-packet-kind="token"><rect x="-10" y="-8" width="20" height="16" rx="3"/></g><g data-packet-kind="control"><path d="M0 -10 10 0 0 10 -10 0Z"/></g><g data-packet-kind="other"><circle r="7"/></g></g>
     </svg>
   </div>
-  <div data-replay-narration hidden class="animation-narration"><div class="animation-time"><label>讲解进度<input type="range" min="0" max="1000" value="0" data-replay-seek aria-label="拖动讲解进度"/></label><span data-replay-progress></span></div><div class="animation-story"><span class="animation-step" data-replay-step></span><div><strong data-replay-transfer></strong><p data-replay-detail></p><small data-replay-scenario></small></div></div></div>
-  <p class="animation-scope">原始节点与箭头 · 蓝色当前关系、青绿已讲解、灰色未选分支。播放速度只表示讲解节奏，不是实测时间；状态指讲解进度，不代表生产请求结果。</p>
+  <div data-replay-narration hidden class="animation-narration"><div class="animation-story"><span class="animation-step" data-replay-step></span><div><strong data-replay-transfer></strong><p data-replay-detail></p><small data-replay-scenario></small></div></div><div class="animation-reader-evidence" aria-label="当前关系证据"><div><span>起点 / 条件</span><b data-replay-from></b><small data-replay-from-note></small></div><div><span>关系 / 动作</span><b data-replay-relation></b><small data-replay-step-status></small></div><div><span>目标 / 结果</span><b data-replay-to></b><small data-replay-to-note></small></div></div></div>
+  <p class="animation-scope">{derived?'依据本章明确条件重建关系，不是原图或实测 Trace。':'原始节点与箭头'} · 蓝色当前关系、青绿已讲解、灰色未选分支。播放速度只表示讲解节奏，不是实测时间；状态指讲解进度，不代表生产请求结果。</p>
   <div hidden>{scenes.map((scene,i)=><span data-flow-scene={i} data-scene-edges={JSON.stringify(scene.edges)} data-scene-description={scene.description} />)}</div>
   <details class="mechanism-static" data-replay-static open><summary>完整原图关系与节点解释（无脚本可读）</summary><ol>{relations.map(r=><li data-relation data-source-key={r.from.id} data-target-key={r.to.id} data-from={r.from.label} data-from-detail={r.from.detail} data-to={r.to.label} data-to-detail={r.to.detail} data-label={r.label}><strong>{r.from.label} → {r.to.label}</strong>：{r.label}<span>{r.from.detail}；{r.to.detail}</span></li>)}</ol></details>
 </div>}

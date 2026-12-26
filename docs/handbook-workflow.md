@@ -23,3 +23,11 @@ python3 "$HOME/.codex/skills/yuque-handbook/scripts/handbook.py" check public/ha
 按 yuque-handbook-eval 的量表用离线桌面浏览器对正常、临界、异常、暂停、回退、重播、参数编辑、无脚本与减少动画行为做检查。测试计划在 `handbook-src/pd-handoff.steps.json`，应使用新工作目录保留原始 observations 与截图。报告注明未执行的读者盲测、真实 GPU 验证与抽样范围；不从断言通过比例推导质量分。
 
 原有 `npm test` / `npm run build` / `npm run content:verify` / `npm run library:verify` / `npm run jobs:verify` / `npm run events:verify` 均继续执行。content:verify 另外逐篇核验机制播放器和关系数，确保没有遗漏旧图或原始边。
+
+## 第二轮：统一播放控件、章节证据与独立条件
+
+- 遵循当前 yuque-handbook：`data-playback` 与 `data-transport` 的控件默认收起，悬停、键盘聚焦或触屏轻点出现。图形／读数不隐藏；控件不应造成文档跳动。业务时间尺与案例条件保持可见；3D 全屏需独立支持控制。新播放器使用 `playbackClock`；进入视口自动循环当前输入、离屏/后台暂停、手动编辑/拖动保留结果、减少动效默认静止。
+- 所有章节的结构标题保留原锚点并补无脚本可用的章内导航。`chapterEvidence()` 仅提取原文中列标题明确、无合并单元格、完整且适度大小的对照表；逐列展示是阅读顺序，不能作为运行顺序、实测或已通过证据。报告的原验证矩阵也有同一套证据回放。原图及原表必须保留，勿从标题或列顺序猜执行链。
+- `chapter-demos.ts` 是逐章核对正文后专门补充的机制图、计算示例和条件演示；原有明确图优先。对于有 AND 关系的控制/数据、多个期望终点，使用 `ChapterGate`，而不是把一条路径高亮到成功。`ChapterBudget` 的公式、单位、边界与该章的固定算例一致，不宣称 HBM 实测或硬件可部署。
+- 纯参考资料、许可、源码索引等没有可靠运行事件时不添加虚假的动画。已有源图但无可靠关系的章节，使用原图预览和正文证据。列表型频道（SOTA/岗位/活动/AIHOT）是查找与事实核验，不把列表呈现为运行时 trace。
+- 新增内容需运行 `npm test`、`npm run build`、`npm run content:verify`、`npm run library:verify` 和相关频道验证；离线 Playwright `scripts/verify-ui.mjs --all` 检查全部读者页面，`scripts/verify-handbook-round2.mjs` 抽样测试各类主动画、反例、悬停、暂停、键盘、触控、桌面与降级。独立 P/D HTML 使用当前技能 `handbook.py build/check`，再执行 eval `probe.cjs`。抽样、自动断言、截图与真人盲测的结果须分开，不能把自动检查比例当作质量分。

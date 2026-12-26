@@ -1,0 +1,40 @@
+---
+import {gateContent,type GateKind} from '../lib/chapter-gate';
+const {kind}=Astro.props as {kind:GateKind};const g=gateContent[kind];
+const names={ 'a-first':'A 先完成，随后 B','b-first':'B 先完成，随后 A','missing-b':'B 尚未到达','only-a':'仅文本，音频非期望终点','failed-b':'音频终点失败'};
+---
+<section class="chapter-gate" data-chapter-gate data-kind={kind}>
+ <header class="evidence-replay-head"><div><p class="animation-eyebrow">因果动画 · 同一请求的两项证据</p><strong>{g.title}</strong></div><div class="handbook-transport" data-transport data-gate-transport hidden><button type="button" data-gate-play>暂停</button><button type="button" data-gate-replay>重播</button><input type="range" data-gate-seek min="0" max="1000" value="0" aria-label="事件进度"/><output data-gate-progress>100%</output></div></header>
+ <p class="evidence-replay-note">教学事件序列：观察一个请求的两项条件。刻度为演示步骤，不是实际毫秒；保留正文的其它实现前提。A / B 顺序可改变时才提供对照。</p>
+ <div class="budget-inputs" data-gate-input hidden><label>切换请求 / 到达条件<select data-gate-case>{g.cases.map(k=><option value={k}>{names[k]}</option>)}</select></label><button type="button" data-gate-default>恢复默认</button><span data-gate-phase>事件 2</span></div>
+ <div class="gate-visual" data-gate-visual>
+   <div class="gate-lane" data-lane="a" data-state="arrived"><div class="gate-origin"><span>证据 A</span><b>{g.a}</b><small>{g.aDetail}</small></div><div class="gate-rail"><i></i></div><div class="gate-receipt"><b data-gate-a>已到达</b><small>请求 ID 一致</small></div></div>
+   <div class="gate-lane" data-lane="b" data-state="arrived"><div class="gate-origin"><span>证据 B</span><b>{g.b}</b><small>{g.bDetail}</small></div><div class="gate-rail"><i></i></div><div class="gate-receipt"><b data-gate-b>已到达</b><small>同一请求的条件</small></div></div>
+   <div class="gate-join" data-state="ready"><span>合并条件</span><strong data-gate-result>{g.ready}</strong><small data-gate-note>本例两项已到达；不把单个回执当作完整终态。</small></div>
+   <div class="gate-axis"><i data-gate-cursor style="left:100%"></i><span>起点</span><span>事件 1</span><span>事件 2 / 等待</span><span>读结果</span></div>
+ </div>
+ <div class="gate-logs"><h3>当前演示事件（模拟）</h3><ol data-gate-events><li>A 到达</li><li>B 到达</li><li>满足本图的完成条件</li></ol></div>
+ <p class="animation-scope">故障与终态仍以本章实现和真实请求证据为准。<a href="#chapter-text">查看源码依据与边界 ↓</a></p>
+</section>
+<script>
+import {gateState,gateContent,type GateKind,type GateCase} from '../lib/chapter-gate';import {playbackClock} from '../scripts/handbook-playback';
+document.querySelectorAll<HTMLElement>('[data-chapter-gate]').forEach(root=>{
+ const q=<T extends HTMLElement=HTMLElement>(s:string)=>root.querySelector<T>(s)!;
+ const g=gateContent[root.dataset.kind as GateKind],select=q<HTMLSelectElement>('[data-gate-case]'),seek=q<HTMLInputElement>('[data-gate-seek]');
+ let selected:GateCase='a-first',last='';
+ const put=(s:string,v:string)=>{const e=q(s);if(e.textContent!==v)e.textContent=v;};
+ const clock=playbackClock(root,q('[data-gate-visual]'),(p,playing)=>{
+  const m=gateState(selected,p),phase=p<.32?0:p<.68?1:2,key=[selected,phase,playing].join(':');
+  if(last!==key){last=key;q('[data-lane=a]').dataset.state=m.a?'arrived':'waiting';q('[data-lane=b]').dataset.state=!m.needsB?'outside':m.failed?'failed':m.b?'arrived':'waiting';put('[data-gate-a]',m.a?'已到达':'未到达');put('[data-gate-b]',!m.needsB?'不在期望集合':m.failed?'失败':m.b?'已到达':'未到达');
+  const state=m.failed?'failed':m.ready?'ready':'waiting';q('.gate-join').dataset.state=state;root.dataset.gateState=state;
+  put('[data-gate-result]',m.failed?'fail-fast：触发 abort 广播':m.ready?g.ready:g.wait);
+  put('[data-gate-note]',m.failed?'不是成功终态；实际 abort / 资源释放需要另核对。':m.ready?'当前情境的期望条件齐备。':'当前证据仍不足；不会显示已完成。');
+  const events:string[]=[];if(selected==='b-first'){if(m.b)events.push('B 已到达');if(m.a)events.push('A 已到达');}else{if(m.a)events.push('A 已到达');if(m.b)events.push('B 已到达');}if(!m.needsB)events.unshift('请求仅期望 A；B 不参与结论');if(m.failed)events.push('B 失败；触发失败分支');else if(m.ready)events.push('当前请求满足本图条件');else events.push('等待尚未齐备的证据');
+  q('[data-gate-events]').replaceChildren(...events.map(v=>{const li=document.createElement('li');li.textContent=v;return li;}));put('[data-gate-phase]','事件 '+phase);}
+  q('[data-gate-cursor]').style.left=(p*100)+'%';seek.value=String(Math.round(p*1000));put('[data-gate-progress]',Math.round(p*100)+'%');put('[data-gate-play]',playing?'暂停':'继续');
+ },8200,1500);
+ select.addEventListener('change',()=>{selected=select.value as GateCase;clock.seek(clock.position);});
+ q('[data-gate-default]').addEventListener('click',()=>{selected='a-first';select.value=selected;clock.seek(1);});
+ q('[data-gate-play]').addEventListener('click',clock.toggle);q('[data-gate-replay]').addEventListener('click',clock.replay);seek.addEventListener('input',()=>clock.seek(Number(seek.value)/1000));q('[data-gate-input]').hidden=false;q('[data-gate-transport]').hidden=false;root.dataset.ready='true';
+});
+</script>

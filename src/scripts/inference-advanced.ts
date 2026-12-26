@@ -1,7 +1,9 @@
+import {installPlaybackControls} from './handbook-playback';
 import { buildAdvancedTrace, mechanisms, type Mechanism } from "../lib/inference-advanced";
 import { OUTPUT } from "../lib/inference-demo";
 
 export function initAdvancedInferenceLab() {
+  const visual=document.querySelector<HTMLElement>("#advanced-inference");if(visual)installPlaybackControls(visual);
   const root = document.querySelector<HTMLElement>("#advanced-inference");
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "true";
@@ -62,7 +64,7 @@ export function initAdvancedInferenceLab() {
   function schedule() {
     clearTimeout(timer);
     if (!playing || !visible || document.hidden) return;
-    timer = setTimeout(() => { index = index < frames.length - 1 ? index + 1 : 0; render(); schedule(); }, (index === frames.length - 1 ? 2200 : 2100) / Number(speed.value));
+    timer = setTimeout(() => { if(reduced.matches&&index===frames.length-1){stop();render();return;} index = index < frames.length - 1 ? index + 1 : 0; render(); schedule(); }, (index === frames.length - 1 ? 2200 : 2100) / Number(speed.value));
   }
   function seek(next: number) { stop(); index = Math.max(0, Math.min(frames.length - 1, next)); render(); }
   function rebuild() { frames = buildAdvancedTrace(mode, scenario.value, prompt); seek(0); }
