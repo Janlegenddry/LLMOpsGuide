@@ -82,6 +82,8 @@ npm run content:verify
 git diff --check
 ```
 
+构建前后均执行文本编码检查（也可单独运行 `npm run encoding:verify`）。导入 HTML / SVG 时必须显式按 UTF-8 严格解码，再解析文档；不要让解析器猜测编码，也不要在解码前归一化空白。动画节点与场景名称须逐项和原 SVG 对照。检测到乱码会阻断发布。
+
 ## 5. 提交并发布
 
 ```bash
