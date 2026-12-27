@@ -1,13 +1,14 @@
 // Original teaching models: titles inspired by public HarnessWorld topics, not a reproduction of the creator's videos.
+import {richSourceNotes} from './harnessworld-rich-registry.mjs';
 const sg='https://docs.sglang.io/docs/advanced_features/hicache_design';
 const vl='https://docs.vllm.ai/en/latest/';
 const nv='https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html';
 const tm='https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/';
-const mk=(id,slug,title,question,modes,steps,answer,source)=>({id,slug,title,question,modes,steps,answer,source});
+const mk=(id,slug,title,question,modes,steps,answer,source)=>{const n=richSourceNotes[slug];return {id,slug,title,question,modes,steps:n?.steps??steps,answer:n?.answer??answer,source,sources:n?.sources??[{label:'技术参考文档',url:source}],sourceNote:n?.note??'',duration:slug==='four-optimizations'?12:Math.ceil((n?.steps??steps).length*2.6+1.8)};};
 export const scenes=[
  mk('6b306518000000000b0073ba','four-optimizations','LLM 推理的 4 种优化方法','按原图重绘：连续批处理、投机解码、前缀缓存、权重量化，在模型服务链路上分别作用于哪里？',['启用四项优化','基础路径（关闭优化）'],['输入与排队','连续批处理','投机解码','前缀缓存','权重量化'], '连续批处理复用空槽；投机解码先草稿后验证；相同前缀只计算一次；权重量化可释放模型显存占用，为 KV 留预算。编排和数值为教学示例，不代表实测收益。',sg),
  mk('6b2f19eb0000000028022285','pd-mooncake','P/D 分离：KV 究竟如何交接？','KV 数据和请求控制状态是两条链路。为什么 KV 全到仍不一定可解码？',['正常交接','控制消息延迟'],['Prefill 计算','准备目标槽位','KV 分块搬运','核对控制状态','Decode 开始'], '需要数据与调度条件均满足。此图仅为教学阶段顺序，不是具体 SGLang/Mooncake 版本的完整协议。',sg),
- mk('6b2d02350000000015027ef9','prefill-parallel','Prefill 的四类并行','看清切分的是请求、张量、层还是上下文。',['短上下文','长上下文'],['DP：分请求','TP：分张量','PP：分层','CP：分序列'], '并行可以组合；DP 需要副本、TP 有集合通信、PP 有流水气泡、CP 有跨分片注意力信息交换。具体策略依实现。',vl),
+ mk('6b2d02350000000015027ef9','prefill-parallel','Prefill 的四类并行','看清张量、数据与专家、层以及上下文这四种切分维度。',['短上下文','长上下文'],['DP：分请求','TP：分张量','PP：分层','CP：分序列'], '并行可以组合：TP 有集合通信；DEP 面向 MoE 的 Attention 数据并行与专家并行组合；PP 有流水气泡；CP 交换远端注意力信息，实际实现依架构与引擎。',vl),
  mk('6b2ba1e0000000000f033983','gpu-mechanisms','GPU 内部：从数据到计算','HBM 容量、数据移动与计算执行是三个层次。',['连续访存','分散访存'],['Host 提交','HBM 全局内存','L2 缓存','SM / Shared / L1','Warp 与寄存器','Tensor Core / CUDA Core'], '访存合并、局部性、占用率和计算类型共同影响性能。图中组件数量与比例不是实物规格。',nv),
  mk('6b260e0b000000001b029bc2','paged-radix','分页与 Radix 前缀：不是引擎二选一','内存分配和前缀复用解决不同问题；两个引擎均有相关机制。',['不同前缀','共享前缀'],['请求 A 分配','请求 B 分配','逻辑到物理映射','匹配共享前缀','计算剩余 suffix'], '同一版本、缓存策略与负载下比较，不从引擎名推断谁更省显存或算力。',sg),
  mk('6b222205000000001201e439','kv-twelve','KV Cache：12 个机制速览','存储、复用、调度与搬运不是一回事。',['未共享','共享前缀'],['缓存 K/V','分页槽位','前缀复用','Radix 树','GQA','MLA','KV 量化','滑窗','淘汰','Host offload','跨节点存储','P/D 传输'], '12 个教学机制不代表原视频的目录。GQA/MLA/滑窗取决于模型和引擎支持，淘汰不必然使物理显存下降。',sg),
