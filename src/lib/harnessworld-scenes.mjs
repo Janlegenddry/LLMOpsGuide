@@ -5,7 +5,7 @@ const nv='https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/pr
 const tm='https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/';
 const mk=(id,slug,title,question,modes,steps,answer,source)=>({id,slug,title,question,modes,steps,answer,source});
 export const scenes=[
- mk('6b306518000000000b0073ba','four-optimizations','四种优化，分别省了什么？','同一条请求，计算、显存、调度与生成轮数是不同的瓶颈。',['基础路径','启用优化'],['输入与排队','前缀复用','KV 分页','连续批处理','投机验证'], 'Prefix reuse 省重复 Prefill；分页降低碎片；连续批处理提升利用率；投机解码减少目标模型串行轮次但有 draft 成本。',sg),
+ mk('6b306518000000000b0073ba','four-optimizations','LLM 推理的 4 种优化方法','按原图重绘：连续批处理、投机解码、前缀缓存、权重量化，在模型服务链路上分别作用于哪里？',['启用四项优化','基础路径（关闭优化）'],['输入与排队','连续批处理','投机解码','前缀缓存','权重量化'], '连续批处理复用空槽；投机解码先草稿后验证；相同前缀只计算一次；权重量化可释放模型显存占用，为 KV 留预算。编排和数值为教学示例，不代表实测收益。',sg),
  mk('6b2f19eb0000000028022285','pd-mooncake','P/D 分离：KV 究竟如何交接？','KV 数据和请求控制状态是两条链路。为什么 KV 全到仍不一定可解码？',['正常交接','控制消息延迟'],['Prefill 计算','准备目标槽位','KV 分块搬运','核对控制状态','Decode 开始'], '需要数据与调度条件均满足。此图仅为教学阶段顺序，不是具体 SGLang/Mooncake 版本的完整协议。',sg),
  mk('6b2d02350000000015027ef9','prefill-parallel','Prefill 的四类并行','看清切分的是请求、张量、层还是上下文。',['短上下文','长上下文'],['DP：分请求','TP：分张量','PP：分层','CP：分序列'], '并行可以组合；DP 需要副本、TP 有集合通信、PP 有流水气泡、CP 有跨分片注意力信息交换。具体策略依实现。',vl),
  mk('6b2ba1e0000000000f033983','gpu-mechanisms','GPU 内部：从数据到计算','HBM 容量、数据移动与计算执行是三个层次。',['连续访存','分散访存'],['Host 提交','HBM 全局内存','L2 缓存','SM / Shared / L1','Warp 与寄存器','Tensor Core / CUDA Core'], '访存合并、局部性、占用率和计算类型共同影响性能。图中组件数量与比例不是实物规格。',nv),
