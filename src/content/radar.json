@@ -1,6 +1,555 @@
 [
   {
     "schemaVersion": 1,
+    "id": "qwen4-ascend-long-context-admission",
+    "kind": "analysis",
+    "title": "Qwen4-35B-A3B 在 910B：1M 规格、KV 容量、冷启动与长请求验收不是一件事",
+    "summary": "12 月 26 日两条 Ascend 社区报告把两类故障暴露出来：BF16 的 KV 门槛与 W4A8-MTP 的就绪等待。另一个 A3 配置完成一次近 256Ki token 请求，但仅生成 8 token，不能证明长文检索质量或并发 SLO。本文用四道证据门拆解如何验收。",
+    "publishedAt": "2026-12-26",
+    "reviewedAt": "2026-12-27",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend #28641：BF16 长度与 KV 容量（含 A3 评论）",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/28641",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend GitHub community",
+          "status": "attributed",
+          "note": "已核对公开 issue 原文及可见评论，数值和故障为作者报告；未独立复现。"
+        },
+        "publishedAt": "2026-12-26",
+        "accessedAt": "2026-12-27"
+      },
+      {
+        "title": "vLLM-Ascend #28632：W4A8-MTP 启动等待",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/28632",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend GitHub community",
+          "status": "attributed",
+          "note": "已核对公开 issue 原文及可见评论，数值和故障为作者报告；未独立复现。"
+        },
+        "publishedAt": "2026-12-26",
+        "accessedAt": "2026-12-27"
+      },
+      {
+        "title": "vLLM-Ascend #28758：BF16 recipe 修订提案",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28758",
+        "publishedAt": "2026-12-26",
+        "accessedAt": "2026-12-27"
+      },
+      {
+        "title": "vLLM 固定提交的 ready 等待实现",
+        "url": "https://github.com/vllm-project/vllm/blob/cd32c41/vllm/v1/engine/core_client.py",
+        "accessedAt": "2026-12-27"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "两条社区报告反映不同阶段：容量不足不能靠延长进程等待修复；启动成功也不能取代长请求语义验收。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "截至核验，#28758 是开放的 recipe 修改提案，不是已发布的新引擎能力。",
+        "sourceIndices": [
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "尚未在独立 910B 或生产网关复现。原作者两组不同配置不能直接比较容量或性能。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "实际部署的权重、量化、EP/MTP、图捕获与 KV planner 是什么？",
+      "发生超时时卡在启动哪个阶段，哪个 watchdog 先触发？",
+      "长请求是否在未截断且完整终止的情况下给出正确检索答案，并满足约定并发 SLO？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-27 检视两条公开 issue、后续评论、开放 recipe PR 和固定上游代码。所有设备数据均为社区作者自报，无本站 910B 实机、并发或生产验证。图与分类试验为原创教学。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：不要把能启动当成长上下文已交付",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一个模型允许 1M token 输入输出总预算，并不意味着任意量化、卡数、并发与缓存布局都能服务这个长度。生产交付应把容量、进程就绪、请求边界、语义与负载分开。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "原帖 BF16 配置在初始化时被 KV 规划器拒绝；另一 W4A8-MTP 配置则在等待引擎就绪时超时。问题位置不同，不能用同一条调参建议解决。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "真正可证明的运营成果是同一镜像及拓扑下，事前发现不满足容量的部署，避免把仅能启动或仅能返回 HTTP 的实例误判成可服务。这里提供验收框架，而非已取得的生产收益。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么同一个模型名能出现三种结果",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "部署预算受权重、持久状态、运行时临时缓冲、图和 KV 影响。TP 改变张量分布，MTP 的额外状态也可能占用空间。不能拿模型参数量或总 HBM 直接推断可服务的 token 数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "社区第一组是 A2 两片 910B、BF16、TP2 与 EP/MTP3，最大序列数 32；评论的 A3 两片 910B3 使用另一镜像与 CANN 9.3.0，无 EP/MTP，最大序列数 8，仅语言模型路径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "其中 W4A8-MTP 是另一条实验路径，报告含 Engram CPU offload。启动等待与运行中执行等待不应混用。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：四个阶段，各自有独立见证",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "长上下文服务要通过的四道证据门",
+              "caption": "原创验收流程示意，均为待执行的检查；箭头表示顺序，不代表任一社区配置实际通过。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "plan",
+                  "label": "容量核算",
+                  "detail": "实际 KV 余量须支持预期最大序列；模型规格不是部署容量。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "容量核算",
+                  "tone": "kv"
+                },
+                {
+                  "id": "ready",
+                  "label": "冷启动就绪",
+                  "detail": "记录加载、profiling、图捕获、warmup 和父子进程状态，身份与时间预算独立。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "冷启动就绪",
+                  "tone": "control"
+                },
+                {
+                  "id": "request",
+                  "label": "长度与终止",
+                  "detail": "核对实际 token 数、无非预期截断、完整流式结束。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "长度与终止",
+                  "tone": "communication"
+                },
+                {
+                  "id": "semantic",
+                  "label": "语义验收",
+                  "detail": "给足生成预算，校验目标答案；再测并发 SLO。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "语义验收",
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "plan",
+                  "to": "ready",
+                  "label": "容量通过才继续"
+                },
+                {
+                  "from": "ready",
+                  "to": "request",
+                  "label": "就绪后真实请求"
+                },
+                {
+                  "from": "request",
+                  "to": "semantic",
+                  "label": "终止正确才评质量"
+                }
+              ],
+              "presentation": {
+                "kind": "decision-gates",
+                "panels": [
+                  {
+                    "title": "容量核算",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "plan"
+                    ]
+                  },
+                  {
+                    "title": "冷启动就绪",
+                    "tone": "control",
+                    "nodeIds": [
+                      "ready"
+                    ]
+                  },
+                  {
+                    "title": "长度与终止",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "request"
+                    ]
+                  },
+                  {
+                    "title": "语义验收",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "semantic"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "第一道门比较初始化后真实 KV 可用容量与规划器目标。在 BF16 原帖，目标约 1,048,576，规划器需要 23.73 GiB 而仅有 13.36 GiB；差额约 10.37 GiB。估计 571392 不是压力测试结论。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "第二道门记录进程启动事件：权重开始与完成、内存 profiling、KV 创建、图捕获、预热、Ready。如果父进程等待超时，先识别当前阶段是否仍有进展。固定上游代码在显式设置等待变量时对 poll 设置 deadline；nightly 镜像是否等价仍需追踪实际版本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "第三道门以真实 tokenizer 和消息模板计数，记录请求所到 worker、实际 prompt_tokens、请求预算、每个有效输出、流关闭及 finish_reason。length 只表示达到预算，不能替代第四道语义验收。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "再以匹配到达率与输入输出分布验证 p95 TTFT、TPOT、按期有效完成比例，以及资源压力。仅一条请求不能确立吞吐和排队量。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：两条启动故障、一条近上限请求",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者报告，不同环境独立列示；数值不是本站测量",
+              "columns": [
+                "环境与路径",
+                "观察",
+                "能证明什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A2 BF16 TP2 + EP/MTP3",
+                    "1M 规划需 23.73 GiB，余 13.36 GiB；降低到 262144 后作者称能启动。",
+                    "原配置规划失败；低档启动不证明检索或并发。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A3 BF16 TP2 无 EP/MTP",
+                    "262144 档约 187s Ready，19.97 GiB KV；261618 输入和 8 输出，TTFT 27.03s，约 28s 完成，HTTP 200 / length。",
+                    "一次接收近上限输入；未输出目标答案。1M 尝试受外部任务干扰中止。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A2 W4A8-MTP",
+                    "作者遇 600s ready wait，改 4800s 后称启动。",
+                    "没有各阶段实测时间或成对实验；不可把 4800s 当推荐默认。"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "#28758",
+                    "开放 YAML 修订，拟把 BF16 目标设为 262144。",
+                    "不改变权重、内核或物理 HBM；未验证同配置 NPU 运行。"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：降长度、增启动预算和优化资源解决不同问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "缩短允许上下文降低单请求容量需求，却会限制可承接的业务载荷；要明确接口行为并向使用方说明上限。延长启动预算可能避免过早杀掉仍有进展的进程，但也可能延迟真正卡死的发现。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不要用 A3 评论与 A2 原帖的 KV 差值计算 MTP 开销：硬件、镜像、EP、图与请求容量同时不同。要定位某一消费者，只有一组因素变化才有解释力，且应保留 rank 漂移与峰值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在 READY 前不接流量；容量不足不尝试靠挤光最后的物理显存兜底。首先验证可用余量和冷启动预算，再决定是否需量化、更多卡或修改业务长度。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产诊断：每种红灯指向不同负责方",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原创排查假设，非现网故障",
+              "columns": [
+                "症状",
+                "第一证据",
+                "动作边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "容器启动后 engine 退出",
+                    "每 rank 规划需要/可用量、镜像和模型 revision",
+                    "容量不满足先降级目标或开隔离实验，不盲目延时。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "父进程 ready 超时",
+                    "加载、编译、预热阶段同一启动时间线",
+                    "先区分有进展和无进展，再讨论预算。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "HTTP 200 但任务失败",
+                    "客户端完整流、实际输入与生成、终止原因、答案",
+                    "定位网关或模型预算，不把首包成功视为完整成功。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "单请求通过但高并发慢",
+                    "匹配到达率、输入长度、并发、队列、有效完成率",
+                    "保持基线，独立评估调度与实际吞吐。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离验证：同一配置的阶梯试验",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议矩阵，尚未执行 NPU 实验",
+              "columns": [
+                "试验",
+                "唯一变化与观测",
+                "判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "容量",
+                    "固定镜像/权重/TP/EP/MTP/graph/内存参数，仅改上下文档位，保存每 rank planner。",
+                    "有足够余量且实际初始化完成，不把 planner 估计写成业务能力。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "冷启动",
+                    "固定长度，分别冷/暖 JIT 权重缓存；记录每阶段耗时、退出来源、成功/失败。",
+                    "同预算下稳定 Ready，超时分类明确。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义",
+                    "固定模板，接近目标长度的针检索，输出预算足以包含已知答案；插入截断和错答案负例。",
+                    "实际 token 不悄悄少于目标；完整流与正确答案共同满足。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "并发",
+                    "固定负载分布、到达率及运行版本，逐级增加负载。",
+                    "p95 TTFT/TPOT 和有效按期完整结果达约定 SLO，背景流量无不可接受恶化。"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把绿色状态逐层收紧",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "判断只针对已执行的阶段",
+              "columns": [
+                "判定门",
+                "需要留下什么",
+                "失败如何处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "容量",
+                    "具体镜像下各 rank 的可用/所需 KV、配置快照",
+                    "容量未通过，停止更高层验收。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "就绪",
+                    "阶段时间线、是否在约定预算 Ready",
+                    "区分 timeout 和 crash；保留环境证据。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "边界",
+                    "实际 token、输出和终止事件",
+                    "缺少完整真实请求，标未验证。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义",
+                    "预先指定的目标答案",
+                    "输出达到上限而未回答，不能通过。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务 SLO",
+                    "匹配负载的分位数和按期有效完成率",
+                    "无样本或未满足，不能扩张承诺。"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站独立简化分类器以六种合成证据测试门槛：容量失败、未 Ready、启动超预算、未真实请求、请求结束但未给出目标答案、完整单样例通过。最后一项仍不等于并发 SLO。该测试不是引擎或 NPU 验证。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：不替社区结果补齐不存在的实验",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "公开 PR 是否合入和进入实际镜像、A2 可服务的最大档位、W4A8-MTP 各启动阶段耗时、A3 同配置的 1M 干净窗口结果、语义质量以及真实负载 SLO 都未核实。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "可将四道证据门迁移到其他引擎和模型，但不能把某次 910B 内存和启动时间推广成 H20 或所有昇腾的标准值。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "ling33-hybrid-state-linker-dspark",
     "kind": "analysis",
     "title": "Ling-3.3 Flash 三池 KV：Linker 的共享粒度和投机状态验收",
@@ -129,13 +678,13 @@
           "blocks": [
             {
               "type": "callout",
-              "title": "19:20 更新：DSpark 草稿制品修复",
               "basis": "author",
               "sourceIndices": [
                 4,
                 5
               ],
-              "text": "官方在社区讨论确认旧 safetensors 损坏并替换。新 revision 75169994ab632375fed7c84011b090390ab04abc，Hub 元数据北京时间 18:45:09 更新；修复版草稿官方 MD5 06baf5f64e0cf2ad663ad62e7fe2885e、LFS SHA256 2381082eb6eac4383306cce5e212b566094504befdf6cc0510e68b8c6b1c2dbd。本站回读小文件 config/index 的 MD5 与官方发布值一致，未下载大权重或实测修复后的生成表现。"
+              "text": "官方在社区讨论确认旧 safetensors 损坏并替换。新 revision 75169994ab632375fed7c84011b090390ab04abc，Hub 元数据北京时间 18:45:09 更新；修复版草稿官方 MD5 06baf5f64e0cf2ad663ad62e7fe2885e、LFS SHA256 2381082eb6eac4383306cce5e212b566094504befdf6cc0510e68b8c6b1c2dbd。本站回读小文件 config/index 的 MD5 与官方发布值一致，未下载大权重或实测修复后的生成表现。",
+              "title": "19:20 更新：DSpark 草稿制品修复"
             },
             {
               "type": "paragraph",
