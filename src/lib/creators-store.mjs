@@ -30,6 +30,9 @@ export function validateCreators(data){
   for(const ch of c.channels){
    need(key(platforms,ch.platform)&&!seen.has(ch.platform)&&key(states,ch.state)&&str(ch.note),'channel '+c.id);
    seen.add(ch.platform);if(ch.url)url(ch.url);if(ch.evidence)url(ch.evidence);
+   need(['verified','unverified'].includes(ch.identity),'identity status '+c.id);
+   if(ch.identity==='verified')need(str(ch.accountId)&&str(ch.url),'verified identity requires stable account ID and source URL '+c.id);
+   else need(!ch.accountId,'unverified identity may not bind an account ID '+c.id);
   }
  }
  for(const r of data.records){

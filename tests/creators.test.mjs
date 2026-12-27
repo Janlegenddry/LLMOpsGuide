@@ -11,6 +11,8 @@ for(const [name,mutate] of [
  ['incorrect publication date',d=>d.records[0].date='2026-12-23'],
  ['untracked platform',d=>d.records[0].platform='xhs'],
  ['guest cannot be publisher',d=>d.records[0].guests=[d.records[0].creatorId]],
+ ['unconfirmed account incorrectly bound',d=>{d.creators[0].channels[0].identity='unverified'}],
+ ['verified without ID',d=>{delete d.creators[0].channels[0].accountId}],
  ['unknown coverage',d=>d.creators[0].channels[0].state='complete'],
  ['unapproved host',d=>d.records[0].evidenceUrl='https://example.com/'],
 ])test('reject '+name,()=>{const d=structuredClone(data);mutate(d);assert.throws(()=>validateCreators(d))});
