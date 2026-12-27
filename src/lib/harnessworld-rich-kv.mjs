@@ -121,13 +121,20 @@ function kvCompression(step,mode=0,f=0){
 }
 // 12 cards arranged in 3×4 grid; every card remains a readable complete mechanism.
 const cardSpecs=[
- ['01 K/V 缓存','Decode 读历史 K/V，再追加',P.blue,tint.blue],['02 分页槽位','逻辑页不要求物理连续',P.purple,tint.purple],['03 前缀复用','匹配的历史 token 无需重算',P.green,tint.green],
+ ['01 K/V 缓存','当前 Q 同时使用历史与当前 K/V',P.blue,tint.blue],['02 分页槽位','逻辑页不要求物理连续',P.purple,tint.purple],['03 前缀复用','匹配的历史 token 无需重算',P.green,tint.green],
  ['04 Radix 树','沿前缀路径命中共享节点',P.green,tint.green],['05 GQA','多个 Q 共享 K/V 头',P.blue,tint.blue],['06 MLA','低秩 latent + 位置 Key',P.purple,tint.purple],
  ['07 KV 量化','降低缓存元素位宽',P.orange,tint.orange],['08 滑动窗口','仅窗口内参与局部注意力',P.orange,tint.orange],['09 淘汰','可驱逐块通常引用为 0',P.gold,tint.gold],
  ['10 Host Offload','GPU 数据搬到 CPU RAM',P.purple,tint.purple],['11 跨节点存储','Worker 通过存储后端复用',P.blue,tint.blue],['12 P/D 传输','Prefill KV 搬到 Decode',P.green,tint.green]
 ];
 const cardTail=(x,y,t,c=P.muted)=>small(x+200,y+264,t,c,17);
 const cc=(x,y,w,h,v,c=blue,sz=16)=>chip(x,y,w,h,v,c[0],c[1],c[2]??P.ink,sz);
+// Full causal self-attention at token 5: newly projected K5/V5 join the
+// historical pairs in this forward pass. Color change marks retention, not eligibility.
+export function causalKVState(progress){
+ const current=5;
+ const attended=Array.from({length:current},(_,i)=>i+1);
+ return {current,attended,retained:progress>=.75,history:attended.slice(0,-1)};
+}
 function cardContent(i,x,y,p,mode,isActive){
  const shared=mode===1,active=p>=.5,complete=p>=.75;let z='';
  const movement=(x1,y1,x2,y2,c=P.green)=>isActive?move(x+x1,y+y1,x+x2,y+y2,p,c):'';
@@ -136,9 +143,15 @@ function cardContent(i,x,y,p,mode,isActive){
  const lef=(xx,yy,t,c=P.ink,fs=17)=>left(x+xx,y+yy,t,c,fs);
  const ar=(x1,y1,x2,y2,c=P.gray)=>arrow(x+x1,y+y1,x+x2,y+y2,c);
  if(i===0){
-  z+=lef(15,113,'读',P.blue)+chipAt(61,92,60,35,'Q5',orange)+ar(122,110,147,110,P.orange)+lef(151,117,'Attention',P.blue,18);
-  for(let r=0;r<2;r++){z+=lef(15,166+r*43,r?'V':'K',P.ink,17);for(let k=0;k<5;k++)z+=chipAt(47+k*65,143+r*43,58,34,(r?'V':'K')+(k+1),k<4?blue:complete?green:faint,16);}
-  z+=ar(363,118,363,143,P.green)+movement(151,110,351,110,P.orange)+cardTail(x,y,complete?'追加 K5/V5；旧 KV 不重投影':'Q5 读 K1…K4 / V1…V4',P.green);
+  const kv=causalKVState(p);
+  z+=chipAt(17,92,60,35,'Q5',orange)+ar(79,110,103,110,P.orange)+lef(107,117,'Attention Q5 → K/V 1–5',P.blue,17);
+  z+=ar(182,124,182,139,P.blue)+ar(336,124,336,139,P.orange);
+  for(let r=0;r<2;r++){
+   z+=lef(15,166+r*43,r?'V':'K',P.ink,17);
+   for(const k of kv.attended)z+='<g data-kv-attended="'+k+'" data-kv-kind="'+(r?'V':'K')+'">'+chipAt(47+(k-1)*65,143+r*43,58,34,(r?'V':'K')+k,k!==kv.current?blue:kv.retained?green:orange,16)+'</g>';
+  }
+  z+=txt(174,239,'历史缓存 1–4',P.blue,16)+txt(336,239,kv.retained?'已留存':'当前投影',kv.retained?P.green:P.orange,15);
+  z+=movement(107,110,332,110,P.orange)+cardTail(x,y,'5 对均参与；K5/V5 留存供后续',P.green);
  }else if(i===1){
   for(let k=0;k<3;k++)z+=chipAt(18+k*126,94,108,34,'逻辑L'+k,purple);
   const loc=[2,0,4];for(let k=0;k<5;k++)z+=chipAt(18+k*73,188,65,40,'p'+k,loc.includes(k)?purple:faint,17);
@@ -205,12 +218,12 @@ function kvTwelve(step,mode=0,f=0){
   z+=rect(x,y,400,286,t,c,15,isActive?4:1.7)+text(x+200,y+42,title,P.ink,25,'middle',730,true)+text(x+200,y+71,sub,P.muted,16);
   z+=cardContent(i,x,y,isActive?clamp(f):1,mode,isActive);
  }
- const current=['读历史投影并追加新 KV','页表将逻辑页翻译到离散物理位置',mode===1?'B 命中 P1/P2，仅算 B1':'B 前缀不同，重新计算全部','Radix 树沿共有 token 找到节点','按组共用 KV 头，减少 KV 头数量','用低秩 latent 和位置 Key 缓存','减少元素位宽，不保证实际显存同比下降','注意力窗口只看最近 token','引用中的块不可随意驱逐；空闲块可重用','在 CPU/GPU 之间搬运数据','跨节点后端读写缓存对象','P/D 数据与控制链路分别满足条件'];
+ const current=['Q5 使用历史与当前 5 对 KV；留存供后续','页表将逻辑页翻译到离散物理位置',mode===1?'B 命中 P1/P2，仅算 B1':'B 前缀不同，重新计算全部','Radix 树沿共有 token 找到节点','按组共用 KV 头，减少 KV 头数量','用低秩 latent 和位置 Key 缓存','减少元素位宽，不保证实际显存同比下降','注意力窗口只看最近 token','引用中的块不可随意驱逐；空闲块可重用','在 CPU/GPU 之间搬运数据','跨节点后端读写缓存对象','P/D 数据与控制链路分别满足条件'];
  return wrap('KV Cache 十二个机制教学总览',z+footer('当前阶段 '+String(s+1).padStart(2,'0')+'/12',current[s]));
 }
 export const renderers={'paged-radix':pagedRadix,'kv-twelve':kvTwelve,'kv-compression':kvCompression};
 export const sourceNotes={
  'paged-radix':{sources:[{label:'vLLM 自动前缀缓存设计（页表、块哈希、引用计数）',url:'https://docs.vllm.ai/en/latest/design/prefix_caching/'},{label:'SGLang HiCache 与 Radix Tree',url:'https://docs.sglang.io/docs/advanced_features/hicache_design'}],note:'按已核验选题独立重绘；具体页号、页大小与 token 数是教学算例，不是原视频画面或生产测量。两个引擎均可结合分页与前缀复用。'},
- 'kv-twelve':{sources:[{label:'vLLM 自动前缀缓存与块管理',url:'https://docs.vllm.ai/en/latest/design/prefix_caching/'},{label:'SGLang HiCache 设计与分层存储',url:'https://docs.sglang.io/docs/advanced_features/hicache_design'},{label:'DeepSeek-V2 官方 MLA 介绍',url:'https://github.com/deepseek-ai/DeepSeek-V2/blob/main/README.md'},{label:'vLLM 量化 KV Cache',url:'https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/'},{label:'GQA 原论文',url:'https://arxiv.org/abs/2305.13245'}],note:'原帖注明参考 Avi Chawla / DailyDoseofDS；尚未核对原作者12项逐帧目录。此图为基于原帖选题并独立核验官方资料后制作的12个不同机制总览，不等同于原视频。'},
+ 'kv-twelve':{sources:[{label:'Hugging Face Transformers 因果注意力与 KV Cache',url:'https://huggingface.co/docs/transformers/en/cache_explanation#attention-matrices'},{label:'vLLM 自动前缀缓存与块管理',url:'https://docs.vllm.ai/en/latest/design/prefix_caching/'},{label:'SGLang HiCache 设计与分层存储',url:'https://docs.sglang.io/docs/advanced_features/hicache_design'},{label:'DeepSeek-V2 官方 MLA 介绍',url:'https://github.com/deepseek-ai/DeepSeek-V2/blob/main/README.md'},{label:'vLLM 量化 KV Cache',url:'https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/'},{label:'GQA 原论文',url:'https://arxiv.org/abs/2305.13245'}],note:'原帖注明参考 Avi Chawla / DailyDoseofDS；尚未核对原作者12项逐帧目录。此图为基于原帖选题并独立核验官方资料后制作的12个不同机制总览，不等同于原视频。'},
  'kv-compression':{sources:[{label:'vLLM KV Cache 位宽与校准',url:'https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/'},{label:'vLLM 块管理与空闲队列',url:'https://docs.vllm.ai/en/latest/design/prefix_caching/'},{label:'PyTorch CUDA 内存管理与 caching allocator',url:'https://docs.pytorch.org/docs/stable/notes/cuda.html#cuda-memory-management'},{label:'PyTorch 设备显存与 allocator 的观测差异',url:'https://docs.pytorch.org/docs/stable/torch_cuda_memory.html'}],note:'16/12/6/32单位为独立教学算例；按需重新分配分支特意假定旧 buffer 与 allocator 预留都已真正释放。逻辑有效数据、池已分配与设备报告是不同口径。'}
 };

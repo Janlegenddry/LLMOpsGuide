@@ -28,3 +28,23 @@ test('all 13 rebuilt topics have distinct rich renderers, explicit sources and p
  assert.deepEqual(scenes.find(s=>s.slug==='prefill-parallel').steps.map(x=>x.split('：')[0]),['TP','DEP','PP','CP']);
  assert.equal(scenes.find(s=>s.slug==='gpu-mechanisms').steps.length,12);
 });
+
+import {causalKVState} from '../src/lib/harnessworld-rich-kv.mjs';
+test('Q5 always attends to four cached pairs and the current pair; never future K/V',()=>{
+ const values=[0,0,0,0,5,100];
+ const output=positions=>positions.reduce((sum,pos)=>sum+values[pos-1],0)/positions.length;
+ assert.equal(output([1,2,3,4]),0); // omitted self: wrong
+ assert.equal(output([1,2,3,4,5,6]),17.5); // future leak: wrong
+ for(const mode of [0,1])for(const progress of [0,.25,.5,.74,.75,.99,1]){
+  const kv=causalKVState(progress);assert.deepEqual(kv.attended,[1,2,3,4,5]);
+  assert.equal(output(kv.attended),1); // equal scores: current token changes the result
+  assert.equal(kv.retained,progress>=.75);
+  const svg=renderScene('kv-twelve',0,mode,progress);
+  for(const kind of ['K','V']){
+   const positions=[...svg.matchAll(new RegExp('data-kv-attended="(\\d+)" data-kv-kind="'+kind+'"','g'))].map(m=>Number(m[1]));
+   assert.deepEqual(positions,kv.attended);
+  }
+  assert.match(svg,/5 对均参与/);
+  assert.match(svg,kv.retained?/已留存/:/当前投影/);
+ }
+});
