@@ -1,0 +1,114 @@
+---
+import {getHomeUpdates,updateCategories,beijingDay} from '../lib/home-updates.mjs';
+import {withBase} from '../paths';
+const feed=getHomeUpdates();
+const dates=Array.from({length:7},(_,i)=>beijingDay(new Date(Date.parse(feed.today+'T12:00:00+08:00')-i*86400000)));
+const categoryMap=new Map(updateCategories.map(([id,label])=>[id,label]));
+const time=(at:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(at));
+const stamp=feed.today+' '+time(feed.generatedAt);
+const todayRows=feed.records.filter(r=>r.day===feed.today);
+---
+<section class="daily-desk" id="today" aria-labelledby="daily-title" data-daily-desk data-build-day={feed.today} data-build-at={stamp}>
+  <header class="daily-head">
+    <div class="daily-heading">
+      <div class="daily-eyebrow"><span class="daily-pulse" aria-hidden="true"></span> GUANZHI LIBRARY <span>/</span> 每日阅读入口</div>
+      <h2 id="daily-title">今日更新 <span class="daily-date" data-day-label>{feed.today}</span></h2>
+      <p>按本站实际收录或实质修订日期聚合，原始发布日期较早的补录也会显示。</p>
+    </div>
+    <div class="daily-countbox"><div><strong data-new-count>{todayRows.filter(r=>r.change==='new').length}</strong><span>新增</span></div><div><strong data-edit-count>{todayRows.filter(r=>r.change==='updated').length}</strong><span>更新</span></div></div>
+  </header>
+  <div class="daily-toolbar" data-day-toolbar hidden>
+    <div class="daily-days" role="group" aria-label="按日期查看">
+      {dates.map((day,i)=><button type="button" data-day={day} aria-pressed={i===0?'true':'false'}><span data-day-text>{i===0?'今天':i===1?'昨天':day.slice(5)}</span><b>{feed.records.filter(r=>r.day===day).length}</b></button>)}
+    </div>
+    <a href={withBase('/api/home-updates.json')}>更新记录 JSON ↗</a>
+  </div>
+  <div class="daily-filters" data-filter-toolbar hidden aria-label="按栏目筛选">
+    <button type="button" data-cat="all" aria-pressed="true">全部 <b data-cat-count>{todayRows.length}</b></button>
+    {updateCategories.map(([id,label])=><button type="button" data-cat={id} aria-pressed="false">{label} <b data-cat-count>{todayRows.filter(r=>r.category===id).length}</b></button>)}
+  </div>
+  <p class="daily-note" role="status" aria-live="polite" data-daily-status>北京时间 · 最近网站构建 {stamp}。{feed.coverageComplete?'近 7 天内容提交记录。':'历史深度不足，较早记录可能不完整。'}仅核验时间刷新不算新增。</p>
+  {dates.map(day=>{
+    const records=feed.records.filter(r=>r.day===day);
+    return <section class="daily-panel" data-panel={day}>
+      <h2 class="daily-fallback-label">{day} · {records.length} 条</h2>
+      <ol class="daily-list">
+        {records.map(r=><li class="daily-row" data-update-row data-category={r.category} data-change={r.change}>
+          <div class="daily-row-meta"><time datetime={r.at}>{time(r.at)}</time><span class="daily-badge" data-tone={r.category}>{categoryMap.get(r.category)}</span><span class="daily-change" data-kind={r.change}>{r.change==='updated'?'更新':r.sourceDate&&r.sourceDate<r.day?'补录':'新增'}</span></div>
+          <div class="daily-row-main"><a href={withBase(r.href)}>{r.title} <span aria-hidden="true">↗</span></a>{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':'原始日期'} {r.sourceDate}</small>}</div>
+        </li>)}
+      </ol>
+      <p class="daily-empty" data-empty hidden={records.length>0}>{records.length?'该栏目当天暂无更新。':'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。'}</p>
+    </section>;
+  })}
+  <p class="daily-empty" data-stale-day hidden>今天尚无已上线的更新记录。可查看最近一次发布日或其他日期。</p>
+  <footer class="daily-footer"><span>无需逐个进栏目找新增 · 各条可直接打开原栏目详情</span><a href="#library-explore">探索完整图书馆 ↓</a></footer>
+</section>
+<script>
+const desk=document.querySelector<HTMLElement>('[data-daily-desk]');
+if(desk){
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const buttons=[...desk.querySelectorAll<HTMLButtonElement>('[data-day]')],filters=[...desk.querySelectorAll<HTMLButtonElement>('[data-cat]')],panels=[...desk.querySelectorAll<HTMLElement>('[data-panel]')];
+ const buildDay=desk.dataset.buildDay!;
+ let day=today,cat='all';
+ if(today>buildDay){
+  const b=document.createElement('button');b.type='button';b.dataset.day=today;b.setAttribute('aria-pressed','true');b.innerHTML='<span data-day-text>今天</span><b>0</b>';
+  desk.querySelector('.daily-days')!.prepend(b);buttons.unshift(b);
+ }else if(!panels.some(p=>p.dataset.panel===today)){day=buildDay;}
+ for (const b of buttons){
+  const d=b.dataset.day!; const yesterday=new Date(Date.parse(today+'T12:00:00+08:00')-86400000).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'});
+  b.querySelector('[data-day-text]')!.textContent=d===today?'今天':d===yesterday?'昨天':d.slice(5);
+  b.addEventListener('click',()=>{day=d;cat='all';render()});
+ }
+ for(const b of filters)b.addEventListener('click',()=>{cat=b.dataset.cat!;render()});
+ function render(){
+  const panel=panels.find(p=>p.dataset.panel===day);
+  const rows=panel?[...panel.querySelectorAll<HTMLElement>('[data-update-row]')]:[];
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.day===day)));
+  filters.forEach(b=>{const key=b.dataset.cat;b.setAttribute('aria-pressed',String(key===cat));b.querySelector('[data-cat-count]')!.textContent=String(rows.filter(r=>key==='all'||r.dataset.category===key).length)});
+  panels.forEach(p=>{p.hidden=p!==panel});
+  let count=0;
+  rows.forEach(r=>{r.hidden=cat!=='all'&&r.dataset.category!==cat;if(!r.hidden)count++});
+  if(panel){
+   const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?'该栏目当天暂无更新。':'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
+  }
+  desk.querySelector<HTMLElement>('[data-stale-day]')!.hidden=Boolean(panel);
+  desk.querySelector('[data-day-label]')!.textContent=day;
+  desk.querySelector('[data-new-count]')!.textContent=String(rows.filter(r=>r.dataset.change==='new').length);
+  desk.querySelector('[data-edit-count]')!.textContent=String(rows.filter(r=>r.dataset.change==='updated').length);
+  const status=desk.querySelector('[data-daily-status]')!;
+  const prior=status.textContent||'';const coverage=prior.includes('历史深度不足')?'历史深度不足，较早记录可能不完整。':'近 7 天内容提交记录。';
+  status.textContent=day+' · '+count+' 条'+(cat==='all'?'':'（当前栏目）')+' · 最近网站构建 '+desk.dataset.buildAt+'（北京时间）。'+coverage+'仅核验时间刷新不算新增。';
+ }
+ desk.dataset.ready='true';desk.querySelector<HTMLElement>('[data-day-toolbar]')!.hidden=false;desk.querySelector<HTMLElement>('[data-filter-toolbar]')!.hidden=false;render();
+}
+</script>
+<style>
+.daily-desk{margin:0 0 1.3rem;padding:clamp(.85rem,2.4vw,1.55rem);border:1px solid var(--hub-line);border-top:4px solid var(--hub-brand);border-radius:15px;background:linear-gradient(155deg,var(--hub-brand-soft),var(--color-surface) 38%);box-shadow:0 12px 35px rgba(25,55,61,.08);scroll-margin-top:5rem;min-width:0}
+.daily-head{display:flex;gap:.9rem;justify-content:space-between;align-items:center;flex-wrap:wrap}.daily-heading{min-width:0;flex:1}
+.daily-eyebrow{display:flex;gap:.35rem;align-items:center;font-size:.69rem;letter-spacing:.06em;font-weight:700;color:var(--hub-brand)}
+.daily-pulse{width:.55rem;height:.55rem;border-radius:50%;background:var(--hub-brand);box-shadow:0 0 0 4px var(--hub-brand-soft)}
+.daily-heading h2{font:700 clamp(1.65rem,3vw,2.35rem)/1.2 var(--font-body);letter-spacing:-.035em;margin:.45rem 0;color:var(--hub-text)}
+.daily-date{display:inline-block;vertical-align:middle;font:500 .8rem/1.4 var(--font-mono);padding:.24rem .45rem;border:1px solid var(--hub-line);border-radius:6px;color:var(--hub-brand);letter-spacing:0;white-space:nowrap}
+.daily-heading p,.daily-note{font-size:.79rem;line-height:1.55;color:var(--hub-quiet);margin:.3rem 0}
+.daily-countbox{display:flex;gap:.8rem;flex:none}.daily-countbox>div{display:grid;gap:.15rem;text-align:center;min-width:4.25rem;padding:.55rem .65rem;background:var(--color-surface);border:1px solid var(--hub-line);border-radius:10px}
+.daily-countbox strong{font:700 1.65rem/1 var(--font-mono);color:var(--hub-brand)}.daily-countbox span{font-size:.7rem;color:var(--hub-quiet)}
+.daily-toolbar{display:flex;gap:.7rem;align-items:center;justify-content:space-between;margin-top:1rem;flex-wrap:wrap}.daily-toolbar>a,.daily-footer>a{font-size:.72rem;color:var(--hub-brand);white-space:nowrap;text-decoration:none}
+.daily-days,.daily-filters{display:flex;flex-wrap:wrap;gap:.35rem;min-width:0}.daily-filters{margin:.65rem 0}
+.daily-days button,.daily-filters button{display:inline-flex;gap:.4rem;align-items:center;border:1px solid var(--hub-line);background:var(--color-surface);color:var(--hub-text);border-radius:7px;padding:.4rem .6rem;cursor:pointer;font:inherit;font-size:.73rem;line-height:1.35}
+.daily-days button{min-height:2.15rem}.daily-days b,.daily-filters b{font:500 .72rem var(--font-mono);color:var(--hub-quiet)}
+.daily-days button[aria-pressed=true],.daily-filters button[aria-pressed=true]{background:var(--hub-brand);border-color:var(--hub-brand);color:var(--color-surface);font-weight:700}.daily-days button[aria-pressed=true] b,.daily-filters button[aria-pressed=true] b{color:inherit}
+:global([data-theme=dark]) .daily-days button[aria-pressed=true],:global([data-theme=dark]) .daily-filters button[aria-pressed=true]{color:#13323d}
+.daily-list{list-style:none;margin:.7rem 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.daily-row{min-width:0;display:flex;flex-direction:column;gap:.35rem;border:1px solid var(--hub-line);border-radius:8px;padding:.65rem .75rem;background:var(--color-surface)}
+.daily-row-meta{display:flex;align-items:center;flex-wrap:wrap;gap:.38rem;font-size:.7rem;color:var(--hub-quiet)}
+.daily-row-meta time{font-family:var(--font-mono)}.daily-badge{border-radius:4px;background:var(--hub-brand-soft);color:var(--hub-brand);padding:.18rem .35rem;font-weight:650}
+.daily-change{padding:.13rem .35rem;border:1px solid var(--hub-line);border-radius:4px;font-weight:650;color:var(--hub-quiet)}
+.daily-change[data-kind=new]{color:var(--hub-brand);border-color:var(--hub-brand)}
+.daily-row-main{display:flex;flex-direction:column;gap:.24rem;min-width:0}.daily-row-main a{font-size:.88rem;font-weight:650;line-height:1.45;text-decoration:none;color:var(--hub-text);overflow-wrap:anywhere}.daily-row-main a:hover{color:var(--hub-brand);text-decoration:underline}.daily-row-main a span{color:var(--hub-brand)}.daily-row-main small{font-size:.68rem;color:var(--hub-quiet)}
+.daily-empty{font-size:.82rem;margin:.8rem 0;padding:1rem;background:var(--hub-light);border:1px dashed var(--hub-line);border-radius:8px;color:var(--hub-quiet)}
+.daily-footer{display:flex;justify-content:space-between;gap:.45rem;flex-wrap:wrap;padding-top:.65rem;border-top:1px solid var(--hub-line);margin-top:.7rem;color:var(--hub-quiet);font-size:.72rem}
+.daily-fallback-label{font-size:.9rem;color:var(--hub-text)}[data-ready=true] .daily-fallback-label{display:none}
+.daily-desk [hidden]{display:none!important}
+@media(max-width:700px){.daily-desk{border-radius:11px}.daily-countbox{gap:.4rem}.daily-countbox>div{min-width:3rem;padding:.4rem}.daily-countbox strong{font-size:1.3rem}.daily-heading{min-width:100%}.daily-list{grid-template-columns:1fr}.daily-days button,.daily-filters button{min-height:2.3rem}.daily-toolbar>a{display:none}.daily-note{font-size:.72rem}}
+</style>
