@@ -1,6 +1,714 @@
 [
   {
     "schemaVersion": 1,
+    "id": "sglang-pd-decode-head-of-line-reserve",
+    "kind": "analysis",
+    "title": "P/D Decode 空 KV 池为何也卡住？固定预留与队首饥饿",
+    "summary": "12月27日社区报告显示，SGLang v1.0.1 在一个 L4、Mooncake TCP、8192-token Decode 池中，7800-token 输入未能入场并阻塞后续短请求约298秒。源码把入口可容纳的输出额度与调度固定预留再次叠加，后者不满足时停止扫描队列。本文区分确定不可行和暂时资源不足，用匹配负控验收隔离与恢复；作者修复不是正式发布，也没有本站 GPU 实测。",
+    "publishedAt": "2026-12-27",
+    "reviewedAt": "2026-12-28",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "社区 #62240：长请求队首阻塞与 L4 对照",
+        "url": "https://github.com/sgl-project/sglang/issues/62240",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub community",
+          "status": "attributed",
+          "note": "已阅读作者公开 issue 原文。实验数字是作者所报，并非本站复现。"
+        },
+        "publishedAt": "2026-12-27",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "SGLang v1.0.1 Decode 预算与 FIFO 准入",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/disaggregation/decode.py",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "SGLang v1.0.1 入口输出额度计算",
+        "url": "https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/scheduler.py",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "主干固定 91077d1 DecodePreallocator",
+        "url": "https://github.com/sgl-project/sglang/blob/91077d1/python/sglang/srt/mem_cache/decode_prealloc.py",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "上游 #58585：PD 模式禁止自动截断",
+        "url": "https://github.com/sgl-project/sglang/pull/58585",
+        "accessedAt": "2026-12-28"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "v1.0.1 入口会结合上下文及 allocator 的内存上限裁剪输出额度；Decode 预算独立使用固定预留，准入失败分支退出本次队列扫描。固定主干提交仍保留类似的固定预留表达式。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "近容量长请求可能在空池仍不可能满足准入条件，且因扫描中止使本可容纳的短请求被连带等待；故障判定需要真实预算、队首及阶段时间证据。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者修改后的 L4 结果尚未被本站复现；主干整机影响、版本合入及 H20/NPU/真实 P-D 池行为待验。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "入口获得的实际输入长度、有效输出额度和 Decode 分配需求分别是多少？",
+      "空闲池仍无法满足队首需求，还是存在在途/窗口/回收状态资源占用？",
+      "长请求失败时，短请求是否独立按期终止且资源回归？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-28 核对 #62240、v1.0.1 的 scheduler.py / decode.py、固定主干 91077d1 的预算表达式、已合入的相邻 PR #58585。作者实验为 L4 单卡运行两个 P/D 进程及 TCP；本次仅阅读源码并运行独立简化算术与 FIFO fixture，没有下载权重、运行 GPU、连接生产或更改参数。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：空闲容量不等于队首能入场",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本例真正的稳定性问题不是一个长输入被拒绝，而是它即使在空闲时仍不能进入下一阶段，却继续占着队首，正常短请求也进不去。若入口允许但下游预算永远无法满足，就不应把延长超时当作恢复。先证明长请求是否可服务，再证明它的等待不会扩散到其他请求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "社区报告中，8192-token 池的 7800-token 长请求最终收到 504（300秒）；其后的十个短请求近298秒没有完成。作者自己的修改对照中长请求约1.1秒完成，短请求在0.3秒内完成。数字仅对应原帖实验。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "空池仍失败＝候选不具备结构性准入能力；当前余量不足但空池可容纳＝暂时等待。两者需要不同处理；不要直接把所有“当前不够”请求丢掉。",
+              "title": "生产上首先要区分什么"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么入口通过仍可能在 D 池等待",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "P/D 分离时，Prefill 计算提示词，Decode 在接收或复用 KV 前先决定能否为本次接收以及后续生成安排资源。请求被网关接受、P 进程 Ready 与 D 端实际获得可用 KV 槽位并不是同一个事件。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者使用 Qwen3-0.6B、一个 NVIDIA L4、镜像 v1.0.1，在同一 GPU 启动 Prefill、Decode 两进程，采用 Mooncake TCP；D 的总 token 上限配置为8192。每次长请求后跟十个100输入、20输出的短请求；长请求复现给16个输出 token。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这是调度逻辑证据，而不是 RDMA、通信故障或 HBM 性能证据；换成跨机、TP、MHA/MLA、窗口缓存或多个引擎版本，分配语义和等待界限仍应重新观察。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：两次计算的准入边界不一致",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2
+              ],
+              "text": "入口的 init_req_max_new_tokens 将请求输出额度与上下文剩余取较小值，再调用 allocator.max_new_tokens_for_memory 处理缓存预算，最终写回有效 max_new_tokens；不能满足内存预算时可标记 abort。P 侧需交接时有独立的首 token 约束，不能与 D 侧额度混算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1
+              ],
+              "text": "v1.0.1 的 _required_admission_tokens 取两项最大值：分配 token 加固定 decode reserve，以及预分配填充长度减已在 GPU 上前缀，加截顶后的 max_new_tokens，再扣可撤回 token。分页时实际 allocated_tokens 可能按页对齐，不等于原始输入。move_preallocated 使用计算后的容量走 _prealloc_reservation_fits；无法满足时若有 prefix lock 先解锁，再 break，而不是继续后面的候选。"
+            },
+            {
+              "type": "diagram",
+              "title": "同一 FIFO 队列：固定 reserve 导致队首阻塞",
+              "caption": "原创教学示意，单一全注意力池、无命中无在途、页粒度1；数字为算术，不是引擎实测。实线为原逻辑控制，修订是作者建议的教学推演。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "input",
+                  "label": "长7800·短100",
+                  "detail": "入场顺序：长请求输出16，短请求输出20。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "intake",
+                  "label": "7816≤8192",
+                  "detail": "有效长请求输出16；单池简单总长符合空池。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "pool",
+                  "label": "空 D 池 8192",
+                  "detail": "无 GPU 前缀命中、无其他占用，教学预算。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "old",
+                  "label": "预留后8312",
+                  "detail": "max(7800+512,7800+16)=8312，超出池。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "stop",
+                  "label": "FIFO break",
+                  "detail": "预算门失败停止本轮扫描；短请求也未检查。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "next",
+                  "label": "后方短请求等待",
+                  "detail": "短请求独立需求≤8192却被前面的不可行项遮挡。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bound",
+                  "label": "候选：7816",
+                  "detail": "只从本请求剩余写入量约束固定预留，并保留第二项。",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "check",
+                  "label": "仍需真实预算验收",
+                  "detail": "页/窗口/在途等账本必须独立通过；不能直接绕过门。",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "result",
+                  "label": "首个短请求可推进",
+                  "detail": "仅本教学例中长短合计需求不超池；真实运行未证。",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "input",
+                  "to": "intake",
+                  "label": "入口"
+                },
+                {
+                  "from": "intake",
+                  "to": "old",
+                  "label": "旧路径"
+                },
+                {
+                  "from": "pool",
+                  "to": "intake",
+                  "label": "提供空池容量"
+                },
+                {
+                  "from": "old",
+                  "to": "stop",
+                  "label": "8312>8192"
+                },
+                {
+                  "from": "stop",
+                  "to": "next",
+                  "label": "停止扫描"
+                },
+                {
+                  "from": "intake",
+                  "to": "bound",
+                  "label": "拟议上界"
+                },
+                {
+                  "from": "bound",
+                  "to": "check",
+                  "label": "7816≤8192"
+                },
+                {
+                  "from": "check",
+                  "to": "result",
+                  "label": "通过才推进"
+                }
+              ]
+            },
+            {
+              "type": "bars",
+              "title": "教学例：空池容量与两种准入预算",
+              "caption": "仅展示单池算术条件，并非显存占用或 GPU 测量。空池容量8192；固定预留路径需求8312，拟议上界路径7816；后者仍须核对所有真实预算条件。",
+              "unit": "token",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "series": [
+                {
+                  "label": "空池容量",
+                  "segments": [
+                    {
+                      "label": "容量",
+                      "value": 8192
+                    }
+                  ]
+                },
+                {
+                  "label": "固定预留",
+                  "segments": [
+                    {
+                      "label": "预算需求",
+                      "value": 8312
+                    }
+                  ]
+                },
+                {
+                  "label": "拟议上界",
+                  "segments": [
+                    {
+                      "label": "预算需求",
+                      "value": 7816
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者提出把固定 reserve 限制在请求未写入的输出 token 数以内。对新请求尚未生成输出的教学情况，这相当于 min(512,16)=16。需要保持对整段未来输出的第二项估算和分页、窗口、状态容量等其他约束；不能把 cap 解释为移除安全门。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：哪些成功是事实，哪些仍是作者结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者报告、固定源码、相邻改动必须分开",
+              "columns": [
+                "证据",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#62240 · 仅短请求",
+                    "10个短请求均在0.6秒内完成",
+                    "L4、作者实验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62240 · 7600 输入",
+                    "长请求约1.4秒；短请求10/10 ≤0.3秒",
+                    "作者同组对照"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62240 · 7800 输入",
+                    "长请求300秒后504；后方约298秒无短请求完成",
+                    "作者实验；并非所有 L4 或生产默认"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62240 · 作者改动",
+                    "7800 长请求约1.1秒；短请求10/10 ≤0.3秒",
+                    "候选修订，无本站复现"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.0.1 decode.py L688–698、L1938–1977",
+                    "固定 reserve 公式，预算拒绝后 break",
+                    "固定版本源码；不证明其他路径同条件"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "91077d1 decode_prealloc.py",
+                    "重构后 _admission_tokens 仍含 allocated + self.reserve",
+                    "只有源码读证；主干真实发请求待验"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "#58585",
+                    "12月16日合入，PD 参数拒绝自动截断",
+                    "相邻输入边界改动，并非 reserve 修复或本次稳定版回归证明"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "作者在 v1.0.1 做 GPU 对照，并指出固定主干中仍有表达式；截至巡检，原 issue 页面未显示关联 PR。不能写成主干或正式版已经修复。",
+              "title": "版本边界"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：不是简单地减 reserve 或跳过长请求",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "预留本身不是错误。D 端不仅要装下当前输入，还必须考虑多个请求同时生成、在途接收受限、可撤回性、窗口及状态空间。若将统一预留随意变小，可能提高表面准入数，却使运行中的请求遭遇 OOM、retract 或更差 TPOT。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "保守策略可能让较长请求等待，允许跳过队首可以改善短请求延迟但可能使长请求饥饿。更有针对性的方案是识别永不可能满足的条件，再对暂时不满足的请求保留公平、有限等待及明确取消机制。对离线候选才比较公平策略，并沿相同流量检查长短两个群体。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "自动截断也不能当通用解法：上游另有 #58585 针对 P/D 模式拒绝此配置。即使可截断，请求语义、有效输入及输出上限会改变，不能只用短请求恢复就宣称原长请求成功。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产诊断：从请求时间线找准等待段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "发生 TTFT 尾延迟时优先取同一 trace 的入口有效 token、P 的开始/结束、D 队首进入预分配和预算拒绝、接收开始、首个可用内容、终止时刻。P 结束后没有 D 入场，并不自动意味着 Mooncake 网络慢；若尚未提交接收，网络没有对应本次传输的机会。"
+            },
+            {
+              "type": "table",
+              "caption": "诊断分流：必须有同请求与资源快照见证",
+              "columns": [
+                "现象",
+                "待验证假设",
+                "关键证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Ready，但 D 池很空且没有任何短流完成",
+                    "队首预算不可能满足",
+                    "同次快照：队首 allocated / 有效生成上限 / reserve / 可用预算；扫描停止位置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D 预算不足时有大量在途/锁定页面",
+                    "暂时性容量紧张或退役未完成",
+                    "在途接收、窗口池、prefix lock、完成/撤回量与预算回升时间"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "已成功分配 D 槽但接收未完成",
+                    "KV 传输或控制面等待",
+                    "本次 receive/ACK状态、传输字节、错误和回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "短请求收到首包但随后失败",
+                    "重试、取消或流式终止异常",
+                    "同一客户端时钟下完整输出、finish_reason、错误、逻辑请求ID"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "运维先保留故障当时镜像 digest、实际缓存配置和路由，隔离复盘或已授权灰度中验证候选；不是直接重启、调小保留、提升超时或改全量路由。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：先用反例验证逻辑，再匹配负载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站独立在 CPU 上执行了简化算术与 FIFO fixture。假定页粒度1、无命中和在途、无额外池、clip 不限制所列额度、无可撤回 token，old=max(P+512,P+B)，candidate=max(P+min(512,B),P+B)。队列扫描到首次不满足即停止。此代码不是 SGLang 实现，不读取 GPU。"
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "def required(p, b, fixed=True):\n    reserve = 512 if fixed else min(512, b)\n    return max(p + reserve, p + b)\n\nassert required(7600,16) == 8112\nassert required(7800,16) == 8312\nassert required(7800,16,False) == 7816\nassert required(8190,16,False) == 8206\nassert required(7000,1000,False) == 8000",
+              "language": "python"
+            },
+            {
+              "type": "table",
+              "caption": "已执行教学负控；其余均为计划",
+              "columns": [
+                "对照",
+                "固定规则 / 候选",
+                "预期或实际"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "8192 空池；7800/16 后跟100/20",
+                    "8312 拒绝，队列空 / 7816+120≤8192",
+                    "已执行简化 fixture：旧无 pick，候选长短均 pick"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "8190/16，空池8192",
+                    "候选8206＞8192",
+                    "已执行：仍须拒绝；不能绕过真实超限"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "7800/16，当前只有7000额度",
+                    "候选7816＞7000",
+                    "已执行：暂时不足仍等待，不能误报结构性超限"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "7000/1000",
+                    "候选需求8000",
+                    "已执行：第二项仍约束较大生成预算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "无长请求、边界以下、边界附近、真正超限",
+                    "相同镜像/权重/页大小、P-D 拓扑、分配池、到达计划、输入输出、采样以及到期",
+                    "待执行：长和短两种 cohort 单独报完整成功，旧与候选交替多轮"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "错误取消、重试、重新放量；多 rank/不同窗口",
+                    "空池、占用池、已命中前缀独立重复",
+                    "待执行：确定有效准入边界、终态回收及无额外失败；主干和 H20/NPU 单独 lane"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：将失败限制在一个请求而非全队列",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议预先定义并记录，不伪造生产阈值",
+              "columns": [
+                "指标",
+                "分母与观察口径",
+                "判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "空池结构性准入",
+                    "固定模型与拓扑下，实际适配页/窗口和状态的可分配预算",
+                    "有效输入输出能满足者可推进，不能满足者明确拒绝或约定处理；禁止依赖约5分钟等待证明不可行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "短请求完成隔离",
+                    "同到达计划混合短请求；分母为计划逻辑请求，重试只计一次",
+                    "按期完整且语义有效与合法终止；对照短流 SLO 不回退，缺覆盖判待验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "长请求公平与语义",
+                    "同输入（含实际 token 数）及输出 cap；比较各 cohort",
+                    "不是截断、牺牲长请求或延后到观测窗外换取短流成绩"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源闭环",
+                    "同 request/room ID 与 D 预算、KV 页、锁定、接收事件；结束后排空",
+                    "取消/失败最终释放且无悬挂；重复试验预算不单调下降"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务代价",
+                    "同 offered rate、上下文/输出比例下 TTFT/TPOT、完成 goodput、错误、retract 和 card-hours",
+                    "不单独比较某个 p95 或容量估算；需同时满足服务与稳定性门"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "只有短流变快，却使长流被截断、异常终止或饥饿，仍不是完成复现修复。候选必须在同等工作量的可比试验中同时有正确性与隔离证据。",
+              "title": "拒绝“看起来好了”"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待核实：不要把作者补丁升格成正式修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "尚无本站 H20、NPU 或生产服务数据。需要核对实际镜像中对应源码及完整调度路径，作者候选最终 PR、评审、合入提交和包含该修复的标签；固定主干只查了预算表达式。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "作者的 300 秒对应其实验原路径，不代表所有超时配置；先在测试服务标定客户端、网关与调度阶段截止时间。真实页粒度、prefix 复用、PP 共识、SWA/HiCache 以及状态池均可能改变可用预算，不能用教学 7816 直接给生产配置限值。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "qwen4-ascend-long-context-admission",
     "kind": "analysis",
     "title": "Qwen4-35B-A3B 在 910B：1M 规格、KV 容量、冷启动与长请求验收不是一件事",
@@ -542,6 +1250,895 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "可将四道证据门迁移到其他引擎和模型，但不能把某次 910B 内存和启动时间推广成 H20 或所有昇腾的标准值。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "dspine2-draft-state-anchor-admission",
+    "kind": "analysis",
+    "title": "DSpine2：同叫 b8，为什么 DeepSeek 用 9 个验证槽而 Qwen4 用 8？",
+    "summary": "腾讯草稿模型的公开配置与技术报告揭示：同一 b8 命名下，DeepSeek-V4.1-Flash-1214 实际提出 8 个 token、验证 9 槽，Qwen4-35B-A3B 是 7 个候选、验证 8 槽。DeepSeek 稀疏 MLA + 本地 SWA、Qwen4 混合 QSA/GDN 状态不能照搬。用同预算 MAL 对照、完整轮次成本和冷启动/P-D 语义门禁判断接入收益。",
+    "publishedAt": "2026-12-25",
+    "reviewedAt": "2026-12-28",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "KV Cache",
+      "PD 分离",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "DeepSeek-V4.1-Flash-1214 DSpine2 草稿模型（固定模型卡）",
+        "url": "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8/blob/2cb6d68d0533f9c227490f6c9a4f9cbe1023f364/README.md",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "12 月 25 日北京时间 23:54:43 的 README revision，非首次建仓日期；提交历史同日两笔 upload。实际取得固定 revision README，核对采样参数、B 定义、接受长度和 SGLang 配方；未运行推理。"
+        },
+        "publishedAt": "2026-12-25",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "DeepSeek 草稿配置（固定 revision）",
+        "url": "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8/blob/2cb6d68d0533f9c227490f6c9a4f9cbe1023f364/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "读取原始小文件，核对架构、block_size=8、gamma=8、verify_num_draft_tokens=9、sample_from_anchor、SWA 与量化字段；无权重加载。"
+        },
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "Qwen4 草稿模型卡（固定 revision）",
+        "url": "https://huggingface.co/tencent/Qwen4-35B-A3B-DSpine2-b8/blob/8b1d19b17fe6ca9231eee11a6302c3782d5c97b7/README.md",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "12 月 26 日北京时间 00:24:25 的 README revision；12 月 25 日已有 model.safetensors 重新上传记录。核实 B=7 与 SGLang 参数 8、配方以及 3000 条文本工作流样本，不外推硬件。"
+        },
+        "publishedAt": "2026-12-26",
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "Qwen4 草稿配置（固定 revision）",
+        "url": "https://huggingface.co/tencent/Qwen4-35B-A3B-DSpine2-b8/blob/8b1d19b17fe6ca9231eee11a6302c3782d5c97b7/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "读取原始小文件，核实五层 dense trunk、block_size=8、num_proposals=7、QSA/GDN target layer mapping 和 pre_mlp 注入；训练规模和服务结果不是配置本身证明的。"
+        },
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "腾讯 DSpine2 技术报告（固定 commit PDF）",
+        "url": "https://github.com/Tencent/DSpine/blob/bf22f17d1d86766fe5c5d696a2ce0aa94d68d7d5/asset/dspine2.pdf",
+        "review": {
+          "category": "paper",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "已下载公开 23 页技术报告，固定 commit 的原始 PDF 与 main 下载字节 SHA-256 一致。核对 §§2、4、5.3、5.4，表 1、5、8、图 10 和附录 A.2；未确认 DSpine2 报告同行评审，不把早期 DSpine ICLR 宣称移植到该报告。作者成绩未独立复现。",
+          "peerReview": "unknown"
+        },
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "Tencent/DSpine 固定 README 与安装路径",
+        "url": "https://github.com/Tencent/DSpine/blob/bf22f17d1d86766fe5c5d696a2ce0aa94d68d7d5/README.md",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "通过公开 Git ref 核对 main revision，读取固定 README，核对两类 SGLang 配方；vLLM 示例为 Qwen3.8-27B，不是 DeepSeek DSpine2 或 Qwen4 上游实证。"
+        },
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "DeepSeek 草稿模型文件列表与大小",
+        "url": "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8/tree/2cb6d68d0533f9c227490f6c9a4f9cbe1023f364",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "通过 Hugging Face 公开模型 API blobs 元数据及 commit history 核对固定 revision 非 private/non-gated、Apache-2.0、两片 safetensors 分别 4499685296 和 3836106396 字节；不下载大权重，不声称实际加载或自行校验 LFS 内容。"
+        },
+        "accessedAt": "2026-12-28"
+      },
+      {
+        "title": "Qwen4 草稿模型文件列表与大小",
+        "url": "https://huggingface.co/tencent/Qwen4-35B-A3B-DSpine2-b8/tree/8b1d19b17fe6ca9231eee11a6302c3782d5c97b7",
+        "review": {
+          "category": "community",
+          "publisher": "Tencent DSpine 作者团队",
+          "status": "attributed",
+          "note": "通过 Hugging Face 公开 API blobs 元数据及 commit history 核对 fixed revision 非 private/non-gated、Apache-2.0、model.safetensors 1122088024 字节，12 月 25 日有重新上传；只读取元数据，不验证 tensor 内容。"
+        },
+        "accessedAt": "2026-12-28"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "腾讯公开模型卡、固定 config 和文件元数据显示，DeepSeek target 的 B=8、verify=9；Qwen4 target 的 B=7、verify=8，草稿文件分别 2 片约 7.76 GiB 与 1 片约 1.05 GiB；包大小不等同上线显存。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者表 8 的文本 Workflow-Weighted MAL，DSpark 与 DSpine2 同 B=5 时为 3.438 与 3.884；B=8 为 4.418，但还需比较每轮开销及完整 SLO。",
+        "sourceIndices": [
+          0,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未在 H20、Ascend 910 或任何真实引擎运行，未实测 DeepSeek DSpine2 吞吐、冷启动、跨 P/D 状态完整性或 Qwen4 128K 生产容量。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "运行时实际 proposal 数和 verify shape 是否与已锁定 checkpoint 一致？",
+      "固定目标权重与请求集，同 B=5 是否真的改善每轮成本/提交 token？",
+      "长文与 P/D 恢复是否使用完整、正确的 KV/递归状态并在终态正确清理？",
+      "镜像、插件版本、rank、图捕获、冷启动与 SLO 是否有独立验收证据？"
+    ],
+    "related": [
+      {
+        "title": "DSpark：把接受率放回成本模型",
+        "path": "/radar/dspark-verify-budget/"
+      },
+      {
+        "title": "PD 草稿 KV 的三态契约",
+        "path": "/radar/sglang-pd-spec-kv-layout-contract/"
+      },
+      {
+        "title": "投机解码冷副本与暖态吞吐",
+        "path": "/radar/sglang-ling-dspark-cold-first-response/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "北京时间 12 月 28 日查阅；第一来源为 12 月 25 日固定模型卡修订，不是新 SOTA 基座发布。依据固定 HF revision、公开文件元数据和固定 GitHub commit 技术报告，未拉权重、未跑 GPU/NPU。图为原创机制示意，实验矩阵是建议，数字仅作者实测、作者推导或标注的教学算例。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先验证槽位和状态，再比较性能",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这次最值得运维关注的不是某个最高接受长度，而是草稿成为目标模型状态的消费者。草稿从目标已完成的缓存和 hidden state 出发，用更丰富的上下文预测多个后续位置，target 仍是唯一的结果裁决者。不同模型的 memory contract、候选长度和验证码形状同时改变：不能因为都叫 DSpine2-b8，就替换草稿目录后沿用旧参数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "DeepSeek 配置显示 gamma=8，verify_num_draft_tokens=9；Qwen4 的 block_size 同样写 8，但 num_proposals=7。固定 README 分别配 DSPINE + 9 与 DSPINE2 + 8。作者为 DeepSeek 提供长上下文（131072）部署配方；Qwen4 README 示例 context-length=8192，不要把其 1M max_position_embeddings 当成已验收的 served 长度。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先锁 target/drafter revision、实际插件版本、验证槽位、状态契约及安全回退，再比较等 B 与各自最佳 B。作者接受长度提高不等于线上 tok/s 提高，不属于新 SOTA 基座发布。",
+              "title": "上线判断"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么并行草稿还需要记忆与词元依赖",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "传统草稿模型可以自己保存一份上下文 KV，便于独立预测，但在长请求、多并发和 P/D 分离时，它也需要读、写与装载自己的状态。若 Prefill 只构建 target 状态，Decode 新实例无法凭空取得草稿前缀；要么单独草稿 Prefill，要么搬运额外状态。窗口 KV 限制了持续占用，却可能错过离当前很远的事实或代码标识符。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                4
+              ],
+              "text": "第二个矛盾是预测多个位置时，后面的词依赖前面的选择。单步并行预测节省循环次数，但例如代码 token 的变量名、闭合括号与参数结构经常连续关联；前一个候选分支变了，后面的预测也需要改变。腾讯方案在多个草稿层传递词元候选信息，并用 target 冻结的 embedding 与输出头共享语义空间。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                4
+              ],
+              "text": "作者重点比较混合 backbone 的 attention KV 与递归线性状态。报告的 QSA/GDN 干预案例将远距离记录和紧邻 query 的处理状态独立替换：前者主要影响远程检索；后者携带 query 已解析的摘要特征。这个拆分提示运维人员，混合模型不能只用 attention KV 的字节基线去证明状态恢复充分。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：两条状态路径与实际验证槽位",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同名 b8 不能照搬：两条独立的草稿→验证→提交回路",
+              "caption": "原创机制示意，按固定配置与报告图 2、表 1 转化；两泳道表示不同 target，不是跨模型数据流。连线是逻辑关系而非实测执行时间；未验证部分不代表可以任意省略运行时状态。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "q-mem",
+                  "label": "目标 QSA KV + 上层 GDN",
+                  "detail": "共享稀疏注意力缓存检索源 token；借上层 GDN 读取刚解析 query 的递归状态。状态推进在 draft 分支内预测，不能提前发布未验证状态。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "QSA + GDN",
+                  "subtitle": "目标缓存与状态",
+                  "tone": "kv"
+                },
+                {
+                  "id": "q-draft",
+                  "label": "5 层并行草稿 / Token Spine",
+                  "detail": "草稿槽用 target hidden taps 和锚点初始化，上层注入候选 token embedding；闭式续算 GDN 预测 7 个候选。共享 E 与 LM head，末端轻量逐位置依赖修正。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "5层并行草稿",
+                  "subtitle": "7候选",
+                  "tone": "compute"
+                },
+                {
+                  "id": "q-verify",
+                  "label": "target 验证：anchor + 7",
+                  "detail": "target 批量核对候选前缀。模型名 b8 实际是 8 验证槽含 anchor。验证未通过后的候选不能提交。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "8槽验证",
+                  "subtitle": "1+7",
+                  "tone": "control"
+                },
+                {
+                  "id": "q-state",
+                  "label": "提交合法前缀与新状态",
+                  "detail": "仅提交 target 确认的结果，并从此状态边界继续；不提交未接受位置，确保 attention KV 与递归状态一致。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "提交状态",
+                  "subtitle": "仅有效前缀",
+                  "tone": "kv"
+                },
+                {
+                  "id": "d-mem",
+                  "label": "目标 sparse MLA + 128 本地 SWA",
+                  "detail": "DeepSeek 为 attention-only，报告没有 GDN/KDA recurrent 分支；远端检索读目标 MLA，局部 SWA 为128 token，不能称完全无草稿侧状态。",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "MLA + SWA",
+                  "subtitle": "目标与128窗口",
+                  "tone": "kv"
+                },
+                {
+                  "id": "d-draft",
+                  "label": "3 层 MoE 草稿 / Token Spine",
+                  "detail": "草稿 block size=8，复用 embeddings 和 head，三层 MoE；上部 token spine 把早期词元线索交给后续槽，提高候选一致性。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "3层 MoE草稿",
+                  "subtitle": "8候选",
+                  "tone": "compute"
+                },
+                {
+                  "id": "d-verify",
+                  "label": "target 验证：anchor + 8",
+                  "detail": "sample_from_anchor=true、verify_num_draft_tokens=9；配方 DSPINE 参数9，不应机械照搬 Qwen 的8。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "9槽验证",
+                  "subtitle": "1+8",
+                  "tone": "control"
+                },
+                {
+                  "id": "d-state",
+                  "label": "提交合法前缀与局部窗口",
+                  "detail": "target 验证之后，只保留合法前缀与相应局部缓存，拒绝未接受 suffix 后再迭代。实际边界和分布式 handoff 仍需验。",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "提交状态",
+                  "subtitle": "仅有效前缀",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "q-mem",
+                  "to": "q-draft",
+                  "label": "读取共享目标状态"
+                },
+                {
+                  "from": "q-draft",
+                  "to": "q-verify",
+                  "label": "候选块交给 target"
+                },
+                {
+                  "from": "q-verify",
+                  "to": "q-state",
+                  "label": "验证通过才提交"
+                },
+                {
+                  "from": "q-state",
+                  "to": "q-mem",
+                  "label": "下一轮读取更新状态"
+                },
+                {
+                  "from": "d-mem",
+                  "to": "d-draft",
+                  "label": "读取共享目标状态"
+                },
+                {
+                  "from": "d-draft",
+                  "to": "d-verify",
+                  "label": "候选块交给 target"
+                },
+                {
+                  "from": "d-verify",
+                  "to": "d-state",
+                  "label": "验证通过才提交"
+                },
+                {
+                  "from": "d-state",
+                  "to": "d-mem",
+                  "label": "下一轮读取更新状态"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "Qwen4 · 共享混合记忆",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "q-mem",
+                      "q-draft",
+                      "q-verify",
+                      "q-state"
+                    ]
+                  },
+                  {
+                    "title": "DeepSeek V4.1 Flash · MLA 与局部窗口",
+                    "tone": "control",
+                    "nodeIds": [
+                      "d-mem",
+                      "d-draft",
+                      "d-verify",
+                      "d-state"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "Hybrid Qwen4 的五层草稿读取目标 QSA 与上层 GDN。固定 config 中映射目标 QSA 层 23/27/31/35/39，在部分草稿层读取 GDN 34/38，并使用 inblock_wy 路径续算。报告用边界对齐的过滤与紧凑 WY 形式在一个块中计算递归更新，而非为每个草稿位置独立执行一轮完整目标推理。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "DeepSeek 的 3 层 MoE 草稿不沿用 GDN/KDA 路径：作者表 1/§5.4说明它是 attention-only，组合 target sparse MLA 和 128-token 本地 SWA。固定 config 含 global_kv_layer=20、window_kv_layers 37/38/39、multi_index union_l32_l36 等字段，工程含义是绑定 target 的具体层布局。版本不匹配时不能仅靠 shape 通过便认为语义对应正确。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                4
+              ],
+              "text": "Token Spine 在草稿层内部形成少量高概率词元 embedding 的表达，馈入较高层 FFN 之前，让不同位置有更多前驱词元线索。Fused Readout 先利用共享词表头得到短名单，再根据已选前驱轻量修正候选；作者声称可放在静态 CUDA Graph。候选不等于正式输出，target 验证仍决定何处停止。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学：anchor=A，drafter 提议 B、X、D；greedy target 顺序本应 B、C、D。验证至首处不匹配 X 时，只能按目标规则推进，不可因为后一个 D 恰好看似正确就跳过中间错位；提交结果应为合法前缀与目标修正，未来状态对应实际提交位置。随机采样要检验分布契约，不要求相同随机种子的逐 token 序列必然相同。",
+              "title": "用 3 个草稿候选理解回退"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：权重、模型配置、实验结果分别看",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开文件与槽位身份（文件 API 元数据，不是实测显存）",
+              "columns": [
+                "项目",
+                "DeepSeek-V4.1-Flash-1214",
+                "Qwen4-35B-A3B"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "草稿 revision",
+                    "2cb6d68d0533f9c227490f6c9a4f9cbe1023f364",
+                    "8b1d19b17fe6ca9231eee11a6302c3782d5c97b7"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "权重文件与大小",
+                    "2片共8,335,791,692 B（约7.76 GiB）",
+                    "1片1,122,088,024 B（约1.05 GiB）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "权重开放状态",
+                    "公开非 gated；Apache-2.0",
+                    "公开非 gated；Apache-2.0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "草稿结构",
+                    "3 MoE 层；混合 MXFP4 expert / FP8 配置",
+                    "5层 dense；导出 BF16，存在运行时 FP8 设置"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际候选/验证槽",
+                    "B=8，verify=9，含 anchor",
+                    "B=7，block size=8，含 anchor"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "SGLang 配方",
+                    "DSPINE，9，TP8/EP8，131072",
+                    "DSPINE2，8，TP1，8192，草稿 unquant"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "新建仓 vs 本次证据",
+                    "12/18建仓；12/25实际文件上传与README修订",
+                    "12/17建仓；12/25重新上传权重，12/26北京时间最新README"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "bars",
+              "title": "同一任务与采样配置：接受长度提高不是吞吐保证",
+              "caption": "腾讯技术报告表 8，DeepSeek-V4.1-Flash 文本 SpecDiag，2999 文本 prompts，另有 300 多模态 prompts；此处取 Workflow-Weighted 文本 MAL 口径。B=5 与 B=5 可比较；B=8 对照不同候选预算。非 H20 实测，不代表时延或吞吐提升。",
+              "unit": "token/轮",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "series": [
+                {
+                  "label": "DSpark B=5",
+                  "segments": [
+                    {
+                      "label": "文本 MAL",
+                      "value": 3.438
+                    }
+                  ]
+                },
+                {
+                  "label": "DSpine2 B=5",
+                  "segments": [
+                    {
+                      "label": "文本 MAL",
+                      "value": 3.884
+                    }
+                  ]
+                },
+                {
+                  "label": "DSpine2 B=8",
+                  "segments": [
+                    {
+                      "label": "文本 MAL",
+                      "value": 4.418
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "按表 8 的更精确数字，同 B=5 的工作流加权 MAL 从 3.438 到 3.884，相对约 +13.0%；B=8 对 DSpark B5 约 +28.5%。B5→B8 本身扩大了候选预算，不是固定预算算法消融。作者另一张图显示 B8 的第八槽条件接受率 82.3%，但累计达到第八槽的概率仅 15.8%；条件分母是已到达该槽的轮次，不能把 82.3% 乘 8 当作每次平均接受长度。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                4
+              ],
+              "text": "更重要的限界：报告 4.2 明确 MAL 为加权输出 token / 验证轮次，而非只统计草稿命中数；应与引擎自有 accepted tokens/round 指标区分。Qwen4 等混合模型的表 5 采用同 SGLang 1.0.0 静态 CUDA Graph 的测量，加上上下文匹配 MAL 根据式 (4) 计算 TPOT speedup；例如 Qwen4 32K、c=1/32 给出 3.12x / 2.80x，未等于在线真实负载 goodput；DeepSeek 表 8 则仅报告接受长度，不是该表运行时加速。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：高接受率有价值，但需要足够便宜的验证轮次",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一轮需要草稿时间、target 验证、状态提交及调度/通信。把 total wall time 除以正式交付 token，比单看草稿命中率更有意义。在相同输出语义、目标模型和请求集的假设下，候选轮次时延的相对涨幅必须低于每轮交付 token 的相对涨幅，才可能得到单流 TPOT 收益；并发吞吐还需考虑 KV 空间、GPU 利用率和队列。"
+            },
+            {
+              "type": "table",
+              "caption": "原创教学试算；用作者四舍五入 MAL 演示，不是 GPU 测量",
+              "columns": [
+                "路线",
+                "示例轮次耗时",
+                "每轮提交 token 口径",
+                "每 token 时间"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "DSpark B5",
+                    "10.0 ms",
+                    "3.44",
+                    "2.91 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "DSpine2 B5",
+                    "11.0 ms",
+                    "3.88",
+                    "2.84 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "DSpine2 B8（较轻验证）",
+                    "12.0 ms",
+                    "4.42",
+                    "2.71 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "DSpine2 B8（更昂贵验证）",
+                    "14.0 ms",
+                    "4.42",
+                    "3.17 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "相对基础轮次 10 ms，B8 示例最多允许约 12.85 ms 才接近持平；14 ms 虽然提高接受长度却更慢。作者公开的精确 MAL 指标存在加权口径，公式只是同口径假设下的教学边界，不可直接与生产采样桶量混用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4,
+                6,
+                7
+              ],
+              "text": "共享缓存可能减少持久 draft KV，但绝不是免费。共享层的数据访问、额外草稿权重、临时 activation、CUDA Graph、MoE 通信都占资源；报告中 Qwen4 hybrid 路线的额外 dedicated draft KV 为 0 不代表 DeepSeek 的 128-token SWA 同样无需保留。草稿 checkpoint 文件大小与实际驻留量、显存峰值、每卡分片也需要分账。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产风险：状态共享后，插件、缓存与版本成了耦合边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "风险一：错配 checkpoint。用 model card 上 b8 字样代替实际配置，可能把 B7 的 Qwen4 与 DeepSeek B8 当成同一调度预算。应从运行进程回读 proposal_count、verify shape、算法枚举、目标与草稿 revision，检查首次 graph capture 和最低配额。只看到健康接口成功，不能证明 draft 在生效。若 9 槽被默默改为 8 或算法回退，仍可能返回正确答案，但性能归因已失效。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "风险二：P/D 与缓存复用语义。Qwen4 要保证目标稀疏 KV、目标线性状态、请求位置、缓存布局一致；DeepSeek 要核对目标 MLA 的映射和本地窗口。目标状态能读不代表草稿可以立即生成；跨 P/D 的实现要核对所有状态是否完整准备、正确归属。短请求成功也不能证明长请求能正确取回被共享的远前缀。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "风险三：冷启动与容量。实际服务通常还要加载插件依赖、分配 draft workspace、捕获各批尺寸 graph，首次长请求才可能触发特殊 kernel／状态路径。预留空间不足可能导致 KV 预算下降或异常回退。记录单 rank 峰值、启动阶段、实际分配、冷首有效 token 和结束时的资源回收，避免以暖态单样本宣传上线稳定性。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "保留已验证的 target-only 或既有 DSpark 部署单元及镜像配套；候选模式出错不要只重发请求掩盖状态失败。隔离新副本、取消未完成任务、核验交付终态和资源释放，再从可信版本接收新流量；未经验证不要原地更换运行态 draft。",
+              "title": "保守回退"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：固定 target，逐级比较同一预算与最优预算",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "计划矩阵；无真实 GPU/NPU 执行",
+              "columns": [
+                "层次",
+                "基线 / 候选",
+                "固定条件",
+                "观察与反证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "产物与合约",
+                    "原基准 / 已锁定 DSpine2",
+                    "target、量化、插件、图、rank 配置",
+                    "核对固定 HF revision、two shards/one shard、实际算法/槽位；错配负控必须被拒绝或明确不准入"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "预算内消融",
+                    "DeepSeek DSpark B5 / DSpine2 B5",
+                    "相同 target、真实到达率、相同输入、输出模式、B5、采样配置、并行布局",
+                    "MAL、verify 调用、draft/verify/commit/queue 墙钟分解；B5 仅在实际支持时比较"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "扩大预算",
+                    "同 target DSpine2 B5 / B8",
+                    "其余同上；若插件不同参数需记录实际",
+                    "每轮候选/提交位置、吞吐、TTFT/TPOT/错误率；出现教学中 14ms 类型反例不接受"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义回归",
+                    "target-only / 投机 greedy；随机采样另验",
+                    "短文/长文、代码结构化输出、工具调用、图文分开",
+                    "位置内记录正确，目标 token trace、终态、输出完整；改变远前缀并确保真正命中/未命中负控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P/D 严格分组",
+                    "非 P/D / P/D，分别比较各自旧新",
+                    "同一目标、请求组合、prefix cache 热冷、slot/layout、worker 版本",
+                    "确认状态交接和可见性；缺一类线性状态、旧窗口/slot 或 cancel 后迟到写即 hold，不能仅看 HTTP200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源、冷启动、满压",
+                    "既有模式 / 新模式（单独副本）",
+                    "同 H20 型号与数量；910 独立平台需先确认支持，不混合归因",
+                    "分 prefill/decode 显存峰值、KV 池剩余、graph 工作区、Ready 首次有效 token；过期/取消释放及回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学负控须故意打破一个关键条件。例如同一 query 分别给 2K 以外的一条唯一记录值 x 与 y，短前后缀完全相同，保持缓存状态可控。目标输出应随替换值改变；如果错误恢复的窗口碰巧返回 x，两次普通 smoke 的 HTTP 成功也无法排除错位。对固定 greedy trace 比较第一个不同 token 和邻近位置；对随机采样比较预注册任务评价和分布指标。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "还应直接检查分布式生命周期：请求进入后是否绑定正确共享层，分歧处 target 是否决定提交长度，未接受后缀状态是否被阻止发布，abort/超时资源是否被释放。只有真实日志或 instrumentation 能确认这些边界；单元测试或本地公式无需卡，却不能替代 GPU/NPU 语义和 SLO 验收。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：每一条门槛都是独立的",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线判据建议；阈值先由既有服务 SLO/基线确定，未捏造生产数字",
+              "columns": [
+                "门槛",
+                "必须记录",
+                "不接受的情况"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本与候选形状",
+                    "target/drafter revision、image digest、SGLang plugin SHA、实际 B 与 verify width",
+                    "配置/日志缺失；Qwen4 B8 命名误作 8 个候选"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "greedy 目标序列、实际停止原因、tool JSON 完整性；采样按预注册方法比较",
+                    "输出被截断、错误流、重复或中间错位；HTTP200 不能抵消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P/D 与缓存状态",
+                    "共享 target 层/state 映射，输入长度、热/冷前缀、已确认 slot，首次/续轮、取消后回收",
+                    "缺必要状态但继续；仅确认文件送达、Ready 或 cache hit"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "性能",
+                    "匹配输入/输出分布、到达率、并发与设备，p95 首有效 token + p95 TPOT，按期完整合格 goodput",
+                    "仅 MAL 或 author speedup，没有匹配总轮墙钟和业务终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源余量",
+                    "实际每 rank 权重、工作区、KV 池水位，冷/暖峰值及错误率",
+                    "只用完整 checkpoint 文件字节或平均显存作容量判据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回退能力",
+                    "隔离、完整终态、回收的证据和旧部署读回",
+                    "失败之后重试掩盖错误；旧方案未重新验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果 B5 对 B5 不成立，但 B8 在同等流量下各项门槛可过并具有统计可信的 SLO 收益，仍可作为独立候选，而不是把差异错误归于纯算法。若只有作者 MAL 与本地日志说明、缺真实场景分组，结论是上线收益未验证。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：不要把草稿发布变成引擎支持证明",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "未下载权重、未进行 tensor 内容独立校验，也未安装或执行插件。HF 元数据只证明发布对象存在，并记录公开 revision 与文件大小；仓库 README 仅给出配方。技术报告中 DSpine2 的独立同行评审状态未知。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "SGLang 1.0.0 插件示例并不等于当前所有生产镜像兼容；vLLM README 的原生示例与本次两个 target 不同。H20/Ascend 910 的真实运行、P/D 解耦、HiCache 组合、Cold/Hot 首轮时延与多轮状态行为，没有独立证据。高并发、不同 request mix 的吞吐和卡时成本也未验证，不建议直接按论文速度数字配置。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "后续优先拿到可复现的同 target B5/B8 轨迹、单轮 wall time、各状态可见性、实到流量与合法终态，再讨论是否适合作为生产稳定性或推理 RSI 的一次受控优化候选。"
             }
           ]
         }
