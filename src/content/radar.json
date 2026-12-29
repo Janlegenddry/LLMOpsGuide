@@ -7391,6 +7391,984 @@
   },
   {
     "schemaVersion": 1,
+    "id": "mobius-decision-state-once-serving",
+    "kind": "analysis",
+    "title": "MOBIUS-1 Flash：一次读取、多路决策的推理服务如何验收？",
+    "summary": "从固定 Flash 9B 与 30B 制品拆解同次请求共享正文、隔离问题分支、FP32 候选读出和循环层。作者 MI325X 实测与独立 CPU 源码负控分开，重点比较消息协议、校准、SLO 合格决策吞吐及跨硬件边界，而非通用 SOTA 快讯。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "vLLM",
+      "服务调度",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Flash 9B 固定模型卡、许可/结构与 API 例",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/tree/975affaee21d6f93d6e87b07006d71fb7def7691",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。 此日期为仓库创建观察日期，非首次公开可下载证明。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Flash 作者评测明细：MI325X、决策正确率、校准",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/blob/975affaee21d6f93d6e87b07006d71fb7def7691/EVALUATION.md",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Flash 固定 recurrence、readout 与问题列表配置",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/blob/975affaee21d6f93d6e87b07006d71fb7def7691/decision_config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Flash 实际网络：way_through、Network.forward、attend、delta_rule",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/blob/975affaee21d6f93d6e87b07006d71fb7def7691/mobius_network.py",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Flash 请求路径：core、read、runs_of、check、answer",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/blob/975affaee21d6f93d6e87b07006d71fb7def7691/mobius_request.py",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Flash 固定 prompt construction 与 context list",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash/blob/975affaee21d6f93d6e87b07006d71fb7def7691/mobius_prompt.py",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "30B 固定模型卡及制品",
+        "url": "https://huggingface.co/vllm-sr/mobius-1/tree/e8a96166e1260f4b3fde02396505a7c369d44ea6",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "30B 作者评测与样本边界",
+        "url": "https://huggingface.co/vllm-sr/mobius-1/blob/e8a96166e1260f4b3fde02396505a7c369d44ea6/EVALUATION.md",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "30B 固定 readout、state_once 与 cap 配置",
+        "url": "https://huggingface.co/vllm-sr/mobius-1/blob/e8a96166e1260f4b3fde02396505a7c369d44ea6/decision_config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "公开一手模型文件或作者评测；未运行模型。固定 SHA 源码与 main 文档的适用范围分别核实。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定 86929f0 Semantic Router HTTP API：逐题或整请求失败边界",
+        "url": "https://github.com/vllm-project/semantic-router/blob/86929f0b1850a74a2833b1c26e6a482e32009e4e/website/docs/model-runtime/reference/http-api.md",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "独立下载固定文档，核查 /v1/decisions 与 /v1/systemone 的错误契约；未启动该服务，文档不代表具体生产部署版本。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "mobius-1-flash-FP8 固定版本制品目录",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash-FP8/tree/f5cdb6f451654ec9c374ed2f9fc92537884db799",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "当前匿名 API blobs 元数据确认对应 SHA、公有非 gated、Apache-2.0 卡标签和非零 safetensors；未下载全权重。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "mobius-1-flash-INT4 固定版本制品目录",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-flash-INT4/tree/b80dd0a0c4114d877f6028a2162efae7212431e5",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "当前匿名 API blobs 元数据确认对应 SHA、公有非 gated、Apache-2.0 卡标签和非零 safetensors；未下载全权重。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "mobius-1-FP8 固定版本制品目录",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-FP8/tree/c9f2e49bb18584823b6b355708e106644c85cf30",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "当前匿名 API blobs 元数据确认对应 SHA、公有非 gated、Apache-2.0 卡标签和非零 safetensors；未下载全权重。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "mobius-1-INT4 固定版本制品目录",
+        "url": "https://huggingface.co/vllm-sr/mobius-1-INT4/tree/023dfdc157e4ce0e2204c4851aef29e582ca99cf",
+        "review": {
+          "category": "community",
+          "publisher": "Semantic Router Labs / vLLM Semantic Router 原项目",
+          "status": "attributed",
+          "note": "当前匿名 API blobs 元数据确认对应 SHA、公有非 gated、Apache-2.0 卡标签和非零 safetensors；未下载全权重。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定 Flash 源码支持状态内共享和分支隔离，但小问题组 header 变化不保证跨请求缓存命中或聚合与单问同结果。",
+        "sourceIndices": [
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者 FP8 MI325X 2K文本 C1：64题222ms，非生产多客户并发指标。",
+        "sourceIndices": [
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20/910、原生 vLLM/SGLang 引擎支持、目标政策与合格SLO待验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "同文本多决策与独立请求是否语义等价？",
+      "问题列表改变、扩展加载和高风险错判如何验收？",
+      "合格请求/秒及合格决策/秒能否同时改善？"
+    ],
+    "related": [
+      {
+        "title": "共享前缀：计算、存储与读取三笔账",
+        "path": "/radar/parallel-prompting-shared-prefix-read-budget/"
+      },
+      {
+        "title": "Agent router：实际执行链与调度",
+        "path": "/radar/vllm-router-agent-program-scheduling/"
+      },
+      {
+        "title": "请求级SLO与goodput",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "真实Agent负载回放的保真边界",
+        "path": "/radar/agent-trace-replay-workload-fidelity-llmd/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29 公共模型卡、固定源码和作者评测；匿名HF文件元数据及纯CPU教学验证，无 GPU/NPU/线上调用。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：让模型判断路由策略，不必让它先写一段解释",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "传统生成式 LLM 可在一个请求中输出多项 JSON 分类，但它仍要逐 token 生成，并处理解析、截断、格式异常。MOBIUS 将选择、二元概率、评分等有界输出变成读出任务：共享一次输入状态、并行独立问题分支，以有限候选直接读出概率。适合路由、工具选择和线上策略判定，但模型只提供语义信号；可用实例、容量、健康状态、租户权限仍由确定性控制面处理。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2,
+                6,
+                8
+              ],
+              "text": "Flash 不是通用能力 SOTA 或正式 vLLM 推理引擎新增架构；这里研究 Semantic Router Labs 的专有决策模型和公开运行时。9B 是作者命名，32 个物理层通过三次四层块重复执行变为44层深度；30B采用不同基座，不能把 Flash loop 当作整个系列共享结构。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：认识三类路由信号，避免把语义模型当负载均衡器",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "模型与调度职责对照（工程推导）",
+              "columns": [
+                "方法",
+                "主要输出",
+                "代价与限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "确定性路由",
+                    "当前健康、租户权限、长度、排队及拓扑规则",
+                    "廉价、可审计；难判断意图或复杂语义"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "生成式 LLM 判定",
+                    "自然语言或 JSON 分类",
+                    "灵活解释；成本包括生成、解析、输出完整性；必须固定同任务同预算对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "MOBIUS core",
+                    "Choice/Noul/Score，有限候选概率",
+                    "无自回归回答；仍做输入和问题计算，不能生成开放答案；扩展问型另有计算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "Flash 实例 config 声明 qwen3_5，hidden 4096、32 layers、24 linear-attention +8 full-attention；专用 AutoModel 映射 modeling_mobius.MobiusModel，源码 forward 不提供生成接口，需 decide。30B 模型卡描述约28.4B 含视觉塔，26.51B 语言模型基于 Muse Glimmer，读出约1.7M 参数。扩展 Extract/Span/Verify/Relation/Box/Track 各自加载适配器与 head，通常额外 pass；并非所有 runtime/模型组合均支持九种问型。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：分支隔离需要共享状态和正确的归一化，而不是串接问题",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "一次读入不等于每个问题无需访问 KV",
+              "caption": "原创结构示意；同次请求的问题分支各自从文本末状态出发，明确共同 softmax，不是 GPU 时间轴。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "state",
+                  "label": "文本 / 媒体",
+                  "detail": "正文与可选的问题列表",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "enc",
+                  "label": "文本网络",
+                  "detail": "共享 full KV + GatedDelta状态",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cache",
+                  "label": "本请求状态",
+                  "detail": "key包含front、past/图片身份、adapter",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "q1",
+                  "label": "问题1",
+                  "detail": "意图分类",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "q2",
+                  "label": "问题2",
+                  "detail": "是否符合策略",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "q3",
+                  "label": "问题3",
+                  "detail": "复杂度评分",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "head",
+                  "label": "候选读出",
+                  "detail": "最后问题token hidden×FP32 readout",
+                  "column": 2,
+                  "row": 3,
+                  "tone": "compute"
+                },
+                {
+                  "id": "policy",
+                  "label": "策略控制面",
+                  "detail": "类型/阈值/健康/容量/权限",
+                  "column": 1,
+                  "row": 3,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "state",
+                  "to": "enc",
+                  "label": "一次输入编码"
+                },
+                {
+                  "from": "enc",
+                  "to": "cache",
+                  "label": "保存末状态"
+                },
+                {
+                  "from": "cache",
+                  "to": "q1",
+                  "label": "独立分支"
+                },
+                {
+                  "from": "cache",
+                  "to": "q2",
+                  "label": "独立分支"
+                },
+                {
+                  "from": "cache",
+                  "to": "q3",
+                  "label": "独立分支"
+                },
+                {
+                  "from": "q1",
+                  "to": "head",
+                  "label": "候选概率"
+                },
+                {
+                  "from": "q2",
+                  "to": "head",
+                  "label": "候选概率"
+                },
+                {
+                  "from": "q3",
+                  "to": "head",
+                  "label": "候选概率"
+                },
+                {
+                  "from": "head",
+                  "to": "policy",
+                  "label": "判定信号"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4,
+                5
+              ],
+              "text": "Flash 固定源码 Request.core 生成问题块，最多64个问题时将它们预先列进 State 的 header；若最长超限去掉列表；超过64也无列表。这意味着正文相同不保证前缀相同，不同问题组可改变 State 本身！Request.read 的 reads 是对象内缓存，key含 tuple(front)、id(past)、id(pictures)、adapter、adapt_from。不能因此断言跨 HTTP 请求命中，或任意单问与聚合问必然答案一致。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "Full-attention 处理共享文本的 K/V，问题分别看正文与自身；attend 分别求两路 softmax 后按 logsumexp 权重合成等价联合归一化。GatedDelta 的每问题从相同文本末递归/卷积状态出发，并返回文本的末状态而不是其中一个问题的末状态。共享存储/共享计算/共享读取仍是三笔账：每题 Q 仍读取正文，也有自己的问题长度和 padding。"
+            },
+            {
+              "type": "diagram",
+              "title": "Flash 递归层的资源边界",
+              "caption": "按固定 recurrence 配置绘制；每个四层组重跑两遍，0.5 是残差步长而非 token 数或层丢弃。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "early",
+                  "label": "L0–3",
+                  "detail": "4层 ×1",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b1",
+                  "label": "L4–7",
+                  "detail": "4层 ×2；lap0/1",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b2",
+                  "label": "L8–11",
+                  "detail": "4层 ×2；lap0/1",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b3",
+                  "label": "L12–15",
+                  "detail": "4层 ×2；lap0/1",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "late",
+                  "label": "L16–31",
+                  "detail": "16层 ×1",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "weights",
+                  "label": "32组物理权重",
+                  "detail": "不因 loop 复制",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "state",
+                  "label": "每层每lap状态",
+                  "detail": "(i,lap)分别保存 KV/conv/recurrent",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "read",
+                  "label": "44层执行后",
+                  "detail": "FP32 候选 readout",
+                  "column": 3,
+                  "row": 3,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "early",
+                  "to": "b1",
+                  "label": "hidden"
+                },
+                {
+                  "from": "b1",
+                  "to": "b2",
+                  "label": "hidden"
+                },
+                {
+                  "from": "b2",
+                  "to": "b3",
+                  "label": "hidden"
+                },
+                {
+                  "from": "b3",
+                  "to": "late",
+                  "label": "hidden"
+                },
+                {
+                  "from": "late",
+                  "to": "read",
+                  "label": "normalize"
+                },
+                {
+                  "from": "weights",
+                  "to": "b2",
+                  "label": "同一组权重"
+                },
+                {
+                  "from": "b2",
+                  "to": "state",
+                  "label": "分lap保留"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "Network.forward 在每个循环组按 x+0.5×(y−x) 更新 hidden，保存 notes[(layer,lap)]；实际执行 32+12=44 层，不意味着显存、算量或质量同普通32层。Flash 从问题末 token hidden 做 readout，裁掉未使用候选、按题型/选项数温度归一化。Choice confidence 是相对均匀基线的归一化，不是 max probability；Noul 是 P(yes)，而不是正确率。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：64题聚合不是64个独立客户同时上线",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 Flash 固定评测，2,000-token 同一文本；单 MI325X，一个请求完成后才发下一个；均为中位数。",
+              "columns": [
+                "每请求问题数",
+                "BF16 (ms)",
+                "FP8 (ms)",
+                "INT4 (ms)"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1",
+                    "102",
+                    "70",
+                    "103"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "8",
+                    "128",
+                    "92",
+                    "129"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "64",
+                    "309",
+                    "222",
+                    "309"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "128",
+                    "430",
+                    "314",
+                    "433"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "1024",
+                    "2991",
+                    "2090",
+                    "2993"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "4096",
+                    "—",
+                    "8300",
+                    "—"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "用作者 FP8 1题中位数70ms做简单顺序估算，64次约4.48s，对照64题一次222ms约20.18倍；它不是匹配64用户并发、P95或每卡吞吐，且逐次中位数相加不是真实全流程中位数。1024题约2.09s，4096题约8.3s，作者说最大256题共享一次读入；参考 Python 源码按问题长度/预算动态划分，不应把最大256视为所有形态固定内核批。"
+            },
+            {
+              "type": "table",
+              "caption": "评测口径：作者运行，不能从这一表判断通用生成能力",
+              "columns": [
+                "模型/精度",
+                "Decision Bench 1,071题",
+                "其他边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "30B BF16",
+                    "1019/1071=95.14%",
+                    "榜单12/24；Jev held-back half 74.02 ±0.48；另750请求 BF16 median91.6ms、p95 358.7ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Flash BF16",
+                    "997/1071=93.1%",
+                    "作者用榜单 harness；对比表为12/25选录"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Flash FP8/INT4",
+                    "994/1071=92.8%；988/1071=92.3%",
+                    "作者49,971自有题约99/100与BF16同答案；不是精度完全不降"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                6,
+                7
+              ],
+              "text": "Flash 校准误差为作者15个等样本组：Decision Bench 0.02；外部文本0.06；图片0.04；111,005题公共半集0.07。不要把平均校准误差视为安全保证。30B 128/1024题 FP8 542ms/2.7s (同 2K 文本 MI325X)，与其另一套 BF16 750请求延迟样本不可直接混用。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：低输出 token 不意味着低卡时或统一价格",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "匿名HF当前树元数据；仅 safetensors 字节，core=语言分片+读出+vision，不含 tokenizer 等；未下载权重。",
+              "columns": [
+                "固定制品",
+                "core bytes",
+                "全部六扩展合计 GiB"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Flash BF16 975affa…",
+                    "16,789,660,944 (15.64 GiB)",
+                    "16.67 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Flash FP8 f5cdb6…",
+                    "9,880,324,232 (9.20 GiB)",
+                    "10.24 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "Flash INT4 b80dd0…",
+                    "6,853,409,288 (6.38 GiB)",
+                    "7.42 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "30B BF16 e8a961…",
+                    "56,870,558,592 (52.96 GiB)",
+                    "56.18 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                6,
+                8,
+                10,
+                11,
+                12,
+                13
+              ],
+              "text": "作者 Flash 设备内存含六扩展 BF16/FP8/INT4 =18.1/11.8/9.4 GiB，最小卡 24/16/12 GB是对进程限制内存跑500条混合请求所得。树与运行显存不同；不以 shard 字节替代实际峰值。本次检查的6个变体目前均 public、非gated，卡片 Apache2.0，固定 BF16 LICENSE 原文已读取；量化仓许可标签非法律审查。Flash 基础配置 max_position_embeddings=262144 并非服务可接256K：固定 mobius_request.py check 限正文+最长题65,536、正文+全部题524,288；30B decision_config.json engine cap65536、max_tokens98304。 另两种 30B 量化制品含全部 safetensors 的目录总量分别为 FP8 35,162,594,736B（约32.75GiB）和 INT4 22,967,531,760B（约21.39GiB），同样不等价于设备实际峰值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "仓库时间与正式发布分开：当前HF Flash BF16 创建 12/28 01:36:24 UTC、最后修改12/29 01:43:09 UTC，两个量化仓先建于12/26；30B BF16 创建12/22 13:57:38 UTC，作者Decision Bench结果12/24；这些是当前元数据与作者时点，不证明历史最早匿名开放时刻。本文按 Flash 12/28仓库创建作为观察事件日期，不称最早正式发布证明。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：将语义模型放在可控的 admission policy 前，不取代网关",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "示例为一个推理请求，先核实租户/数据权限/健康，语义模型同时判断类型、是否需要复杂推理、工具类别，再由路由策略选择满足当前健康容量与延迟预算的实例。政策禁用的模型即使概率最高也不可用。高风险问题低置信度必须走明确的人工或确定性失败路径，不自动扩大工具权限。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本次未验证H20/910。需要分别核对专用模型加载、custom_code、vision/extension、GatedDelta与loop各lap状态；原 Qwen 或 Muse Glimmer 的 generative engine 支持不能当对应决策模型已在原生 vLLM/SGLang/Ascend可执行。测试选择、概率归一、输入版本与 policy 版本、整请求端到端期限、负载下失败/超时、路由结果是否实际被接收。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                9
+              ],
+              "text": "本地 decide 的 Request.answer 可返回逐题 error；固定 86929f0 HTTP API 文档明确 /v1/decisions 逐题保留错误，而 /v1/systemone 对失败问题整请求拒绝（422/400/500/503/504按原因，batch 另有state）。不能把两端处理语义混成一个契约。真实服务要固定 API surface 与 runtime revision，负控缺题、重复id、无合格选项、解析错误、错误类型和 deadline，防止200却只返回部分正确结构。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：CPU 可重复的源码合同，而非模型实测",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "独立 fixture 使用 Python AST 从固定 Flash 源文件提取 way_through、runs_of、check、answer，不执行远程代码加载、torch 或模型；配合纯 Python 两路归一化及合同负控。实际输出：32物理/44执行，255选项；2000正文token、每题32 token，1/64/256/4096题分别1/1/1/16组，最大256组内问题；预算超最长/总量分别拒绝。Choice p=.9 得 confidence=.8；Noul p(yes)=.1非“90%准确”。单纯平均两路注意力不等价联合 softmax；缺题、逐题错误、超时均不计为合格请求。"
+            },
+            {
+              "type": "table",
+              "caption": "源码核对及部署计划（实际 GPU 尚未执行）",
+              "columns": [
+                "比较",
+                "固定变量",
+                "证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同文本分别问 vs 一次多问",
+                    "同权重、相同问题和选项、同输入token/媒体、header行为",
+                    "各题概率差/误判、端到端 p50/p95；记录≤64、>64与单问不同header"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "相同问数不同长度",
+                    "固定2K状态，混合长短问题",
+                    "padding、实际group数、GPU峰值、队列延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "BF16/FP8/INT4",
+                    "相同样本和阈值、按类别留出",
+                    "risk-coverage、低置信度比例、实际卡时/合格决策"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义模型与原生成式/规则基线",
+                    "同任务同权限/后端和SLO、记录真实调用",
+                    "错误路由率、fallback量、端到端成功率、额外请求成本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：以合格决策与完整请求为双重分母",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议门槛，不代表现有平台指标",
+              "columns": [
+                "指标",
+                "定义",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "完整决策请求率",
+                    "所有必需id存在且类型/值/终态正确；全请求分母",
+                    "局部HTTP成功却缺题或超期，必须失败/显式降级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "语义覆盖和错误率",
+                    "按安全/路由/工具不同风险记录接受、拒绝、误选、漏检",
+                    "留出集与实际影子负载都需达事先规定目标；平均准确率不能覆盖稀有危险类别"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "SLO合格请求/秒与决策/秒",
+                    "每个合格请求包含多个问题；分别计数，纳入队列、媒体与fallback",
+                    "零生成token不等于无限吞吐；不能只用 output tok/s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "每万合格决策卡时",
+                    "GPU总卡时、扩展/回退和空闲纳入成本；同质量、同负载",
+                    "仅单问延迟降低但总失败/尾延迟/质量不合格则不采用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：不把公开模型卡当 Day-0 生产准入",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                9
+              ],
+              "text": "Flash 参考实现与 router service 的现行 catalog/已发布版本、是否允许所有扩展、并发内核实现及 H20/昇腾910 的实际镜像、算子、热更新和故障隔离都未验证。官方卡片给的 MI325X 单请求数据不是这些设备的生产结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "方案价值取决于真实请求有多少可共享同一输入、是否确实存在多决策、高风险误拒/漏检成本及稳定性；不宣称作者榜单证明本地收益，也不将此定义为通用SOTA模型快讯。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-ascend-gbsa-hccl-initialization-order",
     "kind": "analysis",
     "title": "Qwen4 / Ascend 910B2：第一次 HCCL all-reduce 如何让下一次 GBSA metadata 失败",

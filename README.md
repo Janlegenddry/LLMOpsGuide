@@ -13,6 +13,7 @@
 - 内容导入与持续发布：[docs/radar-publishing.md](./docs/radar-publishing.md)
 - 完整报告格式与可导入示例：[docs/radar-report-format.md](./docs/radar-report-format.md)；正文、机制图、证据表及验证矩阵全部持久化。
 - 已核验官方来源及主题范围：[docs/radar-official-sources.md](./docs/radar-official-sources.md)。
+- SOTA 模型发现辅助：见 [docs/sota-discovery.md](./docs/sota-discovery.md)，公开目录双排序与覆盖诊断，不是自动发布或权重核验器。
 - 公开论文、博客、社区和新闻的显式引用字段：[docs/radar-public-citations.md](./docs/radar-public-citations.md)；核对原文不等于事实已验证。
 - 只读输出：`/LLMOpsGuide/api/radar.json`、`/LLMOpsGuide/radar/feed.xml`
 
@@ -29,7 +30,7 @@ npm install
 npm run dev
 ```
 
-需要 Node 24；也可使用其他已有 Node 版本管理工具。
+需要 Node 24；也可使用其他已有 Node 版本管理工具。公开模型发现脚本及其离线单元测试需要 Python 3.9+（标准库，无额外依赖）。
 
 打开终端显示的地址。由于线上站点位于项目路径，本地地址通常是 `http://localhost:4321/LLMOpsGuide/`。
 
