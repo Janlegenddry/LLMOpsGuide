@@ -231,9 +231,9 @@ export const fieldPaths: FieldPath[] = [
       },
       {
         "stage": "动手验证",
-        "title": "错误归因与摘流的 CPU 教学负控",
-        "href": "/radar/llmd-vllm-503-endpoint-ejection-attribution/#report-experiments",
-        "task": "复算超限输入、队列满和连接拒绝的503分类，对照502/gRPC及间歇200，记录误摘流影响。"
+        "title": "动手对照：503 错误归因与健康实例误摘流",
+        "href": "/labs/endpoint-ejection/",
+        "task": "切换坏请求、无头503、TCP真故障等6种场景，逐步比较两策略的摘流、正常请求和恢复；不要把教学数字当生产值。"
       },
       {
         "stage": "补充反例",
