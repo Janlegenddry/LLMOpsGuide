@@ -41,7 +41,7 @@ export function mountLibraryIndex(root: HTMLElement) {
     if (count) count.textContent = `${visible} 项内容`;
     if (empty) empty.hidden = visible > 0 || termPreview?.hidden===false;
     if (reset) reset.hidden = !Object.entries(filter).some(([key,value]) => key === 'query' ? value.trim() : value !== 'all');
-    history.replaceState(null,'',writeLibraryFilter(new URL(location.href),filter));
+    history.replaceState(history.state,'',writeLibraryFilter(new URL(location.href),filter));
   }
   query?.addEventListener('input',render);
   Object.values(selects).forEach(select => select?.addEventListener('change',render));

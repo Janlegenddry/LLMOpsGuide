@@ -11,7 +11,7 @@ import { withBase } from '../paths';
       </svg>
       <div class="search-dialog__control">
         <label for="search-input" id="search-title">搜索全部知识</label>
-        <input id="search-input" type="search" autocomplete="off" placeholder="例如：RadixCache 或前缀树" />
+        <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="search-results" aria-expanded="false" aria-describedby="search-count" autocomplete="off" placeholder="例如：RadixCache 或前缀树" />
       </div>
       <button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
@@ -60,13 +60,28 @@ import { withBase } from '../paths';
   let symbolFailed = false;
   let pending: Promise<void> | null = null;
   let failed = false;
-  let activeIndex = 0;
+  let activeIndex = -1;
+  let lastQuery='',lastScope:typeof scope='all',selectionTouched=false,restoreTarget:string|null=null;
+  let returnFocusOnClose=true;
+  type SearchReturn={query:string;scope:'all'|'chapters';href:string};
+  const returnKey='guanzhiSearchReturn';
+  function writeReturn(value:SearchReturn|null){
+    try{const state={...history.state};if(value)state[returnKey]=value;else delete state[returnKey];history.replaceState(state,'');}catch{/* navigation still works */}
+  }
+  function readReturn():SearchReturn|null{
+    try{const x=history.state?.[returnKey];return x&&typeof x.query==='string'&&x.query.length<=500&&['all','chapters'].includes(x.scope)&&typeof x.href==='string'&&x.href.startsWith('/')&&!x.href.startsWith('//')?x:null;}catch{return null;}
+  }
   let filtered: DiscoveryEntry[] = [];
   let lastOpenButton: HTMLElement | null = null;
 
   function render(query = "") {
     if (!results || !count || !empty) return;
     if (browse) { browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : ''); browse.hidden = scope === 'chapters'; }
+    const sameView=query===lastQuery&&scope===lastScope;
+    const preserveHref=restoreTarget||(sameView&&selectionTouched?filtered[activeIndex]?.href:null);
+    if(!sameView&&!restoreTarget)selectionTouched=false;
+    lastQuery=query;lastScope=scope;
+    const hadOptionFocus=[...document.querySelectorAll<HTMLAnchorElement>('.search-result')].includes(document.activeElement as HTMLAnchorElement);
     const wantsChapters = Boolean(query.trim()) || scope === 'chapters';
     const wantsCatalog = scope === 'all';
     const wantsSymbols=evidenceWanted(query,scope,chapterData);
@@ -83,8 +98,17 @@ import { withBase } from '../paths';
     const extra=proof.filter(r=>!chapterMatches.some(c=>c.href===r.href)).length;
 
     // Cap DOM work for broad queries; actual counts remain untruncated.
-    filtered = ranked.slice(0, query.trim() || scope === 'chapters' ? 80 : 24);
-    activeIndex = 0;
+    const limit=query.trim()||scope==='chapters'?80:24;
+    filtered=ranked.slice(0,limit);
+    let retainedBeyondLimit=false;
+    const remembered=preserveHref?ranked.find(r=>r.href===preserveHref):undefined;
+    if(remembered&&!filtered.some(r=>r.href===remembered.href)){filtered[filtered.length-1]=remembered;retainedBeyondLimit=true;}
+    activeIndex=preserveHref?filtered.findIndex(r=>r.href===preserveHref):filtered.length?0:-1;
+    const pendingSelection=Boolean(preserveHref&&activeIndex<0&&loading);
+    const lostSelection=Boolean(preserveHref&&activeIndex<0&&!loading);
+    if(pendingSelection)restoreTarget=preserveHref||null;
+    else {restoreTarget=null;if(lostSelection)selectionTouched=false;}
+    if(activeIndex>=0&&preserveHref)selectionTouched=true;
     results.innerHTML = "";
     empty.hidden = filtered.length > 0 || loading || unavailable;
     const matches = scope === 'all'
@@ -93,12 +117,15 @@ import { withBase } from '../paths';
     count.textContent = (loading ? '正在加载检索索引… · ' : unavailable ? '部分索引暂不可用 · ' : '')
       + (!query.trim() && scope === 'all' ? "最近更新 · 输入关键词检索章节与源码符号" : matches)
       + (extra ? `（含 ${extra} 个原文线索）` : '')
-      + (ranked.length > filtered.length ? `（显示前 ${filtered.length} 项，请缩小关键词范围）` : '');
+      + (ranked.length > filtered.length ? (retainedBeyondLimit?`（显示至多 ${filtered.length} 项，保留选中条目）`:`（显示前 ${filtered.length} 项，请缩小关键词范围）`) : '')
+      + (lostSelection?' · 上次选中项不可用，请用方向键重新选择':'');
 
     filtered.forEach((entry, index: number) => {
       const link = document.createElement("a");
       link.className = `search-result${index === activeIndex ? " is-active" : ""}`;
       link.href = entry.href;
+      link.id='search-option-'+index;
+      link.tabIndex=-1;
       link.setAttribute("role", "option");
       link.setAttribute("aria-selected", String(index === activeIndex));
       link.innerHTML = `<span class="search-result__section"></span><strong></strong><span class="search-result__description"></span>`;
@@ -108,8 +135,24 @@ import { withBase } from '../paths';
       if (section) section.textContent = entry.section;
       if (title) title.textContent = entry.title;
       if (description) description.textContent = entry.evidence || entry.description;
+      link.addEventListener('click',event=>{
+        if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+        // Save on the source history entry only, then let the real link navigate.
+        // This also closes the modal for same-document anchors (e.g. glossary).
+        writeReturn({query:input?.value||'',scope,href:entry.href});
+        closeSearch(false,true);
+      });
       results.append(link);
     });
+    syncActiveDescendant();
+    if(preserveHref&&activeIndex>=0)results.querySelector?.('#search-option-'+activeIndex)?.scrollIntoView({block:'nearest'});
+    if(hadOptionFocus&&dialog?.open)input?.focus({preventScroll:true});
+  }
+
+  function syncActiveDescendant(){
+    if(!input)return;
+    input.setAttribute('aria-expanded',String(Boolean(dialog?.open&&filtered.length)));
+    if(dialog?.open&&activeIndex>=0)input.setAttribute('aria-activedescendant','search-option-'+activeIndex);else input.removeAttribute('aria-activedescendant');
   }
 
   function loadIndex() {
@@ -183,7 +226,8 @@ import { withBase } from '../paths';
     if((scope === 'chapters' || input?.value.trim()) && !chapterFailed) void loadChapters();
     if(evidenceWanted(input?.value||'',scope,chapterData)&&!symbolFailed)void loadSymbols();
   }
-  function chooseScope(next: 'all' | 'chapters') {
+  function chooseScope(next: 'all' | 'chapters',restoring=false) {
+    if(!restoring){restoreTarget=null;selectionTouched=false;}
     scope = next;
     allScope?.setAttribute('aria-pressed',String(next==='all'));
     chapterScope?.setAttribute('aria-pressed',String(next==='chapters'));
@@ -196,33 +240,44 @@ import { withBase } from '../paths';
     const items = [...document.querySelectorAll<HTMLAnchorElement>(".search-result")];
     if (!items.length) return;
     activeIndex = (next + items.length) % items.length;
+    selectionTouched=true;restoreTarget=null;
     items.forEach((item, index) => {
       const selected = index === activeIndex;
       item.classList.toggle("is-active", selected);
       item.setAttribute("aria-selected", String(selected));
     });
+    syncActiveDescendant();
     items[activeIndex]?.scrollIntoView({ block: "nearest" });
   }
 
-  function openSearch(opener?: HTMLElement | null) {
+  function openSearch(opener?: HTMLElement | null,restore?:SearchReturn) {
     if (!dialog || !input) return;
-    lastOpenButton = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    dialog.showModal();
-    chooseScope(opener?.dataset.searchScope === "chapters" ? "chapters" : "all");
+    const active=document.activeElement;
+    const visibleOpener=[...openButtons].find(b=>b.getClientRects?.().length);
+    const priorOpener=lastOpenButton&&(!lastOpenButton.getClientRects||lastOpenButton.getClientRects().length)?lastOpenButton:visibleOpener;
+    const externalFocus=active instanceof HTMLElement&&active!==input&&active!==document.body&&!dialog.contains?.(active)?active:null;
+    lastOpenButton=opener||(restore?visibleOpener||priorOpener:externalFocus||priorOpener)||null;
+    if(restore){input.value=restore.query;restoreTarget=restore.href;selectionTouched=true;}
+    else writeReturn(null);
+    if(!dialog.open)dialog.showModal();
+    chooseScope(restore?.scope||(opener?.dataset.searchScope==='chapters'?'chapters':'all'),Boolean(restore));
     document.querySelector(".site-frame")?.setAttribute("inert", "");
     window.setTimeout(() => input.focus(), 0);
   }
 
-  function closeSearch() {
+  function closeSearch(restoreFocus=true,keepHistory=false) {
     if (!dialog) return;
+    returnFocusOnClose=restoreFocus;
+    if(!keepHistory)writeReturn(null);
     dialog.close();
+    syncActiveDescendant();
     document.querySelector(".site-frame")?.removeAttribute("inert");
-    lastOpenButton?.focus({ preventScroll: true });
+    if(restoreFocus)lastOpenButton?.focus({preventScroll:true});
   }
 
   openButtons.forEach((button) => { if(button.dataset.searchScope === "chapters") button.hidden = false; button.addEventListener("click", () => openSearch(button)); });
-  closeButton?.addEventListener("click", closeSearch);
-  input?.addEventListener("input", () => { render(input.value); loadWanted(); });
+  closeButton?.addEventListener("click",()=>closeSearch());
+  input?.addEventListener("input", () => { restoreTarget=null;selectionTouched=false;render(input.value); loadWanted(); });
   allScope?.addEventListener("click",()=>chooseScope('all'));
   chapterScope?.addEventListener("click",()=>chooseScope('chapters'));
   retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(input?.value||'',scope,chapterData))void loadSymbols(); });
@@ -235,8 +290,12 @@ import { withBase } from '../paths';
   });
   dialog?.addEventListener("close", () => {
     document.querySelector(".site-frame")?.removeAttribute("inert");
-    lastOpenButton?.focus({ preventScroll: true });
+    syncActiveDescendant();
+    if(returnFocusOnClose)lastOpenButton?.focus({preventScroll:true});
   });
+  function restoreSearchReturn(){const state=readReturn();if(state)openSearch(null,state);}
+  window.addEventListener?.("pageshow",restoreSearchReturn);
+  window.addEventListener?.("popstate",restoreSearchReturn);
 
   document.addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -248,12 +307,15 @@ import { withBase } from '../paths';
     if (event.key === "Escape") {
       event.preventDefault();
       closeSearch();
-    } else if (event.key === "ArrowDown") {
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const items=[...document.querySelectorAll<HTMLAnchorElement>('.search-result')];
+      const focused=items.indexOf(document.activeElement as HTMLAnchorElement);
+      if(document.activeElement!==input&&focused<0)return;
+      if(!items.length)return;
       event.preventDefault();
-      updateActive(activeIndex + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      updateActive(activeIndex - 1);
+      if(focused>=0){activeIndex=focused;input?.focus({preventScroll:true});}
+      const delta=event.key==='ArrowDown'?1:-1;
+      updateActive(activeIndex<0?(delta>0?0:items.length-1):activeIndex+delta);
     } else if (event.key === "Enter" && document.activeElement === input) {
       event.preventDefault();
       const target = document.querySelectorAll<HTMLAnchorElement>(".search-result")[activeIndex];

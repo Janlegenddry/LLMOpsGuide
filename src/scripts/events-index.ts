@@ -17,7 +17,7 @@ export function mountEventsIndex(root:HTMLElement,{now=()=>new Date(),refreshMs=
     }
     if(count)count.textContent=`${visible} 个活动`;if(empty)empty.hidden=visible>0;
     if(reset)reset.hidden=filter.query.trim()===''&&filter.view==='all'&&filter.phase==='all';
-    if(write)history.replaceState(null,'',writeEventsFilter(new URL(location.href),filter));
+    if(write)history.replaceState(history.state,'',writeEventsFilter(new URL(location.href),filter));
   }
   const change=()=>render(),restoreAndRender=()=>{restore();render(false);},submit=(event:Event)=>{event.preventDefault();render();};
   const clear=()=>{if(query)query.value='';if(view)view.value='all';if(phase)phase.value='all';render();query?.focus();};

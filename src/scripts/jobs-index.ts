@@ -18,7 +18,7 @@ export function mountJobsIndex(root: HTMLElement) {
     if(count)count.textContent=`${visible} 个岗位`;
     if(empty)empty.hidden=visible>0;
     if(reset)reset.hidden=!Object.entries(filter).some(([k,v])=>k==='query'?v.trim():v!=='all');
-    if(write)history.replaceState(null,'',writeJobsFilter(new URL(location.href),filter));
+    if(write)history.replaceState(history.state,'',writeJobsFilter(new URL(location.href),filter));
   }
   query?.addEventListener('input',()=>render());
   Object.values(selects).forEach(select=>select?.addEventListener('change',()=>render()));

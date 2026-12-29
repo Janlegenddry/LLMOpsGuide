@@ -61,11 +61,12 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   assert.equal(elements['#search-recovery'].hidden,true);
   assert.equal(elements['#search-results'].children.length,1);
   assert.equal(elements['#search-results'].children[0].querySelector('strong').textContent,'KV Cache <示意>');
+  assert.equal(elements['#search-results'].children[0].tabIndex,-1);assert.equal(elements['#search-input'].getAttribute('aria-activedescendant'),'search-option-0');
   assert.equal(elements['#search-browse'].href,'/LLMOpsGuide/library/?query='+encodeURIComponent('ｋｖ GPU'));
   elements['#search-input'].value='维度';elements['#search-input'].dispatchEvent(new Event('input'));
   assert.equal(elements['#search-results'].children[0].href,'/LLMOpsGuide/glossary/#dim');assert.match(elements['#search-count'].textContent,/1 个术语/);
   elements['#search-input'].value='';elements['#search-input'].dispatchEvent(new Event('input'));
-  key('ArrowDown');key('Enter');assert.equal(openedHref,'/LLMOpsGuide/roadmap/llmops-roadmap/');
+  key('ArrowDown');assert.equal(elements['#search-input'].getAttribute('aria-activedescendant'),'search-option-1');key('Enter');assert.equal(openedHref,'/LLMOpsGuide/roadmap/llmops-roadmap/');assert.equal(elements['#search-dialog'].open,false);key('k',true);
   elements['#search-input'].value='none';elements['#search-input'].dispatchEvent(new Event('input'));assert.ok(!elements['#search-empty'].hidden);assert.equal(elements['#search-results'].children.length,0);
   elements['#search-scope-chapters'].click();
   elements['#search-input'].value='前缀树';elements['#search-input'].dispatchEvent(new Event('input'));
