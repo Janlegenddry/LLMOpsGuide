@@ -118,4 +118,5 @@ export const entries: NoteEntry[] = [
     status: "已发布",
     updated: "2026-08-09",
   },
+  { title: "流式输出完整性实验：SSE、终态与断流", description: "逐帧回放 reasoning、content、tool_calls 及 error、finish_reason、DONE、EOF，对照协议终态、用户文本、工具参数与有意限长。", href: "/labs/stream-gate/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","稳定性","流式输出","可观测性"], keywords: ["SSE","断流","finish_reason","length","[DONE]","EOF","reasoning_content","tool_calls","交互实验"] },
 ];
