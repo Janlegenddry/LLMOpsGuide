@@ -22,10 +22,11 @@ test('routine checks do not masquerade as additions; substantive changes remain 
  assert.equal(recordChanges([],[row(r)])[0].change,'new');
 });
 test('curated Radar navigation does not bury real technical updates in the daily feed',()=>{
- const r={id:'a',title:'Report',summary:'Original',related:[],report:{version:1,sections:[]}};
+ const r={id:'a',title:'Report',summary:'Original',topics:['vLLM'],related:[],report:{version:1,sections:[]}};
  const crosslinked={...r,related:[{title:'Counterexample',path:'/radar/b/'}]};
  const row=x=>({key:'radar:a',digest:significantDigest(x,'radar')});
  assert.deepEqual(recordChanges([row(r)],[row(crosslinked)]),[]);
+ assert.deepEqual(recordChanges([row(r)],[row({...crosslinked,topics:['vLLM','推理 RSI']})]),[]);
  assert.equal(recordChanges([],[row(crosslinked)])[0].change,'new');
  assert.equal(recordChanges([row(r)],[row({...crosslinked,summary:'New finding'})])[0].change,'updated');
  assert.equal(recordChanges([row(r)],[row({...crosslinked,report:{version:1,sections:[{id:'new',title:'Evidence'}]}})])[0].change,'updated');

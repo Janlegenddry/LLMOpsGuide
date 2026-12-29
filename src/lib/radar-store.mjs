@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { validateReport } from './radar-report.mjs';
 import { officialSource, communityURL, isOfficialCitation, citationCategories, peerReviewNames } from './radar-sources.mjs';
 
-export const topics = ['SGLang', 'GPU 通信', 'KV Cache', 'PD 分离', '投机解码', '故障分析', 'vLLM', 'NPU/昇腾', '推理编译', '服务调度', '分布式训练'];
+export const topics = ['SGLang', 'GPU 通信', 'KV Cache', 'PD 分离', '投机解码', '故障分析', 'vLLM', 'NPU/昇腾', '推理编译', '服务调度', '推理 RSI', '分布式训练'];
 export const kindNames = { release: '版本动态', analysis: '深度解读', reading: '阅读清单' };
 const fail = (message) => { throw new Error(message); };
 const keys = (object, allowed, name) => {

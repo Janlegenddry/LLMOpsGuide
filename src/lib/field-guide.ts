@@ -97,7 +97,7 @@ export const fieldPaths: FieldPath[] = [
       {condition:'匹配试验满足预设条件',next:'仅成为待评审的候选；真实灰度、回退与生产批准仍是独立门。'},
     ],
     links:[
-      {stage:'原理',title:'Armil：递归提案不等于自行判卷',href:'/radar/armil-independent-verification-serving-rsi/#report-mechanism',task:'画出提案、裁判、晋级控制，识别可被候选影响的证据。'},
+      {stage:'原理',title:'Herschel 产业实证：线上机制→受控实验→专家放量',href:'/radar/herschel-production-inference-rsi-evidence-loop/#report-mechanism',task:'保留引发瓶颈的真实依赖、同负载独立验证；把作者测量与本地教学分开，并识别专家灰度职责。'},
       {stage:'公开案例',title:'EvoServe H20：饱和吞吐与重启失守',href:'/radar/evoserve-h20-restart-slo-rsi/#report-evidence',task:'分开两组负载，并核对重启单次复测的结论，不照抄吞吐数字。'},
       {stage:'动手验证',title:'RSInfer 独立冷启动验证矩阵',href:'/radar/rsinfer-cold-rebuild-release-gate/#report-experiments',task:'在站内实验矩阵中选择暖态、独立冷启动、回退对照，列出各组排除的假设。'},
       {stage:'补充反例',title:'Harness：原则、目标、实证三层规则',href:'/harness/#principles-goals-empirical-research',task:'用完整成功下降或样本不匹配的负例测裁判，而不是新增一套通用准出平台。'},
