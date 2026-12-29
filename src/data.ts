@@ -66,6 +66,7 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  { title: "Mamba state 对齐：KV 行存在与递归状态错位实验", description: "同一7-token合成序列，对照完整重算、对齐checkpoint和错用live state；分开KV行、卷积历史、递归状态与安全门。", href: "/labs/mamba-state/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","KV Cache","基础体系"], keywords: ["Mamba","SSM","state","checkpoint","recurrent","Radix Cache","session-local","conv history"] },
   { title: "一个 token KV Cache 字节数：跨架构容量实验", description: "GQA/MHA 与 MLA、Full/SWA、Page 取整、TP 分片和副本、独立状态与每 rank 并发预算的精确字节账。", href: "/labs/kv-capacity/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","KV Cache","基础体系"], keywords: ["KV Cache","bytes/token","MLA","GQA","MHA","SWA","Mamba","TP","GiB","NVFP4","容量"] },
   { title: "RDMA / hostNetwork / PP：控制与数据路径实验", description: "切换同机/跨机、hostNetwork 与双网 Pod、TCP/RDMA、Host MR/GDR，观察控制握手、NIC 和内存条件。", href: "/labs/rdma-path/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","网络通信","基础体系"], keywords: ["RDMA","hostNetwork","PP","SR-IOV","Multus","GPUDirect","Mooncake","KV transfer","activation"] },
   { title: "Hidden Size、Vocab Size 与 Logits：逐元素采样实验", description: "从3×4隐藏状态与6×4输出权重逐元素复算 logits、温度、Top-k、Top-p、token ID与解码。", href: "/labs/logits-sampling/", section: "基础体系", status: "已发布", updated: "2026-12-30", topics: ["基础体系","推理服务","模型计算"], keywords: ["Hidden Size","Vocab Size","Logits","采样","softmax","lm_head","token ID"] },
