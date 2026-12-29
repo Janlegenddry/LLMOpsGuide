@@ -64835,9 +64835,9 @@
     "id": "vllm-ascend-encoder-cache-async-admission",
     "kind": "analysis",
     "title": "vLLM-Ascend 多图排队：encoder 缓存什么时候才可回收？",
-    "summary": "vLLM v0.34.0 与 v0.34.1rc0 的源码对照表明，调度何时释放已消费的 encoder 缓存会影响下一步多图准入。把上游合入、Ascend 待审移植和实机证据分开，附隔离回放与灰度验收。",
+    "summary": "vLLM v0.34.0、v0.34.1rc0及正式v0.35.0对照：encoder cache在调度期释放可改善多图准入机制。Ascend旧移植#23412于12/16关闭未合并，作者说明被上游版本升级替代；没有NPU真实收益证据。",
     "publishedAt": "2026-11-26",
-    "reviewedAt": "2026-11-30",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "vLLM",
       "NPU/昇腾",
@@ -64879,6 +64879,28 @@
         "title": "vLLM v0.34.1rc0 · 预发布标签调度代码",
         "url": "https://github.com/vllm-project/vllm/blob/v0.34.1rc0/vllm/v1/core/sched/scheduler.py",
         "accessedAt": "2026-11-30"
+      },
+      {
+        "title": "Ascend #24641：升级至上游v0.35.0，12/15合入",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/24641",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式vLLM v0.35.0发布（12/8）",
+        "url": "https://github.com/vllm-project/vllm/releases/tag/v0.35.0",
+        "publishedAt": "2026-12-08",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式vLLM v0.35.0 scheduler固定源码 · 两阶段free",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/core/sched/scheduler.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Ascend v0.35.0rc1预发行（12/22）上游对齐说明",
+        "url": "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.35.0rc1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -64892,9 +64914,23 @@
       },
       {
         "status": "pending",
-        "text": "Ascend #23412 尚未合入，目标硬件端到端效果待验证。",
+        "text": "Ascend #23412于12/16关闭且未合入，作者明确由上游v0.35.0升级替代；目标硬件端到端效果待验证。",
         "sourceIndices": [
-          1
+          1,
+          5,
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "正式上游vLLM v0.35.0的_update_after_schedule与update_from_output都含_free_encoder_inputs；Ascend #24641主干升级至v0.35.0，后续rc1发布说明与其对齐。",
+        "sourceIndices": [
+          5,
+          6,
+          7,
+          8
         ]
       }
     ],
@@ -64910,7 +64946,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "2026-11-30 公开源码及 PR 核验；作者结果与原创实验设计分开。未在目标 NPU/H20 跑压测，未建议直接修改线上。",
+      "scope": "2026-11-30 公开源码及 PR 核验；作者结果与原创实验设计分开。未在目标 NPU/H20 跑压测，未建议直接修改线上。 2026-12-29补核原PR关闭原因、Ascend main2main合入及正式upstream/Ascend RC源码与版本边界。",
       "sections": [
         {
           "id": "conclusion",
@@ -64925,13 +64961,24 @@
                 3,
                 4
               ],
-              "text": "同一个多图请求如果空载能跑、和小图请求混跑却迟迟进不了批次，应该先区分 encoder 缓存的可回收容量与解码 KV 池，而不是看到排队就加卡。vLLM v0.34.0 的固定标签在结果处理阶段释放已消费 encoder 输入；上游已合入调度时释放，v0.34.1rc0 的固定源码也已出现这个调用。Ascend #23412 是面向 v0.34.0 的开放移植提案，不等于已合入或发版。"
+              "text": "同一个多图请求如果空载能跑、和小图请求混跑却迟迟进不了批次，应该先区分 encoder 缓存的可回收容量与解码 KV 池，而不是看到排队就加卡。vLLM v0.34.0 的固定标签在结果处理阶段释放已消费 encoder 输入；上游已合入调度时释放，v0.34.1rc0 的固定源码也已出现这个调用。11/30初核时，Ascend #23412是面向v0.34.0的开放移植提案，而非已合入或发版。12/29补核：该PR已于12/16关闭未合并，作者明确由#24641升级上游v0.35.0而被替代。"
             },
             {
               "type": "paragraph",
               "basis": "inference",
               "sourceIndices": [],
               "text": "最有价值的验证不是把所有请求的平均 TTFT 再测一遍，而是用同一批多图请求，分别测它独跑、与小图混跑时的首次被选中时刻、等待步数、真实首包和完整响应。用结果定是否值得消耗 NPU 回归资源。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "12/8正式上游vLLM v0.35.0固定源码已在_update_after_schedule和update_from_output均调用_free_encoder_inputs；Ascend main2main #24641 12/15 merge 6611769732，并在12/22的v0.35.0rc1预发行说明明确对齐上游0.35.0。不要将已关闭补丁重新当作待上线开关，或把RC当Ascend稳定正式版、目标镜像与硬件验证。"
             }
           ]
         },
@@ -65064,7 +65111,15 @@
                 1,
                 2
               ],
-              "text": "Ascend 提案仅在 v0.34.0 的分支逻辑上包装基类更新方法，先执行原方法，再检查计划内请求是否带 encoder 输入；不复制上游同一 PR 的多图预算提前拒绝或前端 sender cache 失效修复。不能把上游三个改动合写成这个插件补丁的能力。"
+              "text": "Ascend 提案仅在 v0.34.0 的分支逻辑上包装基类更新方法，先执行原方法，再检查计划内请求是否带 encoder 输入；不复制上游同一 PR 的多图预算提前拒绝或前端 sender cache 失效修复。不能把上游三个改动合写成这个插件补丁的能力。 这段保留历史设计；12/16作者确认该vllm_version_is(\"0.34.0\")条件下窄补丁不再适用于升级后的main，未合并关闭。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                7
+              ],
+              "text": "正式v0.35.0静态源码AST复核两个函数都有_free_encoder_inputs调用：调度更新释放已完成输入，输出处理仍释放被pending output placeholders暂留的条目。只是固定版本代码证据，没有运行NPU服务、没有证明所有调用分支或实际设备内存即时释放。"
             }
           ]
         },
@@ -65106,7 +65161,7 @@
                 },
                 {
                   "cells": [
-                    "Ascend #23412，未合入",
+                    "11/30旧候选 Ascend #23412，未合入",
                     "提案作者报告新 CPU 测试 5 通过，同时说明未在 NPU 做性能验证。",
                     "更早提交的 CPU 绿灯不能替代当前头提交或硬件证据。"
                   ],
@@ -65124,6 +65179,31 @@
                   "basis": "author",
                   "sourceIndices": [
                     2
+                  ]
+                },
+                {
+                  "cells": [
+                    "12/16关闭#23412",
+                    "作者称v0.34-only版本门不再触发；#24641升级已合入，旧移植被替代",
+                    "并非#23412合入，也非所有旧镜像已升级"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "上游正式v0.35.0 / Ascend v0.35.0rc1",
+                    "正式上游两处回收调用存在；RC说明对齐0.35.0",
+                    "不等价稳定版Ascend、实际启用路径、真实多图NPU性能"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    6,
+                    7,
+                    8
                   ]
                 }
               ]
@@ -65295,7 +65375,7 @@
                 1,
                 2
               ],
-              "text": "公开提案仍开放；提案作者没有给出 NPU 量化收益。上游另明确列出一个未处理的 Rust 分块预填充单项超预算边界，不从本次修复外推。"
+              "text": "公开提案12/16已关闭未合并，作者说明为上游升级替代；提案作者没有给出 NPU 量化收益。上游另明确列出一个未处理的 Rust 分块预填充单项超预算边界，不从本次修复外推。"
             }
           ]
         }
@@ -73395,9 +73475,9 @@
     "id": "vllm-ascend-mooncake-dcp-rank-identity",
     "kind": "analysis",
     "title": "Mooncake DCP 条带归属调查：传输成功为何仍可能用错 KV",
-    "summary": "围绕仍开放的 Ascend #22129 / #22144 / #22138，区分坐标与组内身份，独立复核排列差异，给出分路径、分版本的正确性验收方案；不是已发布修复。",
+    "summary": "Ascend #22129/#22138仍开放；原#22144于12/8关闭未合并。12/29补核最终候选混版本反证及v0.35.0rc1另一套排序映射；区分坐标、目的组内身份与正式产物。",
     "publishedAt": "2026-11-17",
-    "reviewedAt": "2026-11-18",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "vLLM",
       "NPU/昇腾",
@@ -73447,16 +73527,60 @@
         "title": "vLLM v0.33.0 · DCP 组构建代码",
         "url": "https://github.com/vllm-project/vllm/blob/v0.33.0/vllm/distributed/parallel_state.py",
         "accessedAt": "2026-11-18"
+      },
+      {
+        "title": "最终关闭候选2737f6a · _get_remote_dcp_rank",
+        "url": "https://github.com/real-CLiang/vllm-ascend/blob/2737f6ad0921a1277dc001f92071bc0b608c01b9/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend PR #22144 作者",
+          "status": "attributed",
+          "note": "固定最终关闭候选源码；未进入主线，不代表修复上线。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Ascend v0.35.0rc1预发行 · 2026-12-22",
+        "url": "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.35.0rc1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定rc1 4ec4888 · Push worker调用rank映射",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/4ec488863837a0b4562a6217c302c3fa96652d9f/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/push_worker.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定rc1 4ec4888 · worker_rank_to_dcp_rank",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/4ec488863837a0b4562a6217c302c3fa96652d9f/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/utils.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "上游vLLM v0.35.0 · DCP有序组固定标签",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/distributed/parallel_state.py",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
       {
         "status": "pending",
-        "text": "问题与修复仍开放；没有本地设备端到端复现或发布覆盖证明。",
+        "text": "#22129/#22138仍Open；#22144于12/8关闭未合并。旧作者测试与新发布候选的独立源码核对不证明目标部署传输正确。",
         "sourceIndices": [
           0,
           1,
-          2
+          2,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "Ascend v0.35.0rc1固定源码的Push通过worker_rank_to_dcp_rank推导已排序DCP身份；上游v0.35.0固定源码确有有序DCP组。",
+        "sourceIndices": [
+          6,
+          7,
+          8,
+          9
         ]
       }
     ],
@@ -73473,7 +73597,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "2026-11-18 公开源码与开放 issue/PR 核对；独立执行纯 Python 排列探针；未运行 NPU、Mooncake 设备传输或模型端到端测试。",
+      "scope": "2026-11-18 公开源码与开放 issue/PR 核对；独立执行纯 Python 排列探针；未运行 NPU、Mooncake 设备传输或模型端到端测试。 2026-12-29复核关闭PR、固定release candidate源及CPU纯函数负控；非实际传输。",
       "sections": [
         {
           "id": "conclusion",
@@ -73487,13 +73611,24 @@
                 1,
                 2
               ],
-              "text": "这是一项有明确触发条件的正确性调查，不是发布公告。2026-11-18 核对时，#22129、#22144 与 #22138 均仍开放。应优先检查采用 Mooncake、P/D 分离、排序 DCP 组且 PCP>1、DCP>PCP 的组合；不据此断言所有昇腾推理服务受影响。"
+              "text": "这是一项有明确触发条件的正确性调查，不是发布公告。2026-11-18 核对时，#22129、#22144 与 #22138 均仍开放。应优先检查采用 Mooncake、P/D 分离、排序 DCP 组且 PCP>1、DCP>PCP 的组合；不据此断言所有昇腾推理服务受影响。 12/29重核：#22144已于12/8关闭未合并，两个issue仍Open。"
             },
             {
               "type": "paragraph",
               "basis": "inference",
               "sourceIndices": [],
               "text": "真正可迁移的运维结论是：传输完成只证明字节到达，不能证明字节属于这个 rank 的 KV 条带。把目的端实际组内身份与发送端理解的一致性纳入准入，比仅检查通信错误率更有效。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6,
+                7,
+                8,
+                9
+              ],
+              "text": "正式预发行v0.35.0rc1另有排序映射机制，不是#22144已经合入；仅静态源码与本地排列可验证，不证明跨版本双方身份兼容。"
             }
           ]
         },
@@ -73681,7 +73816,32 @@
                 1,
                 2
               ],
-              "text": "拟议修复让 FullAttention/MLA Push 读取握手 dcp_rank；未分片层无需查条带身份。混合版本中，缺少该字段的危险组合应拒绝，安全组合保留回退。Mamba、whole-spec 和 Pull 不在该 PR 的修复范围。"
+              "text": "11/18原稿所画初始拟议设计：拟议修复让 FullAttention/MLA Push 读取握手 dcp_rank；未分片层无需查条带身份。混合版本中，缺少该字段的危险组合应拒绝，安全组合保留回退。Mamba、whole-spec 和 Pull 不在该 PR 的修复范围。 后续候选曾改走发送端检测排序，已关闭；原图仅保留为历史设计对照，不能理解成最终候选/现行release握手。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "text": "最终关闭候选2737f6a调用本地_dcp_groups_sorted()，基于本地安装的vLLM源判断排序，然后由坐标推目标rank；并非初稿的目的端握手dcp_rank。11/18 reviewer明确指出：排序P与旧TP-major D混合时，TP1/PCP0可出现发送端算1、实际D条带2；作者关闭于12/8，未发现公开明确关闭原因，不能断言review是唯一原因。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                7,
+                8,
+                9
+              ],
+              "text": "固定Ascend rc1 Push另走worker_rank_to_dcp_rank(remote_worker_rank,remote.pcp_size,remote_dcp_size)，按排序后的PCP/TP组内位置转换；上游vLLM v0.35.0的DCP组也按global rank排序。该helper没有读取远端排序证据；对本报告完整TP×PCP分组的纯排列，本站固定函数输入[0,1,2,3]得到[0,2,1,3]，和有序目的组一致。若远端真实仍旧顺序，只拿本地公式不能保证对应。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站独立CPU复核只抽取公开实际helper及关闭候选纯计算方法（本地sorted开关用stub），不运行vLLM、设备或连接器。上述混版本负控计算旧目的端身份2 vs候选1；未复现真实KV误写，不声称rc1所有拓扑兼容。"
             }
           ]
         },
@@ -73700,7 +73860,7 @@
               "rows": [
                 {
                   "cells": [
-                    "公开 issue 与 PR 仍开放",
+                    "11/18初核：公开 issue 与 PR 仍开放",
                     "问题和修复正在讨论",
                     "已合入、已发版、生产已修好"
                   ],
@@ -73742,6 +73902,34 @@
                   ],
                   "basis": "inference",
                   "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "12/29重核旧PR",
+                    "两issue Open；#22144 12/8已关闭且未合并，最终版本已改变设计",
+                    "原因未明确，不能宣称最终合入或故障已修复"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "12/22正式预发行 v0.35.0rc1",
+                    "固定4ec4888另有排序映射helper；上游0.35.0 DCP排序",
+                    "RC不同于正式稳定Ascend版/实际镜像；非跨版本NPU证据"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
                 }
               ]
             },
@@ -73994,7 +74182,7 @@
               "type": "paragraph",
               "basis": "pending",
               "sourceIndices": [],
-              "text": "尚未运行 NPU、Mooncake 真实传输或模型端到端实验；没有掌握任何具体生产镜像与拓扑。未确认最终合入提交、发布标签及 Mamba/Pull 等相邻路径的解决方案。本地结果只支持排列层面的差异。"
+              "text": "尚未运行 NPU、Mooncake 真实传输或模型端到端实验；没有掌握任何具体生产镜像与拓扑。未确认最终合入提交、发布标签及 Mamba/Pull 等相邻路径的解决方案。本地结果只支持排列层面的差异。 12/29补核关闭状态确定；另有rc1排序映射但未证明目标混版本兼容、Mamba/Pull端到端正确性。"
             },
             {
               "type": "paragraph",
