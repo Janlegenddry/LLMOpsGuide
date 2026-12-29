@@ -119,4 +119,5 @@ export const entries: NoteEntry[] = [
     updated: "2026-08-09",
   },
   { title: "流式输出完整性实验：SSE、终态与断流", description: "逐帧回放 reasoning、content、tool_calls 及 error、finish_reason、DONE、EOF，对照协议终态、用户文本、工具参数与有意限长。", href: "/labs/stream-gate/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","稳定性","流式输出","可观测性"], keywords: ["SSE","断流","finish_reason","length","[DONE]","EOF","reasoning_content","tool_calls","交互实验"] },
+  { title: "TP / PP 选型实验：8 卡与 16 卡", description: "四种同卡数拓扑对照，逐层显示 rank、逻辑 KV head、AllReduce、PP 激活与 microbatch 流水线气泡。", href: "/labs/parallel/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","GPU 通信","推理并行","KV Cache"], keywords: ["TP8","TP16","TP4PP2","TP8PP2","AllReduce","pipeline bubble","交互实验"] },
 ];
