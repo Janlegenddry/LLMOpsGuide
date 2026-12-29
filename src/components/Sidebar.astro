@@ -32,7 +32,7 @@ const groups = [
 const active=(href:string)=>href==='/'?currentPath===withBase('/'):href.includes('#')?false:href==='/labs/'?['/labs/','/handbooks/','/infrastructure/hardware-3d/','/observability/inference-animation/'].some(p=>currentPath.startsWith(withBase(p))):href==='/library/'?currentPath.startsWith(withBase('/library/'))||currentPath.startsWith(withBase('/domains/')):currentPath.startsWith(withBase(href));
 ---
 
-<button class="site-sidebar__scrim" type="button" data-nav-close aria-label="关闭知识库目录"></button>
+<button class="site-sidebar__scrim" type="button" data-nav-close tabindex="-1" aria-hidden="true" aria-label="关闭知识库目录"></button>
 <aside class="site-sidebar" id="site-sidebar" aria-label="知识库导航">
   <div class="site-sidebar__mast">
     <Brand />
@@ -84,27 +84,65 @@ const active=(href:string)=>href==='/'?currentPath===withBase('/'):href.includes
   const closeButtons = document.querySelectorAll<HTMLButtonElement>("[data-nav-close]");
   const desktopQuery = window.matchMedia("(min-width: 64rem)");
 
-  function setNavigation(open: boolean) {
-    const isDesktop = desktopQuery.matches;
-    root.toggleAttribute("data-nav-open", open && !isDesktop);
-    openButton?.setAttribute("aria-expanded", String(open && !isDesktop));
-    sidebar?.toggleAttribute("inert", !isDesktop && !open);
-    if (open && !isDesktop) sidebar?.querySelector<HTMLButtonElement>("[data-nav-close]")?.focus({ preventScroll: true });
+  const background = [...document.querySelectorAll<HTMLElement>(".site-main, .mobile-header, .skip-link")];
+  const searchDialog = document.querySelector<HTMLDialogElement>("#search-dialog");
+  let drawerOpen = false, navigationVersion = 0;
+
+  function setNavigation(open: boolean, restoreFocus = false) {
+    const isDesktop = desktopQuery.matches, version = ++navigationVersion;
+    drawerOpen = open && !isDesktop;
+    root.toggleAttribute("data-nav-open", drawerOpen);
+    openButton?.setAttribute("aria-expanded", String(drawerOpen));
+    sidebar?.toggleAttribute("inert", !isDesktop && !drawerOpen);
+    // Search owns inert on the whole site-frame separately. Do not clear it
+    // here; on closing search, the mobile drawer's background stays inert.
+    if (drawerOpen) {
+      sidebar?.setAttribute("role", "dialog");
+      sidebar?.setAttribute("aria-modal", "true");
+      const close = sidebar?.querySelector<HTMLButtonElement>("[data-nav-close]");
+      // Establish the visible drawer before making its opener inert. The
+      // fallback also covers touch browsers that settle CSS/inert asynchronously.
+      close?.getBoundingClientRect();
+      const ensureFocus = () => {
+        if (version===navigationVersion && drawerOpen && !searchDialog?.open && !sidebar?.contains(document.activeElement)) close?.focus({ preventScroll: true });
+      };
+      ensureFocus();
+      for (const el of background) el.setAttribute("inert", "");
+      requestAnimationFrame(ensureFocus);
+      sidebar?.addEventListener("transitionend", ensureFocus, { once: true });
+      window.setTimeout(() => { sidebar?.removeEventListener("transitionend", ensureFocus); ensureFocus(); }, 240);
+    } else {
+      for (const el of background) el.removeAttribute("inert");
+      sidebar?.removeAttribute("role");
+      sidebar?.removeAttribute("aria-modal");
+      if (restoreFocus && !isDesktop && !searchDialog?.open) openButton?.focus({ preventScroll: true });
+    }
   }
 
   openButton?.addEventListener("click", () => setNavigation(true));
-  closeButtons.forEach((button) => button.addEventListener("click", () => {
-    setNavigation(false);
-    openButton?.focus({ preventScroll: true });
-  }));
-  sidebar?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setNavigation(false)));
+  closeButtons.forEach((button) => button.addEventListener("click", () => setNavigation(false, true)));
+  sidebar?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setNavigation(false, true)));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && root.hasAttribute("data-nav-open")) {
-      setNavigation(false);
-      openButton?.focus({ preventScroll: true });
+    // The native modal search may be opened from the drawer. One Escape
+    // closes only that dialog (regardless of listener ordering).
+    if (!drawerOpen || event.defaultPrevented || searchDialog?.open || event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setNavigation(false, true);
+    }
+    if (event.key === "Tab") {
+      const items = [...(sidebar?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]") || [])]
+        .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0 && !el.closest("[inert]"));
+      if (!items.length) return;
+      const first=items[0],last=items[items.length-1],active=document.activeElement;
+      if (!sidebar?.contains(active) || (event.shiftKey && active===first) || (!event.shiftKey && active===last)) {
+        event.preventDefault();
+        (event.shiftKey?last:first).focus();
+      }
     }
   });
   desktopQuery.addEventListener("change", () => setNavigation(false));
+  window.addEventListener("pagehide", () => setNavigation(false));
   setNavigation(false);
 
   const themeToggles = document.querySelectorAll<HTMLButtonElement>(".theme-toggle");
