@@ -1,3 +1,9 @@
+// Reviewed per-record terminology; never expand a query by treating RDMA and
+// hostNetwork as synonyms. The Chinese phrase names the actual report subject.
+const radarCatalogTerms:Record<string,string[]> = {
+  'multinode-inference-rdma-hostnetwork-transport':['宿主机网络'],
+};
+export const radarCatalogKeywords = (id:string) => [...(radarCatalogTerms[id]||[])];
 export type LibraryFilter = { query: string; domain: string; type: string; topic: string; state: string };
 export const emptyLibraryFilter: LibraryFilter = { query: '', domain: 'all', type: 'all', topic: 'all', state: 'all' };
 export const normalizeSearch = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, '');

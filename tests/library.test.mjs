@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateKnowledge, knowledgeURL } from '../src/lib/knowledge-store.mjs';
 import { knowledgeHref } from '../src/lib/library-taxonomy.ts';
-import { emptyLibraryFilter, matchesLibrary, readLibraryFilter, writeLibraryFilter } from '../src/lib/library-filter.ts';
+import { emptyLibraryFilter, matchesLibrary, readLibraryFilter, writeLibraryFilter, rankSearch, radarCatalogKeywords } from '../src/lib/library-filter.ts';
 import { mountLibraryIndex } from '../src/scripts/library-index.ts';
 const paper = () => ({schemaVersion:1,id:'test-reference',title:'测试资料，仅用于测试',summary:'KV Cache 与 GPU 通信的校验样例，不是馆藏。',institution:'测试机构',publishedAt:null,addedAt:'2026-10-04',domain:'ai-infra',topics:['KV Cache'],keywords:['缓存','GPU'],format:'PDF',source:{title:'测试来源',url:'https://research.example.com/original'},readUrl:'https://research.example.com/paper.pdf',publicationApproved:true,containsPrivateData:false,distribution:'link-only'});
 
@@ -73,4 +73,15 @@ test('directory controller restores URL on refresh/back, filters, exposes empty 
     globalThis.location=new URL('https://local.invalid/LLMOpsGuide/library/?topic=KV+Cache');window.dispatchEvent(new Event('pageshow'));assert.equal(count.textContent,'1 项内容');
     const submitted=new Event('submit',{cancelable:true});form.dispatchEvent(submitted);assert.ok(submitted.defaultPrevented);
   } finally {for(const [key,descriptor]of Object.entries(saved)){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}}
+});
+
+
+test('reviewed RDMA/hostNetwork report is discoverable by Chinese terminology without broad synonym expansion',()=>{
+  const id='multinode-inference-rdma-hostnetwork-transport';
+  const a={id,title:'PP / PD 为什么不等于必须 hostNetwork=true？',search:'RDMA QP hostNetwork '+radarCatalogKeywords(id).join(' ')};
+  const b={id:'rdma-only',title:'RDMA',search:'RDMA '+radarCatalogKeywords('rdma-only').join(' ')};
+  const c={id:'host-only',title:'宿主机网络',search:'宿主机网络'};
+  assert.deepEqual(rankSearch([a,b,c],'RDMA 宿主机').map(x=>x.id),[id]);
+  assert.deepEqual(rankSearch([a,b,c],'RDMA 宿主机 伪术语'),[]);
+  assert.deepEqual(radarCatalogKeywords('rdma-only'),[]);
 });
