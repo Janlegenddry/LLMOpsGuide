@@ -802,6 +802,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'Nimbus论文为预印本；公共H200两天为本地前后观察、远端未见结果，PyPI0.4.1 Alpha后续制品静态核查，CPU教学非实际引擎或用户H20/910/生产验证。',
   },
 
+
+  {
+    id:'tiered-kv-shard-read',short:'多层KV读回',symptom:'共享存储让多层KV命中提高，但高并发TTFT改善收窄，跨rank是否真正读齐不清楚',
+    question:'逻辑命中、连续页与各分片字节实际读回、队列等待和业务收益分别证明了吗？',
+    first:'冻结模型、KV身份、实际分层缓存、并行拓扑和请求分布。只读核对每层命中口径、真实数据加载、worker/slot等待以及从同一客户端时钟记录的完整SLO；不把作者TPU数据外推H20/910。',
+    evidence:[
+      {name:'分层和连续前缀',look:'分别记录设备/主机/外部层互斥命中份额、连续页首缺边界、各rank必要对象与字节、加载成功及错误。目录TTL或存在记录不能代替读完成。'},
+      {name:'实际容量与等待',look:'检查请求分配、batch/slot上限和局部队列等待，比较完全相同流量条件下仅路由与加存储两个对照；不能把命中率改善自动计为吞吐收益。'},
+      {name:'一致性和业务收据',look:'单文件原子发布只保护该文件可见性，不保证所有rank同世代齐套或掉电持久性；完成数据校验和完整客户端SLO后再讨论生产方案。'},
+    ],
+    branches:[
+      {condition:'目录显示大部分对象存在，但必要rank、首缺页或字节未读齐',next:'暂不承认连续前缀或跨层恢复成功；用明确起始身份和读取结果处理缺口，区分NotFound与真实读错误，保留正确的重新计算/失败路径。'},
+      {condition:'连续读回已核实且命中增加，但高并发排队占主导',next:'分开记录cache、路由和slot容量收益，进行相同负载的真实对照；不从作者TPU或本地CPU否定/肯定用户设备适配。'},
+    ],
+    links:[
+      {stage:'原理',title:'TPU三层KV与连续分片读回',href:'/radar/llmd-tpu-tiered-kv-queue-and-shard-contract/#report-mechanism',task:'区别控制面选择、跨层连续数据与真实复制，核对单文件与全rank边界。'},
+      {stage:'公开案例',title:'Google TPU受控并发与三因素对照',href:'/radar/llmd-tpu-tiered-kv-queue-and-shard-contract/#report-evidence',task:'核对c64和c128同组实验、仅路由与增存储份额，读出排队导致收益收窄的反证。'},
+      {stage:'动手验证',title:'合成目录命中、真实字节与首缺页',href:'/radar/llmd-tpu-tiered-kv-queue-and-shard-contract/#report-experiments',task:'对比本地CPU合成跨rank完整性、单文件可见和队列占主导的负控，不访问真实设备。'},
+      {stage:'补充反例',title:'HiCache/Mooncake缓存对象与连续前缀',href:'/radar/hicache-mooncake-prefix-placement-failure-domain/#report-mechanism',task:'理解同样对象存活份额仍可有不同连续前缀，独立验证回退与终态。'},
+    ],
+    quiz:{context:'教学：两个rank的四个逻辑页本来都存在。目录仍显示全命中，但rank1在第2页的实际读取返回错误；后面页仍存在。',question:'是否可以直接宣布全部4页可恢复？',choices:[
+      {label:'可以，只要目录命中率100%。',feedback:'目录可见并不代表所有必要字节已读回；第2页的rank1失败破坏连续性。'},
+      {label:'不能。按实际首缺页与所有必要分片证据判断，处理读错误并独立确认输出终态。',feedback:'正确。必须用实际读取和组完整性证明恢复，不能从目录或单文件推导全部通过。'},
+      {label:'不能，所以所有存储缓存都应关闭。',feedback:'一类合成反例不能推出所有设备和负载的技术策略；比较真实容量、读回、回退与完整SLO。'},
+    ],correct:1},
+    boundary:'Google团队TPU受控数据和12/28后续TPU Sync固定源码不是同一实验版本；本站CPU教学不证明H20/910、真实分片数据完整性或生产收益。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
