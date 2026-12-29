@@ -9,7 +9,7 @@ export const fieldCategories = [
 ] as const;
 export type FieldCategory = typeof fieldCategories[number]['id'];
 const groups: Record<Exclude<FieldCategory,'all'>,string[]> = {
-  request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity'],
+  request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity','certified-admission'],
   cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback'],
   release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout'],
   performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration'],
@@ -20,6 +20,7 @@ const aliases: Record<string,string[]> = {
   '503-endpoint-ejection':['网关503','健康实例摘流','错误归因'],
   'stream-final-contract':['SSE','流式终态','断流','DONE'],
   'agent-replay-fidelity':['多轮回放','Agent热点'],
+  'certified-admission':['过载准入','承诺保护','Nimbus','Decode节拍'],
   'pd-handoff':['PD分离','交接卡住','Decode接管'],
   'kv-identity':['跨会话KV','缓存身份'],
   'running-kv-reclaim':['显存OOM','Decode OOM','运行中回收'],

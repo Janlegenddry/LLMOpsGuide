@@ -43657,6 +43657,766 @@
   },
   {
     "schemaVersion": 1,
+    "id": "nimbus-certified-commitment-inference-overload",
+    "kind": "analysis",
+    "title": "推理过载时，为什么只转出2%请求就能保护Decode？Nimbus 的承诺式准入",
+    "summary": "公开研究真实2×H200公共推理服务连续24h+24h：本地SLO违约1.18%→0.16%，但远端终态不可见。拆解TTFT截止、既有Decode节拍、KV预留与全部承诺可行性，结合PyPI 0.4.1固定制品及独立CPU反例。",
+    "publishedAt": "2026-12-16",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "服务调度",
+      "故障分析",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Hybrid Inference · arXiv v1 完整论文",
+        "url": "https://arxiv.org/html/2612.26123v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Glen Liu 等 / Harvard MadSys",
+          "status": "attributed",
+          "note": "原作者公开预印本固定v1；数字为作者报告，非独立生产复现。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定v1 PDF（15页）",
+        "url": "https://arxiv.org/pdf/2612.26123v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Glen Liu 等 / Harvard MadSys",
+          "status": "attributed",
+          "note": "原作者公开预印本固定v1；数字为作者报告，非独立生产复现。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-16",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Nimbus 0.4.1 已发布制品，12月25日，MIT / Alpha",
+        "url": "https://pypi.org/project/llm-nimbus/0.4.1",
+        "review": {
+          "category": "blog",
+          "publisher": "Glen Liu 等 / Harvard MadSys",
+          "status": "attributed",
+          "note": "PyPI版本与SHA256经独立读取；静态查看wheel，不安装运行；未确认论文生产实际版本。"
+        },
+        "publishedAt": "2026-12-25",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "作者公共服务本地SLO改善与少量转出相关；远端完整SLO缺失，不能推全路径改善。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "公开0.4.1固定制品准入考虑deadline、KV、已有节拍与承诺计划；预测不保证实际执行。",
+        "sourceIndices": [
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20/910、实际备池和完整客户结果需另验。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为何GPU有空间仍不能准入冷Prefill？",
+      "远端cutoff与原始TTFT deadline有什么区别？",
+      "本地违约率如何与全路径请求账本衔接？"
+    ],
+    "related": [
+      {
+        "title": "请求级SLO",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "冷回流与过载准入",
+        "path": "/radar/llmd-cold-recovery-prefix-cascade/"
+      },
+      {
+        "title": "多Router容量",
+        "path": "/radar/llm-d-router-kv-transfer-queue-saturation/"
+      },
+      {
+        "title": "Dynamo Decode节拍",
+        "path": "/radar/dynamo-agent-decode-deadline-regulation/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者固定预印本、已公开软件0.4.1静态核查及独立CPU合成算术；无设备、线上、API、权重操作。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "最值得关注的不是外溢比例，而是保护已承诺请求的进度",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Nimbus论文报告：一个公共GLM-5.3-Flash服务两天连续观测，本地SLO违约率1.18%→0.16%，本地P99 TPOT 73.2→36.7ms，仅2.03%的总请求转出。这说明在突发冷Prefill时，少量选择性隔离可能保护大多数Decode。不能直接宣布全路径可用性提升7.5倍，因为路由器只测本地，未披露远端完整结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "工程亮点是把准入变成可检查的请求合同：新请求除了自己TTFT和KV可容纳，还必须保证已有Decode及已承诺的待执行请求仍有可行时间表。预算超限时外溢或拒绝应在生成前明确发生，不能依靠盲目超时重试。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "本地容量有限，何时排队、何时去备池？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文将优化先后定义为先减少违约，再在此条件下最小化远端成本。All-Local全本地，All-Remote全远端，Eager不能立即开始则外溢，Lazy等待到远端最迟转出时间再判断。这与简单的GPU利用率路由不同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "数据中心实验：单H100 SXM5 94GB、SGLang v0.5.23、Qwen3.6-35B-A3B FP8，主对照远端Parasail。表2回放33会话1711请求、257.6M prompt（原轨迹98%复用）、1.0M output；排除330个超模型context请求。个人实验DGX Spark与llama.cpp GPT-OSS-20B不同，不与H100或生产H200混算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者回放固定记录输出长度，抑制EOS。这保留负载但不验证模型生成语义或所有线上请求形态。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "从剩余TTFT预算到既有Decode的逐token累计节拍",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一入口三个选择：等、承诺本地、生成前外溢",
+              "caption": "原创抽象；虚拟时间预测不是现场保证。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "req",
+                  "label": "入口请求",
+                  "detail": "原始到达时刻+prompt",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "bag",
+                  "label": "预算计算",
+                  "detail": "deadline、remote cutoff",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "plan",
+                  "label": "本地未来计划",
+                  "detail": "KV+TTFT+已有节拍",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "local",
+                  "label": "本地承诺",
+                  "detail": "可超过远端cutoff",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "hold",
+                  "label": "等待队列",
+                  "detail": "每事件重评估",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "snapshot",
+                  "label": "活跃与缓存事件",
+                  "detail": "生成token/KV/prefix",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "remote",
+                  "label": "远端或备池",
+                  "detail": "失败须显式终态",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "result",
+                  "label": "全路径客户终态",
+                  "detail": "统一request分母",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req",
+                  "to": "bag",
+                  "label": "一次计时"
+                },
+                {
+                  "from": "bag",
+                  "to": "hold",
+                  "label": "尚未就绪"
+                },
+                {
+                  "from": "hold",
+                  "to": "plan",
+                  "label": "截止/step"
+                },
+                {
+                  "from": "snapshot",
+                  "to": "plan",
+                  "label": "快照"
+                },
+                {
+                  "from": "plan",
+                  "to": "local",
+                  "label": "保持全部合同"
+                },
+                {
+                  "from": "plan",
+                  "to": "remote",
+                  "label": "不可行"
+                },
+                {
+                  "from": "local",
+                  "to": "result",
+                  "label": "真实测量"
+                },
+                {
+                  "from": "remote",
+                  "to": "result",
+                  "label": "同分母"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "截止时间=到达时间+TTFT预算；最迟远端转出时间=cutoff=截止−远端预测首token耗时−边界余量。论文用远端P95拟合预测；0.4.1 wheel中router.py的_admit明确减provider.margin_ms，且远端TPOT不可满足或预测无限时不给有限cutoff。到达与当前处理时刻分开。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "0.4.1 wheel中policies.py的CertifiedCommit.try_commit使用全部已有承诺及新请求调用planner.certify；choose_action对拟增批次验证admissible后再次检查剩余承诺。planning.py的admissible检查context、实际prefill预测、running cap、KV reservation（prompt+max(allowance,已生成)）和随后decode节拍。certify假设resident不完成，避免依赖未来不确定释放。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "第一个token时刻f、已生成k个token，下一token的累计目标是f+k×TPOT。注意不是要求每相邻ITL都低于TPOT；有累计余裕时允许单次间隔更长。实际预测可能失准，代码decode_is_feasible的注释亦承认居民错过节拍比模型预期更多，包括批内首token早到、首轮Decode偏慢与cache事件开销等可能解释。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "分开三组真实公开实验：回放、线上前后、端到端任务回放",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者论文§5.1–5.5 / 表2、4与图1、13、14",
+              "columns": [
+                "范围",
+                "测量结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "单H100 coding trace，真实远端",
+                    "local-only 50.3%→Nimbus 0.23%全部SLO违约；Eager 1.27%；远端费用比全远端少87.3%",
+                    "同一回放条件，不是GPU总成本；每个策略通常三轮平均"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "单H100 target load 1.0，mock远端",
+                    "All-Local 82.83%；Eager 3.77%；Nimbus 0.08%违约；费用为全远端34.7%；local goodput 4.38倍vs All-Local",
+                    "另一较高负载对照，远端用P95 mock；非真实远端或线上数据"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "生产连续48h：2×H200、GLM-5.3-Flash INT4",
+                    "每小时约1000请求、每日4.1B prompt；local SLO 1.18→0.16%；local P99 TPOT 73.2→36.7ms；2.03%总请求外溢",
+                    "先24h全本地再24h Nimbus，非随机交错，远端由Z.ai提供且路由遥测只记本地；60s TTFT/50ms TPOT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWE-bench任务回放，与生产背景并发",
+                    "20轨迹1425turn C10，三次交替试验每策略；均值25.4→12.0min，整批62.5→29.4min；所有任务turn本地，仅约2%背景转出",
+                    "按记录tool执行时间和turn重放；不等于真实新任务解决率或质量"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "混合batch消融",
+                    "SGLang测试chunk8192/4096；作者一例8192 step 369ms，高于50ms TPOT",
+                    "不是所有step，也不是H20或910配置推荐"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文§5.2解释：Lazy/Eager/Nimbus活跃KV占用中位约88%/40%/78%，本地warm prefill约39%/81%/58%。这体现不应简单把KV占用压到最低或追求最高命中。论文的goodput只计本地按时请求/秒，不包括远端成功。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "局部指标看起来变好，远端可能成为另一条盲区",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "一个新增冷Prefill如何破坏此前承诺",
+              "caption": "原创合成示意：同样有KV空间并且新请求TTFT达标，仍可能使旧请求超节拍。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "old",
+                  "label": "既有Decode",
+                  "detail": "下一token目标100ms",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "warm",
+                  "label": "候选warm",
+                  "detail": "8ms prefill",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cold",
+                  "label": "候选cold",
+                  "detail": "70ms prefill",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "budget",
+                  "label": "t=30ms",
+                  "detail": "已有decode耗时10ms",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "yes",
+                  "label": "warm通过",
+                  "detail": "30+8+10=48≤100",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "no",
+                  "label": "cold拒绝",
+                  "detail": "30+70+10=110>100",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "check",
+                  "label": "还要保护承诺",
+                  "detail": "容量与已有队列计划",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "off",
+                  "label": "生成前转出/拒绝",
+                  "detail": "远端结果全量记账",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old",
+                  "to": "budget",
+                  "label": "节拍"
+                },
+                {
+                  "from": "warm",
+                  "to": "yes",
+                  "label": "预测"
+                },
+                {
+                  "from": "cold",
+                  "to": "no",
+                  "label": "预测"
+                },
+                {
+                  "from": "budget",
+                  "to": "yes",
+                  "label": "共同基线"
+                },
+                {
+                  "from": "budget",
+                  "to": "no",
+                  "label": "共同基线"
+                },
+                {
+                  "from": "yes",
+                  "to": "check",
+                  "label": "非充分"
+                },
+                {
+                  "from": "no",
+                  "to": "off",
+                  "label": "不盲目塞入"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "生产证据中的离线8分钟校准仅为H100/Qwen实验（§4.4），不代表H20/910或其他模型。预测、状态迟到、breakdown及真实输出长度会改变可行性。主实验默认exclusive batching；混合batch消融也显示切chunk并不自动消除长step。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "远端P95是统计估计，不是硬上界；网络、租户限额、超时和模型/采样差异都可能破坏另一条线路。已在本地生成后不得把不同供应方的输出拼接视为同一完整响应。数据权限、版本和资源准入要另设。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "推理SRE可以沉淀一套有证据的过载准入与降级守门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "可复验合同（建议，非用户实际生产配置）",
+              "columns": [
+                "合同",
+                "必要证据",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "模型与profile身份",
+                    "模型/引擎/硬件/量化/并行/图和shape一致，记录校准误差",
+                    "变更版本先不复用旧时间预测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "请求级保护",
+                    "原到达时刻、deadline、计划与实测、同次request owner",
+                    "超期不加入新冷prefill；老请求不可因新候选失约"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "备池资格",
+                    "相同任务协议、版本、质量、授权数据范围、目标容量、端到端TTFT/TPOT",
+                    "身份未知、容量不足、无授权，不发送；显式失败或降级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "全量账本",
+                    "取消、失败、超时、远端与本地同一客户ID、最终完整内容",
+                    "未知终态不能算成功，保留原始attempt与重试链"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先用隔离回放验证预测误差分布及选择，不改变真实网关；再根据业务授权选择同域备池或明确拒绝策略。这里不推荐外部API用于未经批准的数据或模型。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU反例：空余KV＋本请求按时仍不足以准入",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站fixture.py只用整数时间轴与合成容量；没有调用Nimbus、真实设备、模型、网络或生产。可在独立目录运行python fixture.py。"
+            },
+            {
+              "type": "table",
+              "caption": "合成断言与预期",
+              "columns": [
+                "输入",
+                "结果",
+                "为什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "t30，prefill8，decode10，已有token累计目标100；reserved70+20≤100",
+                    "允许",
+                    "候选自身TTFT≤100且既有下个token48≤100"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同上改prefill70",
+                    "拒绝",
+                    "新请求TTFT恰好100，但既有token110>100"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "warm改new KV40",
+                    "拒绝",
+                    "容量110>100，与时间无关"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "warm另有旧承诺25ms，deadline70",
+                    "拒绝",
+                    "当前动作后旧承诺73>70"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "100截止、远端60+margin5，cutoff35；本地t40+8",
+                    "本地候选仍来得及",
+                    "超过35不等于本地deadline超限；远端则105>100"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "预测decode10变真实65",
+                    "预测可行，实际超节拍",
+                    "模型证书不是硬件保证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "980本地2失败，20远端未知",
+                    "本地0.204%；全局失败范围0.2–2.2%",
+                    "不假设未知远端成功或失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "以上只是可行性的必要条件与一条简化计划反例，不能重现复杂batch scheduler、KV缓存实际容量或作者比值；不对业界系统运行结果作独立证明。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "上线与回退应按请求完成和连续预算，而非路由成功率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议的受控验收",
+              "columns": [
+                "场景",
+                "观察",
+                "准出边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "短热与长冷混合、匹配并发到达和output",
+                    "全请求TTFT/TPOT/ITL/终态，prefix、KV、queue",
+                    "老请求不被候选无界拖慢，报告全量分母"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "未来计划与预测偏差",
+                    "预测vs实测每step及已承诺request剩余预算",
+                    "失准超保护范围时停止增量，进入显式安全策略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "备池不可达/过载/语义不匹配",
+                    "全客户链路、终态、重试次数与资源释放",
+                    "未知、断流与超时不得消失在本地统计之外"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "选择策略前后",
+                    "同样本同版本、同资源、同入口流量、远端实际费用及本地合格goodput",
+                    "不以本地QPS提高替代全局SLO；报告代价和不合格请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回滚与恢复",
+                    "停止新承诺、处理已承诺请求的明确终态、复核旧路径容量",
+                    "不得将已发流重新拼接或把未验证路由当健康"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "哪些还没有独立验证",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "论文为12月16日预印本。12月25日公开PyPI 0.4.1（MIT、开发状态Alpha），独立下载的158.1kB wheel SHA256 5744f6f18a2b6b573f6357c1bf285e78cc4ff0309e22f66a21455c9b85fee364 与PyPI一致。静态核查router.py、policies.py、planning.py；未证实生产实验使用该后续发行。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "尚未复现论文任何设备/远端、真实SLO线上对照、完整性和模型质量，也没有H20/昇腾910适配结论。不能宣称厂商已采用这种方案或预期线上收益。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-decode-host-affinity-zero-median",
     "kind": "analysis",
     "title": "SGLang Decode 扩容后为什么没流量？同机亲和的零中位数陷阱",

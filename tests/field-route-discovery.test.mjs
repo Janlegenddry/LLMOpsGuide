@@ -17,6 +17,7 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('L3缓存故障'),['cache-failure-domain']);
  assert.deepEqual(ids('warmup'),['ready-first-request']);
  assert.deepEqual(ids('P/D滚动升级','release'),['pd-revision-rollout']);
+ assert.deepEqual(ids('过载准入 承诺','request'),['certified-admission']);
  assert.deepEqual(ids('warmup','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

@@ -774,6 +774,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'公开CurveBender生产一期105k代理成功响应/0容量拒绝无完整attempt/SLO分母；正式llm-d-router v1.1.0固定源码与CPU教学不代表用户H20/910/线上滚动发布通过。',
   },
 
+
+  {
+    id:'certified-admission',short:'过载承诺保护',symptom:'新请求TTFT可以达标、KV仍有空闲，但冷Prefill插入后已有Decode请求尾时延恶化',
+    question:'本次准入是否同时满足新请求和所有已经承诺的请求节拍？外溢后能否独立证明完整终态？',
+    first:'用同一客户端时钟和请求身份记录真实到达、首token、后续token、排队与终态；在授权隔离环境冻结模型/卡型/负载形态，校准估算误差，不把本地GPU利用率或空闲KV当准入证明。',
+    evidence:[
+      {name:'剩余预算与已有承诺',look:'核对TTFT截止、当前时刻与拟执行prefill成本；对已生成请求使用首token与已生成数量计算累计节拍，保留预测误差和已承诺尚未执行请求的时间表。'},
+      {name:'容量和远端可行性',look:'独立检查context、并发、KV预留和实际批次时长。备池最迟转出考虑预测首token与余量，但P95估计不是硬保证，身份、权限、网络和配额须另验。'},
+      {name:'全路径结果和成本',look:'分别记录本地、备池、拒绝、超时和未知结果，以同一全部请求分母计算完整终态及SLO；本地goodput改善不能替代端到端收益。'},
+    ],
+    branches:[
+      {condition:'新请求本身可以按时，KV够，但会错过任何已承诺Decode节拍',next:'不能只通过本请求准出。比较保留计划、延后或受授权且可独立核验的备池路径，明确拒绝与失败分母；不凭教学阈值直接改生产。'},
+      {condition:'本地SLO改善，但转出请求的客户端完整结果未知',next:'只报告本地测量；保留远端未知分母和超时，补齐跨路径完整终态、模型质量、成本及SLO证据。'},
+    ],
+    links:[
+      {stage:'原理',title:'Nimbus承诺式准入与累计Decode节拍',href:'/radar/nimbus-certified-commitment-inference-overload/#report-mechanism',task:'拆解新请求TTFT、已承诺计划、KV预留和远端最迟截止，区分累计TPOT与单次ITL。'},
+      {stage:'公开案例',title:'48小时公共GLM5.3Flash本地观测及受控回放',href:'/radar/nimbus-certified-commitment-inference-overload/#report-evidence',task:'区分2H200两日前后观测、H100回放和mock群组，核对外溢后的远端未知分母。'},
+      {stage:'动手验证',title:'合成新请求按时、既有token延误负控',href:'/radar/nimbus-certified-commitment-inference-overload/#report-experiments',task:'用自有整数时间轴判断两个请求可行性及未知远端的上下界，不运行真实引擎。'},
+      {stage:'补充反例',title:'推理请求级SLO与goodput',href:'/radar/inference-request-level-slo-goodput-contract/#report-acceptance',task:'保持完整终态、全部请求分母和成本，使本地指标改善不掩盖其他路径异常。'},
+    ],
+    quiz:{context:'教学：旧请求的下一个token累计截止100ms，新请求拟在110ms前完成阶段而自己TTFT截止120ms，且KV容量充足；该安排使旧token只能在110ms发出。',question:'这一准入能否判定整体可行？',choices:[
+      {label:'可以，新请求TTFT达标且KV未满。',feedback:'旧请求110>100，承诺已经违约；本请求自身通过不代表整体可行。'},
+      {label:'不能，需保护旧承诺与新请求的全体可行计划，并独立验证任何备池结果。',feedback:'正确。准入应同时看已有约束和新候选，不能让选择性外溢隐藏失败。'},
+      {label:'不能，所以所有冷Prefill一律转外部API。',feedback:'需要按模型、数据权限、实际预算和备池资格判断，不能用教学反例推出一律外溢。'},
+    ],correct:1},
+    boundary:'Nimbus论文为预印本；公共H200两天为本地前后观察、远端未见结果，PyPI0.4.1 Alpha后续制品静态核查，CPU教学非实际引擎或用户H20/910/生产验证。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
