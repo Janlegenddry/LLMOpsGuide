@@ -581,6 +581,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'SGLang #62859 为开放提案，并非当前已交付任意单请求迁移。当前固定 v1.0.1 仅核实报告列明机制，CPU教学验证不代表 H20/910、AIGW 或任何线上服务无损升级。',
   },
 
+  {
+    id:'pd-topology-coverage',short:'P/D拓扑配对',symptom:'P/D 两端都 Ready、传输也报告结束，但输出正确性仍未确认',
+    question:'两侧模型层、并行拓扑、对端能力和请求状态真的覆盖了这次交接吗？',
+    first:'先冻结版本、模型身份、P/D两端受支持的并行布局及连接器类型。用授权隔离环境的自有合成数据核对层集合、每组rank的一致性、对端世代与实际完成证据；不对真实服务尝试异常组合。',
+    evidence:[
+      {name:'版本与支持矩阵',look:'明确正式发行、候选PR和文档中的范围，按部署角色核对PP/TP及连接器方向；不从两个实例相同Ready推断任意拓扑可配对。'},
+      {name:'覆盖与能力',look:'全体应覆盖的逻辑层必须由正确身份、唯一归属的组件分别确认；对端记录要匹配当前世代、角色和本次所需能力，单个成功回执不足。'},
+      {name:'失败原子性与完整输出',look:'用无真实服务的合成状态模拟登记失败、身份变化与一致重试，核对未发布半成品状态；真实授权验收另测正常输出、终止、资源释放和请求级SLO。'},
+    ],
+    branches:[
+      {condition:'覆盖缺失、重复或对端角色/世代不一致',next:'拒绝当前候选配对；保留明确错误与可回退基线，按受支持配置和既有审批修复；不让已有缓存记录绕过独立门禁。'},
+      {condition:'所有预期层和互认状态均成立',next:'仍需验证该版本完整数据交接、正常输出、失败退出及后续复用；通过CPU集合合同不能替代真实设备和端到端服务验证。'},
+    ],
+    links:[
+      {stage:'原理',title:'P/D分离：控制消息、数据与接管',href:'/handbooks/pd-handoff/',task:'将传输、状态信号和独立准入拆开；理解接管只在证据齐套后成立。'},
+      {stage:'公开案例',title:'vLLM NIXL Push：PP层覆盖与对端缓存生命周期',href:'/radar/vllm-nixl-push-pp-layer-coverage-contract/#report-evidence',task:'读固定正式版本和开放候选范围，明确作者实验与本地CPU反例，拒绝未证实生产支持。'},
+      {stage:'动手验证',title:'合成集合：唯一层归属、世代与能力、原子提交',href:'/radar/vllm-nixl-push-pp-layer-coverage-contract/#report-experiments',task:'使用纯教学集合验证全覆盖、缺失、重复、过期身份及失败重试；不要访问任何真实服务。'},
+      {stage:'补充反例',title:'SGLang P/D与PP释放共识',href:'/radar/sglang-pd-pp-prefill-transfer-release-consensus/#report-mechanism',task:'对照数据完成与各阶段释放责任，识别只见局部完成为何无法证明整体可用。'},
+    ],
+    quiz:{context:'纯教学：一份层集合合同需要A、B、C三个唯一逻辑对象；只核对到A、B，并持有一个之前世代的成功回执。',question:'此时能否确认本次交接完整？',choices:[
+      {label:'可以，之前已成功且收到新回执。',feedback:'旧世代回执和部分对象不能证明此次全部层身份、能力及完整性。'},
+      {label:'可以，只要两端可用并返回HTTP。',feedback:'服务可达不证明计算状态齐套和输出正确。'},
+      {label:'不能。先核对完整唯一覆盖、当前世代/能力与实际完成，失败时不发布半成品状态。',feedback:'正确。集合、身份与状态提交是独立的防御性验收条件。'},
+    ],correct:2},
+    boundary:'公开 #78741 与 #78824 仅为报告及开放候选，#78761能力生命周期仍待验证；CPU教学不执行旧问题复现，不证明任何 H20/昇腾910 或生产环境兼容。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
