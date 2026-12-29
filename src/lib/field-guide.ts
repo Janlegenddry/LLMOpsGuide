@@ -527,6 +527,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'协调披露的历史公开事件不是用户公司事故、当前新漏洞或外部服务测试指引；本路径仅使用公开案例与授权隔离合成数据的防御性验收。任何线上变更、隔离和恢复须沿既有审批。',
   },
 
+  {
+    id:'multimodal-release-gate',short:'多模态准出',symptom:'插件 CI 通过，但图像 / 视频服务新形态首次请求很慢或交付失败',
+    question:'版本、模型/形态、并行布局和实际接口交付的证据是否属于同一个候选？',
+    first:'固定构建 SHA、插件/基础引擎版本、设备拓扑、checkpoint、分辨率、帧数、去噪步数、并行布局和客户端输出契约。先区分离线模型验证、同构建门禁及真实服务验收。',
+    evidence:[
+      {name:'同构建 CI',look:'记录最新构建与该构建的单设备、多设备校验结果；分别确认产物摘要、支持表的 PR / nightly 区别。旧构建绿色不代表新候选。'},
+      {name:'形态与编译',look:'核对实际 eager/编译路径、编译缓存身份、请求 shape 与布局、独立冷态/热态各自的端到端延迟；不要用一个低分辨率短样例替代完整业务配置。'},
+      {name:'服务交付',look:'实测已授权隔离环境 API 请求、完整输出及格式、时长/帧数、失败终态、资源归还与匹配的合格吞吐；交互式音视频/工具会话另验状态契约。'},
+    ],
+    branches:[
+      {condition:'两个 CI 结果来自不同构建，或只有离线模型/小形态测试',next:'保留候选但不放量，补齐同构建证据、真实目标形态、冷/热与对应 API 的端到端验收。'},
+      {condition:'同构建 CI 和目标形态均通过，但真实服务交付或合格吞吐未通过',next:'定位阶段、编译、编码/传输和输出边界；不得只按计算核耗时或生成样例成功放量。保留前一可回退版本。'},
+    ],
+    links:[
+      {stage:'原理',title:'vLLM Ascend 插件：宿主与引擎版本合同',href:'/radar/vllm-ascend-plugin-contract-upgrade/#report-mechanism',task:'区分上游接口、插件扩展与跨仓库版本验证，避免将一个后端支持等同另一后端。'},
+      {stage:'公开案例',title:'TorchTPU：固定版本、形状与同构建发布门禁',href:'/radar/vllm-omni-torchtpu-shape-release-gates/#report-evidence',task:'读实际公开双 nightly 同构建证据，辨别文章支持表、离线 CI、CLI 和线上接口的边界。'},
+      {stage:'动手验证',title:'TorchTPU 对照：形态与发布门禁负控',href:'/radar/vllm-omni-torchtpu-shape-release-gates/#report-experiments',task:'用报告反例区分跨构建绿色、缺失/失败结果以及目标 shape 未覆盖；CPU验证不能代替设备验收。'},
+      {stage:'补充反例',title:'MAGI-2：音视频完整交付与合格输出秒',href:'/radar/magi2-diffusion-serving-multimodal-gates/#report-acceptance',task:'从权重版本、冷启动到完整音视频产物，区分处理时长、首响应与合格输出量。'},
+    ],
+    quiz:{context:'纯教学：版本A的单设备 nightly 成功，版本B的多设备 nightly 成功；B的目标模型小图离线生成成功，但多帧真实API未测。',question:'现在是否有完整证据允许B放量？',choices:[
+      {label:'有，两次绿色 CI 可以合并证明B。',feedback:'跨构建结果不能补齐B的单设备、版本及形态一致性。'},
+      {label:'有，离线小图完成已证明多帧真实接口。',feedback:'离线与接口不同，目标形态和产物终态仍缺真实证据。'},
+      {label:'没有。先补齐B同构建证据，再以目标形态测试实际接口、输出完整性与SLO。',feedback:'正确。把版本证据、设备/形态覆盖、真实服务交付分开，再由既有准出机制独立判断。'},
+    ],correct:2},
+    boundary:'固定 TorchTPU v0.34.0 公开证据仅为 Ironwood 单机及列明模型；本站 CPU 反例是局部逻辑验证，不证明 H20、昇腾910、多机、真实生成质量或生产SLO。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
