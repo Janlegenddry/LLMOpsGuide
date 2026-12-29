@@ -66388,9 +66388,9 @@
     "id": "sglang-pd-pp-prefill-transfer-release-consensus",
     "kind": "analysis",
     "title": "SGLang P/D 与 PP：所有预填充阶段结束，才回收在途 KV",
-    "summary": "主线 #47618 用 PP0 统一判决替换 Prefill 转输释放的旧环。一个阶段失败不等于别的阶段可以归还页；全成功也要等待 staging。主线改动不是稳定版或生产验收。",
+    "summary": "11/24 #47618以PP0统一判决替换Prefill在途释放旧环；12/29已核#47618/#51720均属于正式v1.0.1祖先。当前tag还区分真实错误/主动取消与有界drain失败；发布不等于生产回收保证。",
     "publishedAt": "2026-11-24",
-    "reviewedAt": "2026-11-24",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "SGLang",
       "PD 分离",
@@ -66468,6 +66468,49 @@
         "title": "#45085：旧环替换为 PP0 决策的提案",
         "url": "https://github.com/sgl-project/sglang/pull/45085",
         "accessedAt": "2026-11-24"
+      },
+      {
+        "title": "SGLang v1.0.1正式发布（12/22）",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "官方比较API：#47618合并SHA→v1.0.1，ahead 1932 / behind 0",
+        "url": "https://api.github.com/repos/sgl-project/sglang/compare/c64f2256d58358ff65c53f0e38dc3e6bcfac8484...48602b700b00aab999a28a1925c8012bec4c604a",
+        "review": {
+          "category": "community",
+          "publisher": "GitHub · SGLang项目",
+          "status": "attributed",
+          "note": "匿名官方compare API直接核对；merge_base=该合并SHA，证明祖先关系而非运行制品测试。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "官方比较API：#51720合并SHA→v1.0.1，ahead 1211 / behind 0",
+        "url": "https://api.github.com/repos/sgl-project/sglang/compare/e19bb0346f3c37282846e10df6ab5ca883b45102...48602b700b00aab999a28a1925c8012bec4c604a",
+        "review": {
+          "category": "community",
+          "publisher": "GitHub · SGLang项目",
+          "status": "attributed",
+          "note": "匿名官方compare API直接核对；merge_base=该合并SHA，证明祖先关系而非运行制品测试。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 PP0 release与全Failed归因",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/common/conn.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 Prefill在途释放/分类/有界drain",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/prefill.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 PP0判决与TP/CP MIN归并",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/utils.py",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -66488,8 +66531,18 @@
       },
       {
         "status": "pending",
-        "text": "实际镜像包含性、真正的跨机转输与完整服务表现尚未复验。",
+        "text": "正式v1.0.1祖先已核；实际镜像组成、跨机转输、安全回收超时和完整服务表现尚未复验。",
         "sourceIndices": []
+      },
+      {
+        "status": "confirmed",
+        "text": "正式v1.0.1的PP释放仍由PP0同步统一判决，并将请求取消归因与实际transfer error区分；固定源码失败路径存在有界drain，不是无限期守护。",
+        "sourceIndices": [
+          13,
+          16,
+          17,
+          18
+        ]
       }
     ],
     "questions": [
@@ -66509,7 +66562,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "据 2026-11-24 SGLang 主线合入、PR 描述、CI 和 v0.5.23 标签静态核对。作者的 Prefill-only 跑分、旧修订准确率和本报告拟议实验不混算。",
+      "scope": "据 2026-11-24 SGLang 主线合入、PR 描述、CI 和 v0.5.23 标签静态核对。作者的 Prefill-only 跑分、旧修订准确率和本报告拟议实验不混算。 2026-12-29核对正式v1.0.1中#47618/#51720共同祖先及演进后的失败/held/drain边界，新增CPU局部反例。",
       "sections": [
         {
           "id": "conclusion",
@@ -66524,13 +66577,26 @@
                 3,
                 4
               ],
-              "text": "SGLang #47618 于 11 月 24 日 00:00:38 UTC 合入 main（北京时间 08:00:38，提交时间早两秒）。P/D 中，当 Prefill 实例启用 PP，释放在途 KV 转输从旧双遍环协议换为 PP0 判决与逐级转发。PP0 要等该房间的各 PP 阶段都结束；若全成功，还要确认 staging 没有暂缓释放。"
+              "text": "SGLang #47618 于 11 月 24 日 00:00:38 UTC 合入 main（北京时间 08:00:38，提交时间早两秒）。P/D 中，当 Prefill 实例启用 PP，释放在途 KV 转输从旧双遍环协议换为 PP0 判决与逐级转发。PP0 要等该房间的各 PP 阶段都结束；若全成功，还要确认 staging 没有暂缓释放。 这是11/24合入时历史范围；后续版本状态以下列补充为准。"
             },
             {
               "type": "paragraph",
               "basis": "inference",
               "sourceIndices": [],
               "text": "上线应先验证资源所有权：一个 stage 失败、另一个仍读旧页时，两边都不能提前复用页或元数据槽。不要把这段改动表述为修复已证实的稳定版事故，也不要把缺失的全链路数据包装成性能收益。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                13,
+                14,
+                15,
+                16,
+                17,
+                18
+              ],
+              "text": "12/29官方compare确认#47618合并c64f225（ahead1932/behind0）和#51720合并e19bb034（12/2合入，ahead1211/behind0）都是正式v1.0.1固定48602b7的祖先，merge_base分别等于合并SHA。固定tag PP0判决仍在且失败归因已演进。不是原作者压力测试的重新实跑，也不是用户实际镜像。"
             }
           ]
         },
@@ -66744,7 +66810,7 @@
                 0,
                 2
               ],
-              "text": "PP0 收集同一个 room 的阶段状态；有缺失则返回 Bootstrapping，有尚未结束的状态则取其中最小值，不能被 Failed 覆盖。只有状态均为 Success/Failed 后才按失败优先决出结果；全 Success 时，任一阶段存在 held 标志则仍返回 Transferring。PP 模式下，staging 计数映射的变更在锁内同步 held；延期分配时，计数已到零但清理键还在也会持有。"
+              "text": "原#47618历史设计：PP0 收集同一个 room 的阶段状态；有缺失则返回 Bootstrapping，有尚未结束的状态则取其中最小值，不能被 Failed 覆盖。只有状态均为 Success/Failed 后才按失败优先决出结果；全 Success 时，任一阶段存在 held 标志则仍返回 Transferring。PP 模式下，staging 计数映射的变更在锁内同步 held；延期分配时，计数已到零但清理键还在也会持有。"
             },
             {
               "type": "paragraph",
@@ -66764,7 +66830,34 @@
                 3,
                 8
               ],
-              "text": "统一结果直接供原成功/失败处理路径使用。它不实现请求恢复、跨阶段事务或物理链路永久挂起后的强制释放，也不把有意取消和实际错误统一分类；后者是独立的 #51720。"
+              "text": "原#47618历史范围：统一结果直接供原成功/失败处理路径使用。它不实现请求恢复、跨阶段事务或物理链路永久挂起后的强制释放，也不把有意取消和实际错误统一分类；后者是独立的 #51720。 #51720随后12/2合入；12/29正式tag核验见下。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                16
+              ],
+              "text": "现行固定v1.0.1 check_status_pp_release先等待每stage终态；若全Success，或房间已由stage0提交并awaits_release，即使有Failed也要在任何held时维持Transferring。未commit的全终态失败不必无条件等待held。比原历史图的全成功held逻辑多了一个重要条件。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                16,
+                17,
+                18
+              ],
+              "text": "正式tag的_requested_abort判定：PP0仅在每一个Failed stage都记录requested abort时认定取消；CP/TP MIN归并中本地未失败是中性值，任一真实error优先。Prefill处理在途失败按已abort/共识分类，未abort时HTTP500并计transfer-failed指标，已abort保持/构造终态。这不改变原作者#51720组合中仍有bootstrap阶段500的历史负控。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                16,
+                17
+              ],
+              "text": "有界回收风险：现行_release_failed_transfer_req先调用_wait_sends_drained再释放，但等待有pass共享超时，且manager未能settle的poisoned room不计awaits_dequeued_chunk；超时可明确记录freeing its rows with a chunk still in flight，然后进入资源释放。不能由PP0共识推出绝不会在途释放、RDMA已经停止或位置不再被访问。上线需独立核对drain、超时策略和物理安全。"
             }
           ]
         },
@@ -66854,6 +66947,22 @@
                     1,
                     8
                   ]
+                },
+                {
+                  "cells": [
+                    "12/29正式v1.0.1",
+                    "两项合并都在正式祖先；当前tag加入committed房间held保护、PP/CP/TP错误归因及有界drain",
+                    "非完整目标设备、取消风暴、端到端请求或实际安全回收测试"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    13,
+                    14,
+                    15,
+                    16,
+                    17,
+                    18
+                  ]
                 }
               ]
             },
@@ -66865,6 +66974,12 @@
                 8
               ],
               "text": "压力方案是三轮各 96 个并发，三分之一正常完成、三分之一客户端取消、三分之一主动发 abort。表中 96/96 是三轮合计预期完成一档，不是 288 个请求均成功。叠加 #51720 的列单独报告，仍出现一个 bootstrap 阶段 500；不归到本合入的在途路径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站抽取正式tag的check_status_pp_release及_failed_by_requested_abort_pp，mock 状态store与committed条件：7个状态测试及2个失败分类控制通过。缺stage→Bootstrapping；Failed+Transferring仍Transferring；Success全held，或已commit Failed+Success且held→Transferring；未commit全终态失败（即使held）→Failed；全部终态且无held完成；Failed中任一个真实error则不是requested abort。未执行真实PP/TP/CP归并、路由、设备、drain等待或资源释放。"
             }
           ]
         },
@@ -67016,15 +67131,19 @@
           "blocks": [
             {
               "type": "paragraph",
-              "basis": "official",
+              "basis": "inference",
               "sourceIndices": [
                 0,
                 6,
                 7,
                 9,
-                10
+                10,
+                13,
+                14,
+                15,
+                16
               ],
-              "text": "v0.5.23 仍是正式发布；该标签的 transfer queue 仍采用旧 rids_to_check，而合入提交改为 PP0 路径。作者 CI 成功的 Base 与 AMD 工作流都对应 65140590 PR head，和 main 的 c64f225 分别记录。"
+              "text": "11/24初核时v0.5.23是正式发布；该标签的 transfer queue 仍采用旧 rids_to_check，而合入提交改为 PP0 路径。作者 CI 成功的 Base 与 AMD 工作流都对应 65140590 PR head，和 main 的 c64f225 分别记录。 12/29已确认v1.0.1正式tag及关键实际源码，历史CI仍只对应原PR头。"
             },
             {
               "type": "paragraph",
@@ -67032,9 +67151,15 @@
               "sourceIndices": [
                 1,
                 5,
-                8
+                8,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18
               ],
-              "text": "截至 11 月 24 日未确认正式产物何时带入合入改动，未跑目标设备或上游单测，未复验更深流水线、多节点真实 D、硬件故障、混版本或端到端输出。#51720 处于独立开放提案状态，不算已合入行为。"
+              "text": "11/24原核验尚未确认正式制品，#51720当时开放。12/29已证实两项合并是v1.0.1祖先且当前源保留上述机制；仍未跑目标设备或上游单测、未复验更深流水线、多节点真实D、硬件故障、混版本、drain超时下的安全及端到端完整输出。"
             }
           ]
         }
@@ -77066,9 +77191,9 @@
     "id": "sglang-dp-abort-order",
     "kind": "analysis",
     "title": "SGLang DP 取消顺序：HTTP 200 之后，请求为何还在生成",
-    "summary": "主干修复把取消与请求送回各 DP 组的同一工作通道。完整报告区分控制回执、调度终态和资源退休，解释双路径乱序，并给出未执行的 H20 与 PD 组合验收矩阵。",
+    "summary": "主干修复把取消与请求送回各 DP 组的同一工作通道。完整报告区分控制回执、调度终态和资源退休，解释双路径乱序，并给出未执行的 H20 与 PD 组合验收矩阵。 12/29已核正式v1.0.1祖先与固定源码，仍不代表部署镜像或真实设备通过。",
     "publishedAt": "2026-11-12",
-    "reviewedAt": "2026-11-16",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "SGLang",
       "故障分析"
@@ -77101,12 +77226,39 @@
         "title": "回归测试：两路消息交错",
         "url": "https://github.com/sgl-project/sglang/blob/73c0e14438cdaf5fd77c3b46aea28c9f81c6652e/test/registered/unit/managers/test_data_parallel_controller.py",
         "accessedAt": "2026-11-16"
+      },
+      {
+        "title": "SGLang v1.0.1正式发布（12/22）",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "官方比较API：#50147合并SHA→v1.0.1，ahead 2559 / behind 0",
+        "url": "https://api.github.com/repos/sgl-project/sglang/compare/73c0e14438cdaf5fd77c3b46aea28c9f81c6652e...48602b700b00aab999a28a1925c8012bec4c604a",
+        "review": {
+          "category": "community",
+          "publisher": "GitHub · SGLang项目",
+          "status": "attributed",
+          "note": "匿名官方compare API直接核对；merge_base=该合并SHA，证明祖先关系而非运行制品测试。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 DPC init_dispatcher/send_to_all_workers",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/data_parallel_controller.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 request receiver工作/控制分类",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/scheduler_components/request_receiver.py",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
       {
         "status": "confirmed",
-        "text": "PR #50147 于 2026-11-15 合入主干，冻结源码变更分派与接收分类；未据此认定正式发布。",
+        "text": "PR #50147 于 2026-11-15 合入主干，冻结源码变更分派与接收分类；未据此认定正式发布。 11/16为历史状态；12/29已确认正式tag源码仍含关键路径。",
         "sourceIndices": [
           0,
           1,
@@ -77115,8 +77267,17 @@
       },
       {
         "status": "pending",
-        "text": "目标硬件、生产拓扑、产物包含关系及性能尚未独立验证。",
+        "text": "目标wheel、镜像、硬件、生产拓扑及性能仍未独立验证；正式tag祖先已确认。",
         "sourceIndices": []
+      },
+      {
+        "status": "confirmed",
+        "text": "正式v1.0.1中AbortReq仍走send_to_all_workers，接收侧将其与工作请求一起分类。",
+        "sourceIndices": [
+          5,
+          7,
+          8
+        ]
       }
     ],
     "questions": [
@@ -77131,7 +77292,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "2026-11-16 核验；原始 PR 2026-11-12，合入 2026-11-15，冻结提交 73c0e14438cdaf5fd77c3b46aea28c9f81c6652e。独立读源码和测试，作者 GB200 结果与本站待执行 H20 实验严格区分；不包含私有日志或线上配置。",
+      "scope": "2026-11-16 核验；原始 PR 2026-11-12，合入 2026-11-15，冻结提交 73c0e14438cdaf5fd77c3b46aea28c9f81c6652e。独立读源码和测试，作者 GB200 结果与本站待执行 H20 实验严格区分；不包含私有日志或线上配置。 2026-12-29补核正式v1.0.1 tag与分派、接收源码，独立CPU替身验证局部路由。",
       "sections": [
         {
           "id": "conclusion",
@@ -77143,7 +77304,7 @@
               "sourceIndices": [
                 0
               ],
-              "text": "这次值得关注的不是吞吐优化，而是控制面顺序。SGLang #50147 于 2026-11-15 合入主干；截至核验仅确认合入，不把它称作正式版本已交付。作者在 DP attention 的特定路由下复现取消丢失，修复将取消与请求放回同一组的有序路径。"
+              "text": "这次值得关注的不是吞吐优化，而是控制面顺序。SGLang #50147 于 2026-11-15 合入主干；11/16初核时仅确认合入，不把它称作正式版本已交付。作者在 DP attention 的特定路由下复现取消丢失，修复将取消与请求放回同一组的有序路径。"
             },
             {
               "type": "paragraph",
@@ -77156,6 +77317,17 @@
               "basis": "pending",
               "sourceIndices": [],
               "text": "本文独立阅读冻结提交中的控制器、接收器、调度器及回归测试。没有在 GPU、NPU 或生产系统运行实验；下文实验矩阵、验收门槛与成本口径均为原创验证方案，不是本站实测结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "12/29官方比较API以合并73c0e144为base、v1.0.1固定48602b7为head，ahead2559/behind0、merge_base为原合并SHA。正式源码仍将AbortReq分给所有活跃worker并归入DP工作通道。祖先确认与实际源码均成立，但不等价镜像/用户网关路径的测试。"
             }
           ]
         },
@@ -77436,6 +77608,21 @@
                   "sourceIndices": [
                     3
                   ]
+                },
+                {
+                  "cells": [
+                    "12/29正式tag复核",
+                    "v1.0.1固定源码AbortReq→send_to_all_workers、工作/控制分类保留；官方compare确认原合并在祖先",
+                    "正式标签包含关系及固定源码仍成立",
+                    "实际镜像、资源回收和设备端到端"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
                 }
               ]
             },
@@ -77444,6 +77631,12 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "证据链应从“部署了什么”开始。保存镜像 digest、源码 SHA、实际导入文件、启动参数和硬件拓扑；再把同一个 rid 的入口、持有组及终态关联起来。即使镜像名字含有新日期，若覆盖文件或依赖打包发生变化，仍不能由标签推导补丁生效。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立CPU抽取固定tag的send_to_all_workers与_split_work_and_control_reqs：合成4槽中仅0/3活跃且存在，均收到取消；合成generate在abort前并同属work，其他物件归control。未运行DPC socket、调度器、真实并发、设备或作者完整测试。"
             }
           ]
         },
@@ -77712,13 +77905,18 @@
             {
               "type": "list",
               "basis": "pending",
-              "sourceIndices": [],
+              "sourceIndices": [
+                5,
+                6,
+                7,
+                8
+              ],
               "items": [
-                "尚未确认含该提交的正式 SGLang 发布、wheel 或部署镜像。发布任务应核对标签包含关系和产物身份，不能由发布日期推导。",
+                "历史11/16未确认正式标签；12/29已确认v1.0.1祖先与实际代码。尚未核对目标wheel、容器镜像、运行实物；不可由标签推断启用。",
                 "本站未运行作者 CPU 回放、单测或 GPU 对照；也未独立确认 H20、NPU、PP、PD 和外部网关组合。",
                 "同批暂停控制的业务语义、未知 rid、连接重建、动态 DP worker 变化以及取消风暴中的公平性，仍需专项回归。",
                 "实际资源退休由后端实现决定。本次源码修改不等于所有传输在终态后完成，也不构成安全回收证明。",
-                "下次更新优先补正式产物与目标拓扑测试证据，保留同一报告 ID；无需因零散评论重复发布。"
+                "下次优先真实目标制品与拓扑测试证据；正式tag已核，保留同一报告ID，不因零散评论重复发布。"
               ]
             }
           ]
@@ -91448,9 +91646,9 @@
     "id": "sglang-pd-spec-kv-layout-contract",
     "kind": "analysis",
     "title": "SGLang PD 草稿 KV 的三态契约：缺席声明不等于布局兼容",
-    "summary": "解读 #48375 在 DSpark/DFLASH 预填充分离中增加布局互验，区分空字典、无 entries 和具体布局，并给出混合版本与 PP 的验证矩阵。",
+    "summary": "解读 #48375 在 DSpark/DFLASH 预填充分离中增加布局互验，区分空字典、无 entries 和具体布局，并给出混合版本与 PP 的验证矩阵。 12/29已核v1.0.1源中三态、Python/Rust注册及decode比较仍在；不等同真KV或部署兼容。",
     "publishedAt": "2026-11-07",
-    "reviewedAt": "2026-11-08",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "SGLang",
       "PD 分离",
@@ -91500,6 +91698,38 @@
         "title": "冻结版本：bootstrap 请求字段测试",
         "url": "https://github.com/sgl-project/sglang/blob/043cfc4d3a2cc2a931d15862f08c4b60b692c957/test/registered/unit/disaggregation/test_register_to_bootstrap.py",
         "accessedAt": "2026-11-08"
+      },
+      {
+        "title": "SGLang v1.0.1正式发布（12/22）",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "官方比较API：#48375合并SHA→v1.0.1，ahead 3189 / behind 0",
+        "url": "https://api.github.com/repos/sgl-project/sglang/compare/043cfc4d3a2cc2a931d15862f08c4b60b692c957...48602b700b00aab999a28a1925c8012bec4c604a",
+        "review": {
+          "category": "community",
+          "publisher": "GitHub · SGLang项目",
+          "status": "attributed",
+          "note": "匿名官方compare API直接核对；merge_base=该合并SHA，证明祖先关系而非运行制品测试。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 spec KV布局三态",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/utils.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 Python wire、bootstrap及decode互验",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/common/conn.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 Rust bootstrap注册",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/rust/sglang-server/src/api_server/disaggregation/bootstrap.rs",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -91520,8 +91750,18 @@
       },
       {
         "status": "pending",
-        "text": "正式产物包含关系、真实 draft KV 数值、混合版本升级及服务 SLO 仍待验证。",
+        "text": "目标wheel/容器镜像、真实draft KV数值、混合版本与服务SLO待验证；v1.0.1 tag已核。",
         "sourceIndices": []
+      },
+      {
+        "status": "confirmed",
+        "text": "正式v1.0.1仍有三态布局函数、两已知不同拒绝、首个已知注册状态及Python/Rust聚合。",
+        "sourceIndices": [
+          8,
+          10,
+          11,
+          12
+        ]
       }
     ],
     "questions": [
@@ -91532,7 +91772,7 @@
     "related": [],
     "report": {
       "version": 1,
-      "scope": "核对日期 2026-11-08；以 #48375 合入 SHA 043cfc4d3a2cc2a931d15862f08c4b60b692c957 及直接父 SHA 985837b6ffc78067a5baa0f8bcc2cee3e072293b 为边界。读取 PR 与五个变更文件；本地仅执行 51 个 AST 抽取逻辑案例，未执行 GPU、Rust、完整上游测试或生产部署。",
+      "scope": "核对日期 2026-11-08；以 #48375 合入 SHA 043cfc4d3a2cc2a931d15862f08c4b60b692c957 及直接父 SHA 985837b6ffc78067a5baa0f8bcc2cee3e072293b 为边界。读取 PR 与五个变更文件；本地仅执行 51 个 AST 抽取逻辑案例，未执行 GPU、Rust、完整上游测试或生产部署。 2026-12-29补核正式v1.0.1、实际Python/Rust guard，仅补局部CPU分支反例。",
       "sections": [
         {
           "id": "conclusion",
@@ -91550,7 +91790,7 @@
               "sourceIndices": [
                 0
               ],
-              "text": "#48375 于 2026-11-07 合入主线，冻结提交为 043cfc4d3a2cc2a931d15862f08c4b60b692c957。它增加 spec_kv_layout 声明与匹配检查，涉及 Python 连接管理器、Python/Rust bootstrap 和定向测试。本报告不据此认定任何正式版本或运行镜像已包含变化。"
+              "text": "#48375 于 2026-11-07 合入主线，冻结提交为 043cfc4d3a2cc2a931d15862f08c4b60b692c957。它增加 spec_kv_layout 声明与匹配检查，涉及 Python 连接管理器、Python/Rust bootstrap 和定向测试。本报告不据此认定任何正式版本或运行镜像已包含变化。 上述为11/8历史核对；12/29已另核正式v1.0.1。"
             },
             {
               "type": "paragraph",
@@ -91567,6 +91807,18 @@
                 "不应直接外推：所有投机算法、所有 DSV4 state-only 布局、checkpoint 身份校验、不同 TP/CP 的全局可兼容性。",
                 "当前完成：原始 PR、直接父版本和合入源码核对；51 个抽取源码逻辑案例通过。GPU、完整上游测试、Rust 执行与生产测量均未做。"
               ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                8,
+                9,
+                10,
+                11,
+                12
+              ],
+              "text": "官方compare以043cfc4d为base、v1.0.1固定48602b7为head，ahead3189/behind0、merge_base相同。固定发布源仍有Python/Rust已知布局冲突拒绝及decode mismatch保护，不能据此证明目标制品或所有混版本协议。"
             }
           ]
         },
@@ -91851,6 +92103,16 @@
                 "不要从 GET 缺字段推断 P 端有或没有草稿 KV；旧版本、target-only 与 draftless 都可能没有声明。",
                 "不要扩大 num_draft_entries 的含义。它不是生成 token 数、接受长度、迭代步数，也不是通用 checkpoint 指纹。"
               ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                10,
+                11,
+                12
+              ],
+              "text": "当前正式tag仍区分本地{}（非DFlash-family）、None（无draft entries）和具体字典；实际注册PUT使用self.spec_kv_layout or None，因此{}被编码为null，GET聚合None时省略。Decode guard只在双方均非None且不同拒绝，故缺席不是兼容证明；当远端发布非空布局而本地{}时可触发比较。Python/Rust注册都不会让后到None覆盖首个已知布局。"
             }
           ]
         },
@@ -91941,6 +92203,21 @@
                   ],
                   "basis": "inference",
                   "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "12/29正式tag与源码",
+                    "确认原合并在v1.0.1祖先，三态、本地比较与注册聚合仍在",
+                    "不证明所有旧版本/数据面/模型指纹兼容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    8,
+                    9,
+                    10,
+                    11,
+                    12
+                  ]
                 }
               ]
             },
@@ -91967,6 +92244,12 @@
                 "原始 PR 多个迭代补丁曾比较更多设置，最终合入只保留算法和 entry 数；不能把第一版 patch 当成最终实现。",
                 "本轮没有把任何报错归因到用户集群，也没有声称用户正在使用这一组合。"
               ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本轮局部CPU重新抽取v1.0.1 get_spec_kv_layout，替身算法枚举验证非DFlash返回{}、DFLASH零entries为None、3 entries具体字典，并核对PUT源码的or None；Rust只静态读取，未执行上游221 tests、网络或真实投机。原51项历史局部证据保留，不混算为新全量。"
             }
           ]
         },
@@ -92391,9 +92674,15 @@
             {
               "type": "list",
               "basis": "pending",
-              "sourceIndices": [],
+              "sourceIndices": [
+                8,
+                9,
+                10,
+                11,
+                12
+              ],
               "items": [
-                "未确认目标正式 release、wheel 或具体容器镜像是否包含该合入提交。主线合并不能写成已经发布。",
+                "11/8原核对尚无正式tag；12/29证实v1.0.1祖先及关键源码。目标wheel、容器镜像、运行实际路径依然待验证。主线合并不能自动证明发行或生产。",
                 "未执行上游 221 tests/175 subtests、作者差分 oracle、Rust registry 测试或真实 GPU PD。作者提供的结果仍标为作者证据。",
                 "未确认任何用户正在运行的模型、draft checkpoint、PP/TP/CP 拓扑及传输后端，本报告没有用户事故归因。",
                 "未验证相同 algorithm 和 num_draft_entries 是否足以覆盖目标部署的所有权重/布局差异。它不是通用模型指纹。",
