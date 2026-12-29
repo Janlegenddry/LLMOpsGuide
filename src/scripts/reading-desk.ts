@@ -88,6 +88,7 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
  toolbar.hidden=false;note.hidden=false;if(persistent)note.textContent=defaultNote;
  return {
   matches:(row:HTMLElement)=>{const item=items.get(row);return item?matchesRead(state,item,filter):filter!=='read'},
+  isAlreadyRead:(row:HTMLElement)=>{const item=items.get(row);return item?isRead(state,item):false},
   isFiltered:()=>filter!=='all',
   getFilter:()=>filter,
   render:(categoryRows:HTMLElement[])=>{

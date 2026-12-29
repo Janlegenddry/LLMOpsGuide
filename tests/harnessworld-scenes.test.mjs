@@ -48,3 +48,14 @@ test('Q5 always attends to four cached pairs and the current pair; never future 
   assert.match(svg,kv.retained?/已留存/:/当前投影/);
  }
 });
+
+test('The fixed 14-lesson player has a separate non-overlay control bar and keyboard-focusable diagram',()=>{
+ const html=fs.readFileSync(new URL('../src/pages/labs/harnessworld/[slug].astro',import.meta.url),'utf8');
+ assert.match(html,/class="hw-screen" tabindex="0" role="region"/);
+ assert.match(html,/class="hw-overlay" role="group" aria-label="动画播放器控制"/);
+ assert.match(html,/\.hw-overlay\{position:relative;/);
+ assert.doesNotMatch(html,/\.hw-overlay\{[^}]*position:absolute/);
+ assert.match(html,/\.hw-frame:fullscreen\{[^}]*grid-template-rows:minmax\(0,1fr\) auto/);
+ assert.match(html,/data-exit-fullscreen aria-label="退出全屏"/);
+ assert.match(html,/muted playsinline preload="metadata"/);
+});
