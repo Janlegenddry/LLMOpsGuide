@@ -5692,6 +5692,10 @@
       {
         "title": "多阶段编排：EC/KV交接与独立容量治理",
         "path": "/radar/llmd-coordinator-epd-handoff-contract/"
+      },
+      {
+        "title": "对照：Ascend P/D 示例代理首次原始chunk前换后端，资源结算与完整流边界",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
       }
     ],
     "report": {
@@ -14842,6 +14846,10 @@
       {
         "title": "补充：PP Watchdog 首轮等待与稳态失联的检测边界",
         "path": "/radar/sglang-pp-watchdog-startup-steady-boundary/"
+      },
+      {
+        "title": "对照：Ascend P/D 示例代理首次原始chunk前换后端，资源结算与完整流边界",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
       }
     ],
     "report": {
@@ -18831,6 +18839,925 @@
                 "报告者或其它独立用户在4×8 H20 上验证成功前，不将此写作已修复。",
                 "不推断同类 NPU 失败或对生产直接调整参数；H200、GB300 的正向结果不替代 H20。"
               ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-ascend-pd-proxy-failover-chunk-boundary",
+    "kind": "reading",
+    "title": "vLLM-Ascend PD 代理容错：健康只是入场券，何时能换 D、何时只能结束请求？",
+    "summary": "#28323候选在示例代理加入双层health+熔断、按请求排除故障P/D及前置failover。固定90e51ea代码显示raw chunk而非token决定能否切换，已送数据后网络断流不得拼接；预留归还、4xx原样传递、无候选503和完整性须分别验。40项独立CPU代码切片反例，不冒充NPU实测。",
+    "publishedAt": "2026-12-24",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "PD 分离",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend #28323：PD node fault tolerance",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28323",
+        "publishedAt": "2026-12-24",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定90e51ea候选示例代理",
+        "url": "https://github.com/hongweiyi2026/vllm-ascend/blob/90e51ea548db323ce5a97252ff2d18c6beae1246/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "核对原始公开材料或固定候选源码；不是本站真实服务实验。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.35.0rc1旧版示例代理",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/v0.35.0rc1/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "PR #28323 files与提交历史",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28323/files",
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "独立#13215 active_tokens clamp提案",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/13215",
+        "publishedAt": "2026-07-30",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "原先#13165提案",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/13165",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定候选以health和CB共同判定availability，隔离故障节点且保留per-request exclude；普通heap的manual taint不是硬隔离。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "早期D失败且P可用可换D，P不可用尝试重配；raw chunk已yield之后RequestError变DecodeLateError，禁止同一道网络错误重试拼接。",
+        "sourceIndices": [
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选已有active_tokens clamp及warning；仍不代表重复归还不会减掉其他请求负载。",
+        "sourceIndices": [
+          1,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "截至12月29候选仍Open；作者232旧测试、32旧版本mock及8后续ad hoc不是最终真实NPU完整服务验收。",
+        "sourceIndices": [
+          0,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "探针返回200但业务5xx时如何正确隔离？",
+      "D首个raw chunk之前与之后失败，为什么走不同恢复路径？",
+      "怎样判断failover归还的是当前请求的真实预留而非别人的资源？"
+    ],
+    "related": [
+      {
+        "title": "推理过程交互实验",
+        "path": "/observability/inference-animation/"
+      },
+      {
+        "title": "对照：健康与错误归因决定候选可用性，不等于重试安全",
+        "path": "/radar/llmd-vllm-503-endpoint-ejection-attribution/"
+      },
+      {
+        "title": "验收：首个有用输出与请求完整性共同分母",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "区别：P/D坏一侧后的角色降级与请求粒度换后端",
+        "path": "/radar/vllm-ascend-pd-colocation-fallback/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开PR #28323 Dec24起，固定90e51ea548db323ce5a97252ff2d18c6beae1246 Dec29，和v0.35.0rc1旧源码对比。PR仍Open；作者数据与本站40项CPU测试分开；不声明真实NPU/生产性能或部署可用。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：节点能够接请求、原请求恢复、结果完整是不同的门",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "P/D分离的网关故障处理不只是把异常节点摘流。健康态决定是否进入候选集合；请求级failover决定是否还能用旧P状态换D或重新P/D；客户端是否已看到部分内容决定是否能够透明重试。候选#28323针对vLLM-Ascend示例代理，而非通用生产网关。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "固定候选在decoder的首个raw字节chunk前尝试重新路由；即使首chunk只有半个SSE字段，后续连接异常也进入late路径，不应把第二个decoder的文本直接接上去。首chunk不等于首有效token，HTTP200也不等于结果完整。",
+              "title": "最关键的时间边界"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "候选的重计算协议原本就有单独的结构化finish_reason分支；这次针对异常节点的failover不等于整个推理状态无损迁移，也不是缺少D时退化成P/D混部。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "两个健康信号为何缺一不可",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "健康和业务熔断共同控制入场",
+              "caption": "候选DEFAULT_HEALTH failure/success各2；CB failure3、success2、recovery10秒。图示计数条件，不是端到端响应时间。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "h",
+                  "label": "主动/周期探针",
+                  "detail": "根路径/health，成功/失败阈值",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "Health",
+                  "subtitle": "探针结果",
+                  "tone": "control"
+                },
+                {
+                  "id": "a",
+                  "label": "健康信号",
+                  "detail": "连续2失败→false",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "healthy",
+                  "subtitle": "与请求结果独立",
+                  "tone": "control"
+                },
+                {
+                  "id": "q",
+                  "label": "真实请求结果",
+                  "detail": "5xx/网络失败，4xx不计",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "请求",
+                  "subtitle": "业务信号",
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "CB CLOSED",
+                  "detail": "3连续失败→OPEN",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "CLOSED",
+                  "subtitle": "业务可执行",
+                  "tone": "compute"
+                },
+                {
+                  "id": "o",
+                  "label": "CB OPEN",
+                  "detail": "拒绝，10秒后lazy half-open",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "OPEN",
+                  "subtitle": "熔断",
+                  "tone": "danger"
+                },
+                {
+                  "id": "half",
+                  "label": "HALF_OPEN",
+                  "detail": "成功2次关闭；失败立即开",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "HALF_OPEN",
+                  "subtitle": "无严格trial上限",
+                  "tone": "control"
+                },
+                {
+                  "id": "gate",
+                  "label": "两层AND + exclude",
+                  "detail": "healthy AND cb可执行",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "入场门",
+                  "subtitle": "共享scheduler",
+                  "tone": "communication"
+                },
+                {
+                  "id": "pick",
+                  "label": "P/D候选",
+                  "detail": "无候选则显式错误",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "选择",
+                  "subtitle": "按实际状态",
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "h",
+                  "to": "a",
+                  "label": "探针"
+                },
+                {
+                  "from": "q",
+                  "to": "c",
+                  "label": "真实outcome"
+                },
+                {
+                  "from": "c",
+                  "to": "o",
+                  "label": "连续失败"
+                },
+                {
+                  "from": "o",
+                  "to": "half",
+                  "label": "timeout"
+                },
+                {
+                  "from": "half",
+                  "to": "c",
+                  "label": "成功2"
+                },
+                {
+                  "from": "a",
+                  "to": "gate",
+                  "label": "AND"
+                },
+                {
+                  "from": "c",
+                  "to": "gate",
+                  "label": "AND"
+                },
+                {
+                  "from": "gate",
+                  "to": "pick",
+                  "label": "过滤"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "旧v0.35.0rc1示例代理的BackendServer没有该双层状态；_pop_valid仅校验heap序号，仍可能选异常端点。90e51ea中NodeListener并行探测active P/D的根/health（避免 /v1/health 误404），apply_health_result按连续失败/成功阈值翻转healthy，CircuitBreaker由请求outcome驱动。熔断和健康共享scheduler进程，多个worker通过RPC调用，避免每worker独立计数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "4xx全部被CB record_failure拒绝计数，既有失败次数也不被4xx清零；该语义区分请求错误与节点故障，但实际429或某些4xx来源可能有容量因素，需要自己的口径。CB恢复默认10秒是从OPEN进入HALF_OPEN的冷却时间，不是用户请求恢复SLA。固定代码can_execute在HALF_OPEN返回True而没有inflight trial上限；健康查询也调用is_available会触发lazy状态转移。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "真正的请求恢复路径：P失败、D早期失败、流已开始",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "P/D前置换节点与late断流的边界",
+              "caption": "示例代理保留原始request identity及prefiller预留；可用性只是复用KV的决策前提，不能证明真实KV仍可取。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "r",
+                  "label": "请求",
+                  "detail": "一次request_num预留",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "RID",
+                  "subtitle": "入口",
+                  "tone": "control"
+                },
+                {
+                  "id": "p",
+                  "label": "P1 prefill",
+                  "detail": "失败→排除P1再选P2",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "P1",
+                  "subtitle": "预留KV",
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "D1预开流",
+                  "detail": "读取first raw chunk",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "D1",
+                  "subtitle": "输出尚未承诺",
+                  "tone": "communication"
+                },
+                {
+                  "id": "err",
+                  "label": "D1早期失败",
+                  "detail": "release D1 + exclude",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "早期",
+                  "subtitle": "未yield数据",
+                  "tone": "danger"
+                },
+                {
+                  "id": "pcheck",
+                  "label": "P仍可用？",
+                  "detail": "是：保P换D；否：新P/D",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "P检查",
+                  "subtitle": "非KV完成回执",
+                  "tone": "control"
+                },
+                {
+                  "id": "d2",
+                  "label": "D2新尝试",
+                  "detail": "替换当前pair info",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "D2",
+                  "subtitle": "更新预留归属",
+                  "tone": "compute"
+                },
+                {
+                  "id": "out",
+                  "label": "已yield raw chunk",
+                  "detail": "ASGI响应头及流开始",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "开始",
+                  "subtitle": "可能只是半帧",
+                  "tone": "communication"
+                },
+                {
+                  "id": "late",
+                  "label": "后续网络失败",
+                  "detail": "DecodeLateError，不换D拼接",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "late",
+                  "subtitle": "流截断",
+                  "tone": "danger"
+                },
+                {
+                  "id": "fin",
+                  "label": "统一清理",
+                  "detail": "按当前info归还、一次结算",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "finally",
+                  "subtitle": "请求完整另验",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "r",
+                  "to": "p",
+                  "label": "选择"
+                },
+                {
+                  "from": "p",
+                  "to": "d",
+                  "label": "KV描述"
+                },
+                {
+                  "from": "d",
+                  "to": "err",
+                  "label": "失败"
+                },
+                {
+                  "from": "err",
+                  "to": "pcheck",
+                  "label": "检查"
+                },
+                {
+                  "from": "pcheck",
+                  "to": "d2",
+                  "label": "换/重配"
+                },
+                {
+                  "from": "d",
+                  "to": "out",
+                  "label": "首chunk"
+                },
+                {
+                  "from": "out",
+                  "to": "late",
+                  "label": "断流"
+                },
+                {
+                  "from": "late",
+                  "to": "fin",
+                  "label": "释放"
+                },
+                {
+                  "from": "d2",
+                  "to": "fin",
+                  "label": "结束"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "assign_instances在failover启用时内层同节点HTTP尝试设为1；按失败P加入exclude，不再选它，尝试上限检查attempt>failover_max_retries（初始尝试之外的额外次数）。失败释放P预留；初始请求只增一次request_num，失败耗竭时撤销。最终P若返回HTTPStatusError优先传状态与body，尤其先遇网络失败后新P返回400，不应将它改写为503。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "open_decode_stream预先读取first chunk而非等待完整SSE event/token；D失败前未yield则释放D一次、记失败和early计数；其他D可选且P available时保P、更新D；P不可用时先assign新pair，写回当前info，再释放旧P。若新pair预留失败，外层仍看到旧P且旧D已归还标记。候选仅按P可用性尝试复用，并非针对实际KV块和可读性的机制证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "stream_service_response遇首chunk之后的httpx.RequestError转DecodeLateError；late路径记业务失败、终止流并finally清理，非流式组装不完整时502。注意generic Exception在首chunk后直接return，clean EOF（包括空EOF）也并未按统一流式完整终态gate，generate_stream正常结束可调用record_outcome(...True,200)。这是静态代码与CPU反例揭示的边界，不等于已经实测线上错误。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者验证分层：不要把七月注入当作十二月候选实测",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者公开测试及其条件",
+              "columns": [
+                "测试切面",
+                "作者结果",
+                "适用边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "12/29 rebase后",
+                    "232项上游未改unit测试通过，mock backends 1/4 workers",
+                    "无NPU toolchain，非新增回归测试"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "12/24 ad hoc",
+                    "32项mock功能检查，包含切换、全失败、4worker与资源归还",
+                    "后续提交未重跑这32项"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "后续review后",
+                    "8项ad hoc：最终4xx/5xx原样、无应答、静态503、无过量release warning",
+                    "不等于仓库内新增8个test"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "7/30旧实现mock 2P2D",
+                    "P失败24/24成功；禁用control 12/24；D失败24/24；全D死12/12 503",
+                    "早期实现，不能移植到最新状态码行为"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "7/30旧实现真实vLLM Qwen3-0.6B",
+                    "baseline4/4，P/D单端kill各8/8；P探针约10秒标不健康",
+                    "硬件未说明；最新rebase未重跑真实注入"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "GitHub Dec29 23:48北京时间显示90e51ea的ci-basic success，但所有者审查门未满足，PR仍Open，实际变更文件仅示例代理和release fragment两个。既有测试232通过不足以推断候选故障途径都覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "候选池、状态码和归还不能用单个指标代替",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定候选真实分支；不是所有5xx都改503",
+              "columns": [
+                "失败位置",
+                "代码行为",
+                "验收关注"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "入口P无候选，或P成功后初始D不可选",
+                    "NoAvailableNodeError→静态503/no_available_node",
+                    "没有候选而非上下文错误"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "P经历切换后最后返回有效4xx/5xx",
+                    "转发最后HTTPStatusError的body/status",
+                    "不要把客户端参数错误伪造为无候选"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "D早期失败，换不了D",
+                    "原HTTPStatusError body/status；RequestError→502",
+                    "不会因无替代节点统一覆写503"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "D晚期连接异常",
+                    "终止原流，计失败与清理；非流式组装不完整502",
+                    "已发送200无法改成新HTTP状态，客户端需判断终态"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "空EOF、generic late异常",
+                    "前者返回空first chunk；后者在stream helper return",
+                    "不能把无异常结束都计成功"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "普通heap _pop_valid把unhealthy、OPEN不可执行或exclude放回heap，恢复后可再选；manual taint的节点仅靠优先级压后，不会被该普通路径hard skip；有affinity时明确排除taint。不能把这两类摘流策略混同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "固定90e51ea _release_load已加active_tokens clamp到0和over-release warning（超出持有量1e-6），旧v0.35.0rc1则直接减。这说明独立#13215仍Open并不意味着当前候选缺clamp。反例两个请求各10分，误将一个请求归还两次：聚合从20到0，未负数也可能没有warning，但另一个请求仍在线。应按请求/尝试核对预留所有权。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "候选内层HTTP客户端timeout=None，探针用独立timeout；探针返回健康而真实D卡住且没有数据的请求仍可能长时间等待。切换次数不能代替端到端deadline、重试负载限制和背压。",
+              "title": "失败预算不是超时预算"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产治理：可核验的切换而不是统一自愈口号",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "为同一个匿名原始请求关联每次attempt、P/D endpoint角色、预留/归还、前缀生产与D真实采用/重新prefill、first raw chunk、first useful output、最终客户端完整性。每个尝试的失败与最终请求成功分别统计，禁止重复请求计数提升成功率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "主动健康探针成功但业务5xx是典型负控；双层监控应分别记录healthy、CB state、available、scheduler candidate、per-request retries以及完整请求goodput。候选Dec29最后修改将异常详细文本保留服务日志、metrics使用固定标签；外部上游合法错误仍转发。不记录用户正文或凭据。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "故障恢复后先用代表性的冷/暖、短/长、流式/非流式与真实P/D传输验证，限制half-open并发、总retry期限、重复prefill容量影响。是否增加实际治理机制应跟现有团队边界及目标系统验证匹配，不把示例代理代码直接作为生产策略。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU代码反例：真正的源函数与最小异步mock",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "从固定raw commit和v0.35.0rc1选取CircuitBreaker、BackendServer.is_available、health_apply、_pop_valid、_release_load、open_decode_stream、stream_service_response及release helper的公开源切片，使用mock scheduler/client/fake time运行。没有HTTP请求、GPU/NPU、真实引擎或KV传输。候选与旧源码分别SHA256校验局部提取文本。"
+            },
+            {
+              "type": "table",
+              "caption": "40项检查中的关键示例",
+              "columns": [
+                "控制条件",
+                "独立结果",
+                "业务解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "旧/新 heap，A unhealthy、B healthy",
+                    "旧选A，新选B；全不健康保持heap并拒绝",
+                    "真实过滤而非只优先级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "2次500+429+第3次503",
+                    "CB OPEN；10秒后HALF_OPEN；多次can_execute均允许",
+                    "4xx不计；恢复并发不是单试探令牌"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "manual taint唯一健康backend",
+                    "普通heap仍选它",
+                    "手工drain不是CB过滤"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P健康，D1在首chunk前网络异常",
+                    "换D2，P不变；按当前info归还",
+                    "尝试切换而不是无损迁移"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P不可用，D1 503",
+                    "先reserve P2/D2并更新info再释放P1；reserve失败由outer归还P1",
+                    "防旧pair泄漏、D1重复归还"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D1 400；全候选仅D1给503",
+                    "4xx不换；原503保留",
+                    "预拒绝与无候选区别"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D1仅yield b'da'后网络异常",
+                    "DecodeLateError，无D2选择",
+                    "半帧也触发不可透明重试"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "空EOF、generic late异常",
+                    "空first chunk；generic late异常StopAsyncIteration",
+                    "必须另验完整性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "聚合持有20，重复归还10两次",
+                    "变0，无负数；旧实现减到-10，新clamp0",
+                    "非负不是所有权正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "40项CPU检查通过；只验证纯代码分支及离线mock，无实际NPU、故障时真实P/D资源释放、客户端协议或跨worker并发测量。",
+              "title": "本地结果"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "建议验收矩阵：按真实故障位置注入隔离测试",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "必须保留同一原始请求分母",
+              "columns": [
+                "场景",
+                "必须证据",
+                "负控/停止判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "探针/业务信号冲突",
+                    "health 200但真实5xx，CB隔离和后续恢复",
+                    "仅探针不应当成正常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "half-open与drain",
+                    "实际并发trial、普通与affinity路由、爆发恢复",
+                    "恢复瞬间涌流或manual taint仍入场需明确政策"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P失败、D早期失败、P失联",
+                    "原请求ID、唯一尝试、P/D KV交接与备用pair结果",
+                    "同P可用不等于KV可取；真实客户输出对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "4xx，最后5xx，无可选，连接错误",
+                    "每种status/body且无内部地址；4xx不罚",
+                    "拒绝统一503掩盖真实错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "首raw chunk/首有效token前后",
+                    "半帧、注释、首帧、空流、late error、clean EOF，完整SSE终态",
+                    "不能拼接新attempt，200或空EOF不可达标"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源归还",
+                    "并发多request、取消、两次失败，按RID/attempt核对全量预留",
+                    "clamp0但误扣其他请求同样不达标"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "负载与期限",
+                    "同请求到达率，退化期间goodput/TTFT/TPOT P95/P99、retry放大",
+                    "无限期等待/重prefill饱和不能宣称可用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实版本与设备",
+                    "固定部署artifact/拓扑，目标NPU验证真实传输与清退",
+                    "232旧unit或七月作者kill不能替代"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "版本与适用边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "截至12月29，#28323为开放候选，90e51ea代码含12/24资源归还、12/28最终P错误保留和12/29异常信息收敛修订；旧#13165此前stale关闭，历史结果不可当成当前。示例代理的开关、health thresholds与真实backend资源语义仍需目标部署独立评估。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "尚未实测真实NPU的PD交接可靠性、timeout、流式终态、cancel、多个worker实际回收与压力下half-open。建议先证明“原始请求按完整业务终态成功、所有资源正好归还、故障期间SLO可维持”，而非追求更高failover次数。"
             }
           ]
         }
@@ -26028,6 +26955,10 @@
       {
         "title": "昇腾 Decode KV pool：HDK 版本与角色准入",
         "path": "/radar/vllm-ascend-decode-kv-pool-hdk-role-gate/"
+      },
+      {
+        "title": "延伸：parallel sampling n>1 的请求room fanout与跨两侧一致性",
+        "path": "/radar/sglang-pd-parallel-sampling-room-fanout/"
       }
     ],
     "report": {
@@ -29780,7 +30711,12 @@
       "故障前已首发的流是否完整结束？",
       "降级是否拖慢本来健康的请求？"
     ],
-    "related": [],
+    "related": [
+      {
+        "title": "对照：Ascend P/D 示例代理首次原始chunk前换后端，资源结算与完整流边界",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
+      }
+    ],
     "report": {
       "version": 1,
       "scope": "2026-12-22 核对公开路线图和发布页。本文是推理服务机制分析与待执行的隔离验收设计，不是功能交付记录或生产回归。",
@@ -35090,6 +36026,978 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "本次仅源码与CPU演算；未运行 AIPerf 命令、GP/Optuna、真实模型或实际服务。教程案例及预算示意不是报告作者实测；示例A/B/C指标纯教学。在用户环境落地需明确团队边界、实验权限和真实业务合同。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pd-parallel-sampling-room-fanout",
+    "kind": "reading",
+    "title": "SGLang PD 并行采样：n=2 为什么不只是多生成一条回答？",
+    "summary": "#57500候选将单prompt的多个采样扩展为独立bootstrap room，P/D需分别确定相同sample身份。最新eec473f使用SplitMix64并保留低10位DP分配，非初版PR正文的blake2b；处理批内重复、0哨兵、输入列与DP pin。区分公开CI失败、定向回归通过与真实n>1跨P/D传输仍待验。76项独立CPU源切片与边界反例。",
+    "publishedAt": "2026-12-12",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #57500 PD parallel sampling",
+        "url": "https://github.com/sgl-project/sglang/pull/57500",
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 io_struct room派生/归一化",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/python/sglang/srt/managers/io_struct.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 tokenizer_manager admission和fanout",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/python/sglang/srt/managers/tokenizer_manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 disaggregation utils admission",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/python/sglang/srt/disaggregation/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 Rust room函数",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/rust/sglang-server/src/message/request.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 Rust OpenAI P/D admission",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/rust/sglang-server/src/api_server/http/openai/pd_routing.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 router buffered metadata merge",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/sgl-router/src/server/routes/chat/pd_metadata.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 CPU单测",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/test/registered/unit/managers/test_tokenizer_manager_pd_parallel_sampling.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选 GPU basic suite",
+        "url": "https://github.com/JustinTong0323/sglang/blob/eec473f01b2c31a68c4f4c88d41f3a179afaf85f/test/registered/disaggregation/test_disaggregation_basic.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开固定候选及测试或workflow已核对，未在本站运行引擎。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式v1.0.1旧归一化",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/io_struct.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式v1.0.1旧gate/warmup",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/tokenizer_manager.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Base PR test #52499635667",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52499635667",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub Actions",
+          "status": "attributed",
+          "note": "公开workflow summary、job annotation已见；完整日志需登录，未执行测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Base CPU job exit255",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52499635667/job/162441621723",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub Actions",
+          "status": "attributed",
+          "note": "公开workflow summary、job annotation已见；完整日志需登录，未执行测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "定向CPU依赖超时 #52531989954",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52531989954",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub Actions",
+          "status": "attributed",
+          "note": "公开workflow summary、job annotation已见；完整日志需登录，未执行测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "后续定向CPU通过 #52559195798",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52559195798",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub Actions",
+          "status": "attributed",
+          "note": "公开workflow summary、job annotation已见；完整日志需登录，未执行测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "后续2GPU H100 basic通过 #52559226306",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52559226306",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub Actions",
+          "status": "attributed",
+          "note": "公开workflow summary、job annotation已见；完整日志需登录，未执行测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "v1.0.1旧真实P/D路径拒绝共享room的n>1，列表归一化复制room且旧fanout额外warmup。",
+        "sourceIndices": [
+          9,
+          10
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "最新候选SplitMix64保留低10位、sample0原room、P/D一致派生，单批内校验重复及0；并非全局无碰撞分配器。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选Open；作者17+2 CPU、后来定向CPU与H100 basic成功不能证明真实n>1跨P/D服务完整、正确和容量。",
+        "sourceIndices": [
+          0,
+          7,
+          8,
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      }
+    ],
+    "questions": [
+      "同一prompt的n条采样为什么必须有独立的bootstrap room？",
+      "P/D不同前端、输入列与采样索引如何保持一致？",
+      "同批校验通过后，如何确认跨请求身份以及真实流式回包和容量？"
+    ],
+    "related": [
+      {
+        "title": "推理过程交互实验",
+        "path": "/observability/inference-animation/"
+      },
+      {
+        "title": "对照：P/D配对和同一请求的交接身份",
+        "path": "/radar/sglang-pd-pair-contract-isolation/"
+      },
+      {
+        "title": "对照：换后端时首chunk、资源与配对边界",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
+      },
+      {
+        "title": "验收：多样本的请求级成功终态与时间口径",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "原始 #57500 Dec12，UTC Dec29复核固定eec473f01b2c31a68c4f4c88d41f3a179afaf85f候选和正式v1.0.1 48602b7旧源码。作者与CI聚合证据、本站76项CPU检查分离，未运行真实P/D传输或HTTP模型生成。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：n表示生成分支，不仅是用户看到的回答数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "同一个prompt请求n=2时，会生成两个响应sample。PD分离下两端需要分别为两条分支确定握手身份、关联对应的KV与状态，不能直接让两个sample共享同一room。这里的bootstrap room是传输握手标识，不是prefix cache键、session ID、采样随机种子或GPU物理地址。"
+            },
+            {
+              "type": "callout",
+              "basis": "author",
+              "sourceIndices": [
+                9,
+                10
+              ],
+              "text": "正式v1.0.1的旧归一化会重复列表room，旧fanout复制原prompt的room且额外生成0 token warmup。因此真实PD n>1被主动拒绝；删除guard而不改room派生将把显式不支持变成潜在握手冲突。",
+              "title": "旧拒绝本身是正确性保护"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "最新候选的目标是提供独立room及正确配对，不是证明每条采样输出不同、每个room全局数学无碰撞、吞吐翻倍。它仍Open，待验证端到端语义。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "同一输入，共享前缀不意味着共享握手",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "旧链路与候选：同一个P0拆为两条采样",
+              "caption": "旧真实PD实际上在admission拒绝，图中的冲突为解除guard后若仍用旧fanout的教学反例，不是已发生生产故障。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "old",
+                  "label": "旧 prompt P",
+                  "detail": "n=2 base room100",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "P0",
+                  "subtitle": "旧列表归一化",
+                  "tone": "compute"
+                },
+                {
+                  "id": "copy",
+                  "label": "两个候选同room",
+                  "detail": "100 / 100；warmup另占100",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "100,100,100",
+                  "subtitle": "冲突",
+                  "tone": "danger"
+                },
+                {
+                  "id": "shared",
+                  "label": "同一握手状态",
+                  "detail": "最后写入可能干扰其他sample",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "room100",
+                  "subtitle": "不是KV共享定义",
+                  "tone": "danger"
+                },
+                {
+                  "id": "block",
+                  "label": "正式版guard",
+                  "detail": "真实PD n>1拒绝",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "拒绝",
+                  "subtitle": "安全保护",
+                  "tone": "control"
+                },
+                {
+                  "id": "new",
+                  "label": "候选 prompt P",
+                  "detail": "n=2 base room100",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "P0",
+                  "subtitle": "同输入",
+                  "tone": "compute"
+                },
+                {
+                  "id": "child",
+                  "label": "派生各room",
+                  "detail": "100 / 7826182628348269668",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "r0/r1",
+                  "subtitle": "确定性",
+                  "tone": "communication"
+                },
+                {
+                  "id": "hand",
+                  "label": "P ↔ D按sample配对",
+                  "detail": "两条身份与状态独立",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "room A/B",
+                  "subtitle": "仍需真实搬运",
+                  "tone": "kv"
+                },
+                {
+                  "id": "finish",
+                  "label": "各sample终态",
+                  "detail": "两条输出与metadata逐项验收",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "n=2",
+                  "subtitle": "完整性门",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "old",
+                  "to": "copy",
+                  "label": "旧复制"
+                },
+                {
+                  "from": "copy",
+                  "to": "shared",
+                  "label": "若放行"
+                },
+                {
+                  "from": "shared",
+                  "to": "block",
+                  "label": "风险"
+                },
+                {
+                  "from": "new",
+                  "to": "child",
+                  "label": "新派生"
+                },
+                {
+                  "from": "child",
+                  "to": "hand",
+                  "label": "配对"
+                },
+                {
+                  "from": "hand",
+                  "to": "finish",
+                  "label": "输出"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                9,
+                10
+              ],
+              "text": "v1.0.1旧io_struct：标量room按num连续递增（总样本展开数量），列表room按n复制。旧TokenizerManager先检查_shares_kv_handshake_room；真实P/D有peer的n>1报错。原采样fanout还有max_new_tokens=0的额外prompt warmup；复制tokenized request并生成新rid，却没有为每个采样重写room。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这个问题与模型常见的RadixCache prefix共享互不替代。不同样本可共享同一内容前缀的合法KV数据；但每个P/D传输会话仍必须被独立识别，握手状态、生命周期和最终采样结果不能因为相同prompt而互相覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "实际派生：保留低10位和输入列顺序",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "B=2,n=2的真实sample-major归一化与prompt-major dispatch",
+              "caption": "base列表[100,101]；r100,1=7826182628348269668，r101,1=5808139794038648933。两侧都调用同派生规则；图中r仅缩写。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "inputs",
+                  "label": "两个prompt",
+                  "detail": "P0 room100，P1 room101",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "B=2",
+                  "subtitle": "原列",
+                  "tone": "control"
+                },
+                {
+                  "id": "norm",
+                  "label": "sample-major归一化",
+                  "detail": "[100,101,r100,1,r101,1]",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "长度 B*n",
+                  "subtitle": "s外循环",
+                  "tone": "communication"
+                },
+                {
+                  "id": "p",
+                  "label": "P侧按prompt派发",
+                  "detail": "[100,r100,1,101,r101,1]",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "P0s0/P0s1",
+                  "subtitle": "P1s0/P1s1",
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "D侧同索引派发",
+                  "detail": "[100,r100,1,101,r101,1]",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "D0s0/D0s1",
+                  "subtitle": "D1s0/D1s1",
+                  "tone": "compute"
+                },
+                {
+                  "id": "key",
+                  "label": "逐sample对应",
+                  "detail": "room与rid/choice显式对照",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "4对",
+                  "subtitle": "不按到达时间配对",
+                  "tone": "kv"
+                },
+                {
+                  "id": "valid",
+                  "label": "dispatch前验证",
+                  "detail": "重复、0、DP pin mismatch",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "拒绝错误",
+                  "subtitle": "按未来实际fanout",
+                  "tone": "danger"
+                },
+                {
+                  "id": "final",
+                  "label": "聚合响应",
+                  "detail": "索引、logprob、route metadata",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "4结果",
+                  "subtitle": "完整性",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "inputs",
+                  "to": "norm",
+                  "label": "展开"
+                },
+                {
+                  "from": "norm",
+                  "to": "valid",
+                  "label": "先验"
+                },
+                {
+                  "from": "norm",
+                  "to": "p",
+                  "label": "i+s*B"
+                },
+                {
+                  "from": "norm",
+                  "to": "d",
+                  "label": "i+s*B"
+                },
+                {
+                  "from": "valid",
+                  "to": "p",
+                  "label": "准入"
+                },
+                {
+                  "from": "p",
+                  "to": "key",
+                  "label": "匹配"
+                },
+                {
+                  "from": "d",
+                  "to": "key",
+                  "label": "匹配"
+                },
+                {
+                  "from": "key",
+                  "to": "final",
+                  "label": "汇总"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "原PR正文仍写blake2b；固定最新eec473f的Python derive_parallel_sample_bootstrap_room及Rust request.rs实际为SplitMix64：sample0保留传入base，其余用base和sample_index混合高53位（bit10..62），保留base低10位，若derived为0或与base相同则翻转bit10。对有效正63-bit输入及2^k≤1024的DP宽度，room%DP不变；对DP3等非2幂并不保证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "元素顺序尤为关键：标量room先按B个prompt递增，不再按B*n占用相邻ID；列表长度必须等B。归一化外循环sample，内循环prompt；实际发送循环prompt外、sample内，索引i+sample_index*batch_size。候选tokenizer分别重写tmp_obj与tokenized_obj的room，调用sampling_params.for_sample并生成新rid。无效列不能靠不问来源直接zip。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2,
+                3,
+                5
+              ],
+              "text": "固定validate_pd_parallel_sample_rooms在真实PD n>1、init_req_state前处理seen_rooms；若room为0（未写metadata sentinel）或同批重复则拒绝。对于P侧follow_bootstrap_room、DP>1且明确pin并未显式disagg_prefill_dp_rank/force query时，校验每条派生room%num_dp_ranks与目标rank一致。Rust OpenAI也做前置校验并可采用listener rank；显式force query或prefill rank不自动证明真实路由已正确。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2,
+                3,
+                5
+              ],
+              "text": "候选warmup仅在needs_pd_kv_handshake为真时跳过，而不是所有PD模式都一律跳过：hostless prefill可自己回答且不打开peer握手，仍保留0-token前缀warmup；fake backend也跳过真实握手检查。Rust明确区分fake bootstrap host。未提供room的None在这个校验器被continue，不代表缺字段在实际传输链路必定合法。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者与CI：把状态和测试范围拆开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据阶梯（截至12月29 UTC）",
+              "columns": [
+                "来源",
+                "观察结果",
+                "不能推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "PR作者初始说明",
+                    "17 passed + 2 subtests、pre-commit检查通过",
+                    "并非真实GPU handoff，当前文件另有用例"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "固定候选CPU源码单测",
+                    "mock tokenizer/send/wait，P/D、scalar/list、stream/nonstream；status生命周期独立测试",
+                    "send只append，wait只yield meta；bootstrapping状态不代表物理传输"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Base #52499635667",
+                    "总run Cancelled，CPU partition0 Run test exit255，其他jobs被bot取消",
+                    "完整log不可见，不能断言功能失败或完全无关"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "定向CPU #52531989954",
+                    "Install dependencies 20min timeout，workflow Failure",
+                    "明确是该定向run依赖安装未完成，不泛化到Base失败原因"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    13
+                  ]
+                },
+                {
+                  "cells": [
+                    "后来定向重跑 #52559195798",
+                    "eec473f相同目标提交，3 CPU tests Success",
+                    "不等于完整Base全部通过"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14
+                  ]
+                },
+                {
+                  "cells": [
+                    "2×H100 basic #52559226306",
+                    "同目标提交下basic suite Success",
+                    "检索测试中n=2显式用例针对hostless P-alone 1 token，非实际两端多采样KV"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    8,
+                    15
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                11,
+                12,
+                13,
+                14,
+                15
+              ],
+              "text": "PR仍Open，codeowner审核尚未完成。作者旧说明17+2与最新文件测试矩阵不完全等同；后续CPU定向重跑通过是有价值的新证据，但完整Base仍取消，不应写成全绿已合入，也不应将早期timeout直接归因n>1缺陷。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "63-bit不是全局无碰撞；正确配对也不保证输出全部到达",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "text": "同有效base与相同sample_index必然生成同room，这是P/D匹配所需；同一原始请求重试、另一个原始请求错误复用base时也会相同。低10位被固定意味着指定低位桶高部仅2^53可能值；任意输入到有限域的映射不能数学保证全域单射。候选只检查当前batch的seen_rooms，没有全局allocator保证。离线反例：另一个独立请求恰好用前一个sample派生值作base，各自验证通过但room集合相交。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "在独立非重叠房间域中使用不同base并及时释放room是一项部署契约；不能把随机big int直接当全局唯一现实保证。极端int64边界要另验：Rust标量按wrapping_add推进prompt，而Python整数加法不截断，正向输入范围应由入口约束；这里没有实际请求溢出被接受的证据。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                6
+              ],
+              "text": "原PR还调整router buffered metadata merge：native等长P/D数组按位置zip合并input logprobs及适用的routed experts；OpenAI return_meta_info等长choices也按位合并。等长不证明样本身份匹配，流式chunk顺序、每choice完整终态以及不等长如何回退必须独立验收。高吞吐不能掩盖缺choice或metadata串样。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "B个输入、n个采样有B*n个逻辑生成分支；可复用prefix不等于decode KV/调度slot/传输状态不增加。4 prompt×8样本产生32个逻辑branch，不意味着32倍GPU bytes或吞吐。",
+              "title": "容量按实际分支计"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从单HTTP QPS转向room与choice级诊断",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议记录匿名原始请求ID、P/D各sample索引、派生版本、bootstrap room指纹、实际DP rank、每条KV transfer/metadata readiness/完成或清理、response choice/index与终态。约束可观测口径为原始HTTP请求完整率及每采样合格完成率两套分母，避免一个成功sample掩盖同请求另一个失败。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "混合前端或混合引擎升级风险不仅在接口是否接受n>1。如果P为新算法而D仍旧拒绝或索引/派生版本不匹配，必须在发请求之前明确拒绝或走已验证兼容策略；不要用偶然的单样本成功证明滚动升级兼容。先维持n=1作为对照和可回滚能力。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若出现异常长bootstrap等待或输出样本数不等，先核对base、fanout形状与两端实际状态；不要优先盲目增加RDMA timeout或改变DP切分。仅以匿名room/索引和版本做诊断，不泄漏真实prompt、会话数据或内部端点。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "76项独立CPU：真实Python函数与Rust语义对照",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4,
+                7,
+                9,
+                10
+              ],
+              "text": "运行python teaching.py。提取eec473f实际Python派生函数、完整bootstrap normalizer、needs_pd_kv_handshake与validate_pd_parallel_sample_rooms，旧v1.0.1 normalizer/guard；使用轻量request和runtime mocks。固定Rust源码另附，独立Python翻译Rust wrapping运算与作者固定vectors比较，不是Rust编译。另有纯合成warmup/state map反例。"
+            },
+            {
+              "type": "table",
+              "caption": "关键实测断言（本地CPU，不涉及传输）",
+              "columns": [
+                "输入",
+                "检查结果",
+                "意义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "旧列表[100,101],B2,n2",
+                    "[100,101,100,101]；旧B1,n2标量100占101",
+                    "旧重叠不是随机猜测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "新版base100, sample0/1/2",
+                    "100 / 7826182628348269668 / 5448640233849194596，与作者Rust vectors相同",
+                    "P/D确定性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "新版B2,n2",
+                    "正规列[100,101,r100,1,r101,1]，派发[100,r100,1,101,r101,1]",
+                    "不能把两种flatten顺序混用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "重复base、0、列表长度不等B",
+                    "真实校验拒绝",
+                    "批内保护"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "base100，DP2/4/8/1024",
+                    "低位保留；同base99 DP3余数[0,1,0]，显式pin0拒绝",
+                    "非2幂不能泛化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "两个独立请求第二个base=第一个child",
+                    "各自合法，但相交；同批组合被拒绝",
+                    "全局分配和在途生命周期未由seen_rooms覆盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "hostless P/fake transfer，None room",
+                    "该gate跳过相应检查",
+                    "不是实际传输可用保证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "旧复制warmup+2 sample；新版真实peer无额外warmup",
+                    "教学状态map旧1个槽，新2个独立槽",
+                    "说明冲突，不是引擎实测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "76项断言通过（包含3处固定源码文本digest、35组跨实现位运算对照）；未启动SGLang、未建立PD连接、未使用GPU或NPU。",
+              "title": "独立输出"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "隔离验证矩阵：正确room只是一道准入门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议目标部署的验收（尚未执行）",
+              "columns": [
+                "门",
+                "要收集的证据",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本/算法",
+                    "P/D、router、Python/Rust前端的artifact和派生golden vector",
+                    "混合版本n>1未经验证则不准放行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "输入域",
+                    "B,n、scalar/list/缺失、0、重复、i64边界、明确room lease/owner",
+                    "任意跨请求room冲突或不能分配安全身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "DP",
+                    "特殊pin、2幂和非2幂，实测两端rank及fallback",
+                    "保留低位不足以证明一般DP路由"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "握手与真实KV",
+                    "每sample匹配room、独立完成状态与实际正确KV，取消后释放",
+                    "仅Bootstrapping/metadata存在不算完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "输出",
+                    "n=1对照及n>1 batch、stream/nonstream，每choice完整终态/metadata/logprobs",
+                    "样本数缺失/重复/身份串线或提前停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "并发&失败",
+                    "不同请求相邻base、重试、延迟/乱序、旧room释放与复用",
+                    "全批与单sample错误须正确归属"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "容量",
+                    "同原始到达率和总生成分支数两组对照；P/D排队、KV容量、P99/TTFT/TPOT与goodput",
+                    "只看HTTP QPS/总token吞吐不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "变更回退",
+                    "稳定版本n=1路由与恢复，异常时保留失败语义",
+                    "不得为维持选项数量而无证据重复生成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "仍待验证：n>1真实P/D数据面与客户端合同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                8,
+                15
+              ],
+              "text": "当前H100 basic成功只说明固定测试集完成，显式n=2用例为直接hostless P、1输出token；真正P→D实时传输多个sample、Rust/Python混合前端、OpenAI流式choice与buffered native metadata均要目标硬件验证。没有H20或Ascend实测，也没有容量对照。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "下一步关键不是立即放开n>1，而是把每一个样本独立可追踪、可验证、可清理后，再衡量共享prefix实际节约的算力与多分支带来的额外解码/通信成本。"
             }
           ]
         }

@@ -66,6 +66,7 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  { title: "Ready 与首慢：业务预热覆盖实验", description: "同业务序列比较健康探针、形状与 schema 预热；独立 prefix 状态账本与首个有效输出合成时间。", href: "/labs/warmup-coverage/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","稳定性","故障分析","KV Cache"], keywords: ["Ready","warmup","首慢","schema","prefix","shape","交互实验"] },
   { title: "推理术语速查", description: "查找推理技术缩写、中文别名、概念边界和可核查源码学习入口。", href: "/glossary/", section: "基础体系", status: "持续更新", updated: "2026-12-30", topics: ["推理服务","基础体系"], keywords: ["术语","概念","字典","缩写"] },
   { title: "KV 身份实验：等长错头与 Canary", description: "改变 attention TP4/TP8，追踪四个逻辑 head、L3 key 碰撞、安全 miss 与 Canary 自洽错误和 source 覆盖。", href: "/labs/kv-identity/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","KV Cache","HiCache","稳定性"], keywords: ["TP","namespace","逻辑 head","错头","Canary","L3","交互实验"] },
   { title: "Agent 路由实验：96% 命中，为什么还会等？", description: "调整 P 余量、缓存命中与可信度、D 槽位，在同一合成时间轴对比缓存优先与准入感知的请求去向、等待与首 token。", href: "/labs/agent-routing/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","Agent 调度","PD 分离","KV Cache"], keywords: ["TTFT","首 token","vLLM-Router","KV 索引","剩余工作","交互实验"] },

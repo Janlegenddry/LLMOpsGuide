@@ -154,9 +154,9 @@ export const fieldPaths: FieldPath[] = [
       },
       {
         "stage": "动手验证",
-        "title": "首慢反例的轻量 CPU 配对矩阵",
-        "href": "/radar/inference-ready-first-request-warmup-coverage/#report-experiments",
-        "task": "复算同长度不同prefix、不同schema、持续eager与网关等待的教学案例，各自提出可反驳的观察。"
+        "title": "动手实验：Ready 与业务预热覆盖",
+        "href": "/labs/warmup-coverage/",
+        "task": "切换短探针、长形状、代表性schema和同prefix，对照四请求状态账本，区分预热与有效首输出；再阅读报告验收矩阵。"
       },
       {
         "stage": "补充反例",
