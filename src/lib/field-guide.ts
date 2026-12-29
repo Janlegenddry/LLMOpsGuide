@@ -690,6 +690,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'Mooncake #6070 和 SGLang #55072 已关闭未合并；正式v0.3.14/v1.0.1源码局部检查及CPU教学不证明真实H20/910、网络或生产故障恢复能力。',
   },
 
+
+  {
+    id:'weight-token-attribution',short:'权重版本归属',symptom:'在线权重更新后流式输出完整，但在途 token 的实际模型版本与 metadata 是否一致不确定',
+    question:'每个真正提交的token来自哪个权重世代？返回的span是否仅连续，还是有独立归属证据？',
+    first:'只在经授权的独立环境固定制品版本、调度模式和可独立判断真实生成代际的样本；将权重写入、forward、scheduler提交、客户端接收记录分开。不对真实服务执行权重更新试验。',
+    evidence:[
+      {name:'计算代际和队列',look:'关联目标模型/权重身份、实际完成的forward世代、在途结果、pause/commit与版本切换时间。设备forward结束不保证CPU已提交。'},
+      {name:'真实提交与span',look:'核对保留token ID、真实提交长度和半开区间归属，考虑连续版本更新、grammar过滤、零输出和retract；不能按每次launch或候选槽位估算。'},
+      {name:'客户端与晋级证据',look:'核对metadata归属与独立界标，同时记录完整流、正确终态、TTFT/TPOT、回退成本和RL消费方版本契约；仅HTTP200及连续span不够。'},
+    ],
+    branches:[
+      {condition:'输出ID一致且span连续，但真实forward代际未对齐',next:'将动态更新标记为未验证；保留现有已知合格方案，隔离复核固定版本与提交归属，不以本报告开放候选直接上线。'},
+      {condition:'实际提交的每token归属与metadata一致',next:'仍需目标模型、真实投机/grammar、分布式和当前协议独立验收；检查回退及客户端完整终态，不能从单机CPU证据外推。'},
+    ],
+    links:[
+      {stage:'原理',title:'旧forward、新权重与提交版本收据',href:'/radar/sglang-overlap-weight-version-token-attribution/#report-mechanism',task:'拆解已合并写入排序和未合并候选的pending代际补记，不混淆计算、提交与发送。'},
+      {stage:'公开案例',title:'A100、作者CPU与独立4060Ti边界检查',href:'/radar/sglang-overlap-weight-version-token-attribution/#report-evidence',task:'核对8/13→0/13与1248个ID不变，区分受控测试与线上故障率。'},
+      {stage:'动手验证',title:'固定源码的版本span局部反例',href:'/radar/sglang-overlap-weight-version-token-attribution/#report-experiments',task:'对比旧版/候选同样连续的区间，连续两次更新、真实保留数量与零提交负控。'},
+      {stage:'补充反例',title:'vLLM LoRA代际隔离',href:'/radar/vllm-lora-generation-reload-version-fence/#report-mechanism',task:'区分实际adapter身份、响应字段及版本切换边界，不能拿另一引擎问题推断本案。'},
+    ],
+    quiz:{context:'教学：旧权重v1已提交4个token，又算出1个还未提交；切v2后旧结果提交，再由v2计算2个token。返回span为v1[0,4)、v2[4,7)，输出ID完全一致。',question:'这份收据是否正确？',choices:[
+      {label:'正确，span连续且覆盖全部7个token。',feedback:'连续只证明区间结构；下标4的token实际来自v1。'},
+      {label:'不正确，应为v1[0,5)、v2[5,7)，并独立核对真实提交和生成版本。',feedback:'正确。代际归因必须准确，即使全部文本和终态都通过。'},
+      {label:'不正确，因此这7个token都应视为v1产生。',feedback:'只修正旧在途结果的实际提交边界，后续真正由v2计算的token仍归v2。'},
+    ],correct:1},
+    boundary:'#62935仍是Open候选；固定v1.0.1源码只静态检查、局部CPU反例不代表用户H20/910、实际分布式或线上升级结果。没有执行实际权重更新。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
