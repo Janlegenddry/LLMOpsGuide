@@ -280,7 +280,7 @@ export const fieldPaths: FieldPath[] = [
       },
       {
         "name": "交付及结算",
-        "look": "比较直连引擎和网关转发的同条件最终内容/终态；排除合并chunk、客户端取消与主动限长；取消后核对引擎请求是否终止和资源是否归还。"
+        "look": "比较直连引擎和网关转发的同条件最终内容/终态；排除合并chunk、客户端取消与主动限长；取消后核对引擎请求是否终止和资源是否归还；若同一外部RID被后续attempt复用，须分别核对原请求世代和实际所有者，不能只按字符串拼接生命周期。"
       }
     ],
     "branches": [
@@ -365,6 +365,32 @@ export const fieldPaths: FieldPath[] = [
       {label:'同一adapter名称说明缓存仍可安全复用。',feedback:'名称、路径和逻辑token相同并不证明权重未变或实际状态相容。'},
     ],correct:1},
     boundary:'此路径用于隔离证据和验收设计。LoRA作者A100案例、HiCache作者单910B小模型及公开候选并不证明其它引擎或实际线上版本存在同一缺陷；任何生产变更/止损仍经既有批准路径。',
+  },
+
+  {
+    id:'startup-fault-domain',short:'启动故障域',symptom:'多卡 / 多机冷启动失败：是 OOM、通信还是初始化顺序？',question:'最后一个完成的启动阶段是谁，首个异常来自哪个 rank 与哪种资源？',
+    first:'沿同一次实例启动记录进程、模型/镜像、各 rank、GPU/NPU 设备与通信库版本、权重加载与内存 profiling、通信初始化、graph warmup、Ready 的先后。取最早原始异常和相应 rank，而不是只看最终 watchdog、容器退出或上层 graph 报错。',
+    evidence:[
+      {name:'容量账与实际分配',look:'权重驻留、KV/state pool、工作区与设备/主机峰值；记录规划器需要与可用字节，设备分配失败或 cgroup OOM 证据。不要用总卡数推断单 rank 可用容量。'},
+      {name:'通信和依赖阶段',look:'rank/group/team/communicator 建立和失败、首个 collective、网络路径与后端、实际分配的资源限制；核对节点拓扑、PP/TP/EP/DP 及版本，区分图捕获外层报错。'},
+      {name:'就绪契约',look:'按相同镜像、拓扑、输入与初始化阶段对齐冷启动记录，分开是否Ready、端到端短请求/长请求、完整终态与合格SLO；回暖和旧实例退出不等同于可用。'},
+    ],
+    branches:[
+      {condition:'设备内存或 KV/主机预算已出现具体缺口',next:'基于同一启动配置重建每 rank 容量账；把无法准入的长度/并发与其它通信错误拆开。确认真正的资源瓶颈，再按既有门禁验证调整候选。'},
+      {condition:'首个失败是 communicator/team、collective 或 PP 上下游等待',next:'先辨识初始化顺序、真实控制/数据通路和故障 rank；只对已知边界做离线或批准的灰度单变量验证。不要仅凭外层 CUDA Graph 错误增加显存、重试次数或修改网卡参数。'},
+    ],
+    links:[
+      {stage:'原理',title:'多机推理：PP / PD 与 hostNetwork 的边界',href:'/radar/multinode-inference-rdma-hostnetwork-transport/#report-mechanism',task:'标出 rendezvous 控制面、PP 激活或 P/D KV 数据面及真实 RDMA NIC/GDR 条件。'},
+      {stage:'公开案例',title:'GLM-5.4 32 卡 H20：NVSHMEM team 耗尽',href:'/radar/sglang-glm54-h20-nvshmem-team-exhaustion/#report-evidence',task:'从作者原始异常分辨 team 配额与图捕获外层提示，记录正式版本和开放修复的不同状态。'},
+      {stage:'动手验证',title:'RDMA / hostNetwork / PP 路径实验',href:'/labs/rdma-path/',task:'逐一关闭设备可见性或 peer 可达条件，比较跨机路径与同机未知后端；教学不等于实际链路测试。'},
+      {stage:'补充反例',title:'Qwen4 / 910B：长上下文 KV 资源准入不足',href:'/radar/qwen4-ascend-long-context-admission/#report-acceptance',task:'比较 A2 的明确 KV 容量缺口与 A3 不同单次请求，判断 Ready 和有意义长输出不能互相替代。'},
+    ],
+    quiz:{context:'教学现象：32 卡服务的权重加载完成，接下来 graph warmup 报错；首个 rank 的日志却显示某个通信 team 数量达到上限。没有观察到显存申请失败或容器 OOM，实例尚未Ready。',question:'最可靠的下一步是？',choices:[
+      {label:'Graph 报错即显存不足，直接增加卡数。',feedback:'不能由上层错误推出缺内存；更多 rank/通信组甚至可能增加 team 需求。'},
+      {label:'先对齐首个异常、group/team 资源、配置版本及 rank，再验证是否可达Ready与完整业务输出。',feedback:'正确。此时有通信资源失败的正向线索，但是否根因仍需匹配配置的反例、完整启动/请求证据。'},
+      {label:'不断延长 watchdog 即可确认服务已经恢复。',feedback:'延长等待不证明依赖可用；未出现 Ready 和业务完整终态就不能判定恢复。'},
+    ],correct:1},
+    boundary:'GLM-5.4公开作者H20个案、Qwen4 Ascend不同NPU配置及教学RDMA路径均非本站真实生产复现。此路线不授权线上改卡数、通信环境变量、重试或阈值；以实际部署证据和既有变更流程为准。',
   },
 
 ];

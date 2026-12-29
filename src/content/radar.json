@@ -36066,6 +36066,683 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-stream-rid-generation-cleanup",
+    "kind": "analysis",
+    "title": "SGLang 流式请求完整结束以后：旧清理任务为何会误取消下一代请求？",
+    "summary": "公开#58463实际ASGI CPU复现正常结束后RID再次注册被旧延迟cleanup误取消。拆解TokenizerManager请求所有权、单项与批次、终态和资源结算的分离，并核对仍OPEN的#59944固定源码与离线反例。不宣称正式版本已修复。",
+    "publishedAt": "2026-12-15",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #58463：完整流结束后同RID复用的作者ASGI复现",
+        "url": "https://github.com/sgl-project/sglang/issues/58463",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目公开讨论与代码",
+          "status": "attributed",
+          "note": "核对作者公开报告、候选固定源码或测试；未实际部署复测。"
+        },
+        "publishedAt": "2026-12-15",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #59944：待合并的cleanup所有权候选",
+        "url": "https://github.com/sgl-project/sglang/pull/59944",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目公开讨论与代码",
+          "status": "attributed",
+          "note": "核对作者公开报告、候选固定源码或测试；未实际部署复测。"
+        },
+        "publishedAt": "2026-12-20",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "故障作者固定源码5cd87a12cb71（固定实际行 3887–3898）",
+        "url": "https://github.com/sgl-project/sglang/blob/5cd87a12cb71d413754905c440c560dcaa811499/python/sglang/srt/managers/tokenizer_manager.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定源码3c781384c2ed（固定实际行 4637–4672）",
+        "url": "https://github.com/saitarrun/sglang/blob/3c781384c2edc6538cbdc58c9563f76cd73a9c2e/python/sglang/srt/managers/tokenizer_manager.py#L4637-L4672",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目公开讨论与代码",
+          "status": "attributed",
+          "note": "核对作者公开报告、候选固定源码或测试；未实际部署复测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式v1.0.1 固定版本源码（固定实际行 3887–3898）",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/tokenizer_manager.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选提交与回归测试 diff",
+        "url": "https://github.com/sgl-project/sglang/pull/59944/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目公开讨论与代码",
+          "status": "attributed",
+          "note": "核对作者公开报告、候选固定源码或测试；未实际部署复测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选实际提交列表",
+        "url": "https://github.com/sgl-project/sglang/pull/59944/commits",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目公开讨论与代码",
+          "status": "attributed",
+          "note": "核对作者公开报告、候选固定源码或测试；未实际部署复测。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "原作者报告在单Tokenizer的ASGI模拟中，A正常结束后同RID的B仍运行，旧延迟清理发出针对B的取消。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "旧固定源码create_abort_task延迟后仅检查rid映射存在，未比较当前状态所归属的请求对象。",
+        "sourceIndices": [
+          2,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选以请求对象所有权为守卫并使用精确匹配，单项、批内子对象和live_request路径有独立验证边界。",
+        "sourceIndices": [
+          1,
+          3,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "#59944仍OPEN，未证明正式版本修复、多Tokenizer/PD传输和真实GPU资源结算。",
+        "sourceIndices": [
+          1,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "引擎内部RID与业务conversation/幂等ID是否混用？",
+      "完整终态、仍运行的下一代请求和延迟清理任务如何按所有权关联？",
+      "发送取消之后，谁能证明对应请求资源释放且没有波及下一代？"
+    ],
+    "related": [
+      {
+        "title": "对照：DP 取消事件顺序",
+        "path": "/radar/sglang-dp-abort-order/"
+      },
+      {
+        "title": "对照：held请求资源与终态",
+        "path": "/radar/sglang-held-decode-abort-inventory/"
+      },
+      {
+        "title": "请求级SLI与Goodput",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "正常终态与取消资源分别验收",
+        "path": "/radar/sglang-stream-delivery-cancellation-gate/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29 核对公开ASGI模拟记录、#59944候选3c781384c2ed及正式源码固定raw源码。本站独立直接读取旧/tag完整文件各251,175 bytes、候选292,188 bytes，定位实际方法旧/tag L3887–3898、候选 L4637–4672；完整字节哈希未记录。本站以摘取实际create_abort_task函数、stub时钟与请求状态执行CPU测试，不运行引擎/真实GPU、不宣称生产暴露或正式修复。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：取消是对一次请求生命周期，而不是对一个字符串",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "正常完成不代表与这个请求相关的所有异步回调已经结束。若同一RID被后续请求再次使用，而旧回调通过RID重新查找当前对象，则可能取消后续合法请求。公开#58463报告这样的ASGI模拟结果；#59944是针对该边界的待合并候选，而非正式版已解决。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "生产上将业务相关ID与引擎内部一次尝试的唯一ID分离可减少这类混淆；更一般的合同是延迟任务持有所有权标记，终态、取消和资源释放均只能结算对应的一代，避免仅按RID字符串判断。当前候选采用本地对象身份，不是新增全链路generation ID。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：RID、请求状态、流终态与后台任务各有职责",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2
+              ],
+              "text": "TokenizerManager维护RID到活跃ReqState的映射；一个请求正常结束后可删除映射，但HTTP/ASGI流响应的后台任务生命周期不同。旧固定代码create_abort_task()把异步函数交给BackgroundTasks，等待2秒后查表，且abort_request()会向调度器发出取消并更新本地状态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "业务request ID通常用于关联日志或幂等；一次引擎执行尝试则需要唯一身份。两个合法串行请求即使复用同一外部ID，也不意味着前一代回调有权处理后一代。串行复用问题不同于请求仍然活跃时的并发重复ID，兼容策略需要单独明确。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：旧回调复用RID与按所有权查表的两条路径",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "一次正常完成与仍在运行的后续请求",
+              "caption": "原始作者事件的机制抽象；相对顺序示意非本站端到端trace。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "A：原流",
+                  "detail": "R，世代A",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "finish",
+                  "label": "A 正常终态",
+                  "detail": "映射删除，流交付完成",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "callback",
+                  "label": "A 后台清理",
+                  "detail": "回调仍存在",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "b",
+                  "label": "B：新请求",
+                  "detail": "同RID，世代B",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "lookup",
+                  "label": "旧回调查映射",
+                  "detail": "R仍存在但所有者已变",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad",
+                  "label": "旧路径",
+                  "detail": "误取消B",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "guard",
+                  "label": "候选守卫",
+                  "detail": "state.obj属于A？否",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "good",
+                  "label": "候选路径",
+                  "detail": "B不受旧清理影响",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "finish",
+                  "label": "业务终态"
+                },
+                {
+                  "from": "finish",
+                  "to": "callback",
+                  "label": "异步任务继续"
+                },
+                {
+                  "from": "finish",
+                  "to": "b",
+                  "label": "新一代注册"
+                },
+                {
+                  "from": "b",
+                  "to": "lookup",
+                  "label": "当前所有权"
+                },
+                {
+                  "from": "callback",
+                  "to": "lookup",
+                  "label": "晚到"
+                },
+                {
+                  "from": "lookup",
+                  "to": "bad",
+                  "label": "仅存在判断"
+                },
+                {
+                  "from": "lookup",
+                  "to": "guard",
+                  "label": "校验对象"
+                },
+                {
+                  "from": "guard",
+                  "to": "good",
+                  "label": "仅原所有者可结算"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "text": "原作者源码5cd87a12cb71及v1.0.1固定版本公开raw文本中的create_abort_task，均在延迟后枚举目标RID、只判断其仍在rid_to_state。旧代码示例不存在候选分支的live_request可选参数。本站核验的是该固定函数内容，未运行发行环境。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                3,
+                5
+              ],
+              "text": "PR #59944最新候选3c78138的create_abort_task在单项路径比较state.obj与原对象，批量路径比较缓存子对象obj[i]；live_request路径用当前真正活跃对象，None时无动作；确认身份后才发精确匹配的取消。其abort_request还对exact_match且无当前state的情况提前返回，不为未来请求排队取消。该守卫不能单凭局部代码证明下游跨进程所有权一致。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：原作者真实ASGI模拟与候选验证边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开原始证据，非线上GPU故障",
+              "columns": [
+                "证据对象",
+                "观察结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "原issue #58463",
+                    "5cd87a12cb，macOS arm64/Starlette1.10.0；正常流结束后旧后台清理发出下一代取消；不同RID对照正常",
+                    "生成和scheduler transport为stub，无GPU"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实函数复现",
+                    "原作者使用实际状态注册、终态处理、2秒后台任务，断言失败并观察B.abort_sent=True",
+                    "安装包元数据早于PYTHONPATH实际源码，不按包版本推断"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选 #59944",
+                    "作者称抽取实际函数的stub 7/7通过；新增single/batch两条注册测试",
+                    "作者机器未运行新增unit tests；PR Base CI未触发/Extra skipped，不能当真实完整CI"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "正式版本参考",
+                    "v1.0.1固定公开源码仍可读旧函数；头分支3c78138候选仍OPEN",
+                    "未实际安装正式镜像跑ASGI，也不能用本地候选宣布发布"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "原issue还明确区分了同一RID串行复用与前缀匹配问题、客户端主动断开。此处无需外部主动断开，正常流也可产生晚到回调。不同RID的对照提示问题与所有权关联，而不是GPU计算或HTTP网络超时。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：不能通过停止所有清理来修复误取消",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "取消合同要同时防误杀和防遗漏",
+              "caption": "教学状态机；本地检查与真实调度器结算是两个阶段。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "task",
+                  "label": "旧回调触发",
+                  "detail": "持有原请求对象",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "own",
+                  "label": "验证当前所有权",
+                  "detail": "映射仍在且obj相同？",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "no",
+                  "label": "不匹配或空",
+                  "detail": "不发送取消",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "yes",
+                  "label": "相同且仍运行",
+                  "detail": "发送精确取消",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "ack",
+                  "label": "实际引擎结算",
+                  "detail": "scheduler终态/资源回收",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "stream",
+                  "label": "客户端终态",
+                  "detail": "确认完整、失败或取消",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "task",
+                  "to": "own",
+                  "label": "重新检查"
+                },
+                {
+                  "from": "own",
+                  "to": "no",
+                  "label": "否"
+                },
+                {
+                  "from": "own",
+                  "to": "yes",
+                  "label": "是"
+                },
+                {
+                  "from": "yes",
+                  "to": "ack",
+                  "label": "异步传输"
+                },
+                {
+                  "from": "ack",
+                  "to": "stream",
+                  "label": "另有终态观测"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "简单取消所有BackgroundTasks也会导致真正断开的未完成请求继续占资源。候选应同时满足安全性（不取消别的一代）和活性（仍能取消属于自己的未完成请求）。本地状态的abort_sent及有效的SSE终态也不等于实际引擎已归还所有KV、请求池、通信缓冲。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "候选基于同进程的对象身份。批子对象被缓存时比较才具有意义；不能改成值相等，无法区分字段相同的两个不同对象。对于路由迁移、多Tokenizer和跨P/D的迟到消息，需要以明确的尝试身份、状态所有者及下游确认分别验收；本PR并未声称构建全局世代协议。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "线上治理：不需要改模型，也能先缩小故障边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果出现正常一条流结束后下一条异常中止，先按业务关联ID、引擎内部attempt ID、Tokenizer实例与进程世代、响应结束时间、取消发起来源、请求实际finish_reason对齐。同一RID在不同实例并不等价同一映射。没有这条时间和所有权链，不能只凭相邻请求日志判断根因。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "将客户端取消、引擎故障、网关重试、自然终止单列；旧任务误杀下一请求是服务错误，不应按用户主动取消从SLO分母剔除。指标聚合使用有限枚举原因，原始请求身份放安全的受限日志或trace，避免高基数Prometheus label。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：固定函数提取后的离线CPU状态机",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站实际执行旧/正式参考/候选create_abort_task；使用stub时钟、状态和dispatch。",
+              "columns": [
+                "场景",
+                "旧方法",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "原任务完成、当前归属变更",
+                    "针对新对象发取消",
+                    "无取消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "原任务未完成、重复cleanup",
+                    "一次原对象取消",
+                    "一次精确取消（stub幂等）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "原请求已删除且无替代/不同ID",
+                    "无取消",
+                    "无取消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "批中一个状态换所有者，另一个仍活跃",
+                    "两个都发取消",
+                    "只对仍归属原批次的项发取消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "live_request处于轮次间/旧所有者/仍拥有",
+                    "此旧固定函数无该参数",
+                    "无/无/一次精确取消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "CPU fixture执行了从固定raw网页正文提取的实际create_abort_task方法；老版本与正式参考方法输出一致。对时钟、ASGI背景队列、状态注册和abort_request用stub，不运行真实的状态释放；所以这里只验证局部回调选择对象，重复取消幂等是stub提供的条件，不证明实际传输幂等。独立运行产物fixture.py与三个method文本快照可复核。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：在可控环境要求终态和资源证据同时通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "计划矩阵；不对真实生产请求下发取消或操作",
+              "columns": [
+                "用例",
+                "需观察证据",
+                "停止判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "先校验接口是否保留引擎RID",
+                    "入口ID、内部ID、实例、重试身份与映射",
+                    "无法确认实际映射则不宣称复现"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "标准串行两次合法请求",
+                    "A完整terminal、B自然terminal、清理来源、实际取消目标",
+                    "任意误取消或B无完整终态拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实断开未完成请求的受控测试",
+                    "取消发起/接收确认、scheduler in-flight inventory、请求池/KV/传输租约",
+                    "既要不误杀，也要在明确预算内释放；仅HTTP断开不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "批量与混合请求",
+                    "每项独立状态、结束事件和资源租约",
+                    "一项结束/取消不得波及其他合法请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "多Tokenizer与P/D",
+                    "路由实例、生命周期所有者、迟到消息及结算证据",
+                    "本地测试通过不自动允许扩大范围"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "准出或灰度",
+                    "相同版本/traffic mix下完整率、错误原因、时延、取消结算",
+                    "仍有未分类异常或无结算证据，不扩大流量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界与后续",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "#59944在公开页面仍Open，最新固定候选3c781384c2ed；作者称新增unit tests未运行，仍需正式CI及真实端到端验证。本站未部署，不声称漏洞存在于特定企业环境、正式修复已经交付或任何GPU/NPU性能/稳定性改进。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "可独立采用的长期工作是审计请求身份与结算链，尤其避免复用引擎内部尝试ID；即使采用此候选，还应保留真实取消释放、迟到输出、迁移、重试和批量混合的负对照。碰到证据与实际部署不同，立即回到真实源函数、镜像digest和路由配置核实。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-allreduce-rank-wait-diagnosis",
     "kind": "analysis",
     "title": "All-Reduce 看起来很慢，先查谁迟到：vLLM 推理 Trace 的归因方法",
