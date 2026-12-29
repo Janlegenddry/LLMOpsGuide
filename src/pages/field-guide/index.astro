@@ -3,6 +3,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import { withBase } from '../../paths';
 import { fieldPaths } from '../../lib/field-guide';
 import FieldEvidenceTemplate from '../../components/FieldEvidenceTemplate.astro';
+import { fieldCategories, fieldCategoryFor } from '../../lib/field-route-discovery';
 ---
 <BaseLayout title="推理排障路线 · Guanzhi Library" description={`${fieldPaths.length} 条推理稳定性路径：按真实现象选取证据、分支判断、案例、自测和可复制的排障证据模板。`}>
   <div class="library-shell field-guide" id="field-top">
@@ -10,9 +11,16 @@ import FieldEvidenceTemplate from '../../components/FieldEvidenceTemplate.astro'
       <p class="library-eyebrow">FIELD GUIDE / 现场问题研读</p>
       <h1>从现象，到能判定的证据。</h1>
       <p>不用先把整个知识库读一遍。如果你正在理解一个推理服务问题，选一条路径：先识别缺失的证据，再读真实案例、操作教学实验，最后检验自己的判断。</p>
+      <div class="field-discovery" data-field-discovery hidden>
+        <label for="field-query">按现场现象快速定位</label>
+        <div class="field-search-row"><input id="field-query" type="search" placeholder="例如 TTFT、503 摘流、昇腾 D 写回" autocomplete="off" /><button type="button" data-field-clear>清除</button></div>
+        <div class="field-filters" role="group" aria-label="排障方向">{fieldCategories.map(c=><button type="button" data-field-category={c.id} aria-pressed={c.id==='all'}>{c.label}<span>{c.id==='all'?fieldPaths.length:fieldPaths.filter(p=>fieldCategoryFor(p.id)===c.id).length}</span></button>)}</div>
+        <p data-field-count role="status">已显示 {fieldPaths.length} / {fieldPaths.length} 条路线</p>
+      </div>
       <nav class="field-map" aria-label="选择排障现象">
         {fieldPaths.map((path,i)=><a href={'#'+path.id} data-path-jump={path.id}><span class="field-number">{String(i+1).padStart(2,'0')}</span><div><strong>{path.symptom}</strong><small>{path.question}</small></div><span class="field-arrow" aria-hidden="true">↓</span></a>)}
       </nav>
+      <p data-field-empty hidden>没有匹配的路线。试试更短的关键词或切换全部方向；下方仍保留完整手册。</p>
       <aside><strong>阅读边界：</strong>这些路径是根据公开案例整理的诊断与学习方法，不是实际生产 SOP。实验数据与作者报告的条件、版本、硬件各自标明；不得直接拿教学阈值执行线上调整。</aside>
     </header>
 
@@ -49,6 +57,30 @@ import FieldEvidenceTemplate from '../../components/FieldEvidenceTemplate.astro'
 </BaseLayout>
 <script>
 import { fieldPaths,judgeFieldQuiz } from '../../lib/field-guide';
+import { findFieldPaths, type FieldCategory } from '../../lib/field-route-discovery';
+const discovery=document.querySelector<HTMLElement>('[data-field-discovery]');
+if(discovery){
+ const query=discovery.querySelector<HTMLInputElement>('#field-query')!;
+ const buttons=[...discovery.querySelectorAll<HTMLButtonElement>('[data-field-category]')];
+ const links=[...document.querySelectorAll<HTMLAnchorElement>('[data-path-jump]')];
+ const count=discovery.querySelector<HTMLElement>('[data-field-count]')!;
+ const empty=document.querySelector<HTMLElement>('[data-field-empty]')!;
+ const clear=discovery.querySelector<HTMLButtonElement>('[data-field-clear]')!;
+ let category:FieldCategory='all';
+ function render(){
+  const matches=new Set(findFieldPaths(fieldPaths,query.value,category).map(p=>p.id));
+  for(const link of links)link.hidden=!matches.has(link.dataset.pathJump||'');
+  for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.fieldCategory===category));
+  count.textContent=`已显示 ${matches.size} / ${fieldPaths.length} 条路线`;
+  empty.hidden=matches.size>0;
+ }
+ query.addEventListener('input',render);
+ query.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();links.find(l=>!l.hidden)?.focus();}});
+ for(const button of buttons)button.addEventListener('click',()=>{category=button.dataset.fieldCategory as FieldCategory;render();});
+ clear.addEventListener('click',()=>{query.value='';category='all';render();query.focus();});
+ discovery.hidden=false;render();
+}
+
 const paths=new Map(fieldPaths.map(path=>[path.id,path]));
 for(const form of document.querySelectorAll<HTMLFormElement>('[data-field-quiz]')){
   const path=paths.get(form.dataset.fieldQuiz||'');if(!path)continue;
@@ -71,6 +103,18 @@ for(const form of document.querySelectorAll<HTMLFormElement>('[data-field-quiz]'
 .field-intro{padding:clamp(.9rem,3vw,1.65rem);border:1px solid var(--hub-line);background:var(--hub-light);border-radius:12px}
 .field-intro h1{font-size:clamp(1.85rem,4vw,3rem);line-height:1.25;letter-spacing:-.05em;margin:.25rem 0 .8rem;overflow-wrap:anywhere}
 .field-intro>p:not(.library-eyebrow){color:var(--hub-quiet);line-height:1.75;max-width:72ch}
+.field-discovery{margin:1.1rem 0 0;padding:.85rem 1rem;border:1px solid var(--hub-line);background:var(--color-surface);border-radius:8px}
+.field-discovery[hidden],.field-map a[hidden],[data-field-empty][hidden]{display:none!important}
+.field-discovery label{display:block;font-weight:650;font-size:.95rem;margin-bottom:.4rem}
+.field-search-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem}
+.field-search-row input,.field-search-row button,.field-filters button{font:inherit;min-height:44px;border:1px solid var(--hub-line);border-radius:7px;background:var(--color-surface);color:var(--hub-text);padding:.5rem .65rem;min-width:0}
+.field-search-row input:focus-visible,.field-search-row button:focus-visible,.field-filters button:focus-visible{outline:2px solid var(--hub-brand);outline-offset:2px}
+.field-search-row button,.field-filters button{cursor:pointer}
+.field-filters{display:flex;flex-wrap:wrap;gap:.4rem;margin:.7rem 0 .45rem}
+.field-filters button{display:flex;align-items:center;gap:.4rem;font-size:.85rem;white-space:nowrap}
+.field-filters button[aria-pressed=true]{background:var(--hub-brand-soft);border-color:var(--hub-brand);color:var(--hub-brand);font-weight:650}
+.field-filters button span{font-variant-numeric:tabular-nums;font-size:.75rem}
+.field-discovery [data-field-count],[data-field-empty]{margin:.3rem 0;color:var(--hub-quiet);font-size:.85rem}
 .field-map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:1.2rem 0}
 .field-map a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.65rem;align-items:start;padding:.85rem;min-height:5.25rem;border:1px solid var(--hub-line);border-radius:8px;background:var(--color-surface);color:var(--hub-text);text-decoration:none}
 .field-map a:hover,.field-map a:focus-visible{border-color:var(--hub-brand);background:var(--hub-brand-soft)}

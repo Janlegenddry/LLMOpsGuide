@@ -1,6 +1,911 @@
 [
   {
     "schemaVersion": 1,
+    "id": "ascend-decode-writeback-pp-group-ownership",
+    "kind": "analysis",
+    "title": "Ascend 910B：P/D transfer 和 HTTP 200 都正常，为什么 Decode 写回与下一次 KV 复用仍失败？",
+    "summary": "12/29 #29175/#29240：Qwen4 hybrid组用全局PP层数切descriptor产生空Memcache写；开放候选按物理层与组offset修正，作者真机写回通过但两轮读取仍失败。区分三段证据与正确性门禁。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "PD 分离",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Ascend #29175：910B4-1，HTTP200但Decode写回失败",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/29175",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开作者故障日志及源分析；本站不复现实际服务，不采用原文环境私有识别信息。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Ascend #29240：开放修复、写回成功但后续仍无法复用",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29240",
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.35.0rc1固定4ec4888：Decode splitter",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/4ec488863837a0b4562a6217c302c3fa96652d9f/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/token_database.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.35.0rc1固定4ec4888：Prefill global partition计算",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/4ec488863837a0b4562a6217c302c3fa96652d9f/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/pool_worker.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.35.0rc1固定4ec4888：Decode写回调度边界",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/4ec488863837a0b4562a6217c302c3fa96652d9f/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/pool_scheduler.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "当前base 0f57c82：旧splitter",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0f57c8255f12504f9c1f2968f56b39664b4ab48d/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/token_database.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定开放候选0fafb37：set_group_buffers及decode adaptor",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0fafb37576810810efacb1b2230ce0de11df2329/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/token_database.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选0fafb37：physical layer IDs与descriptor offsets",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0fafb37576810810efacb1b2230ce0de11df2329/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/pool_worker.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选0fafb37：existence与PUT共用adaptor",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0fafb37576810810efacb1b2230ce0de11df2329/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/kv_transfer.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选test_metadata：分组、非均衡stage与probe",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0fafb37576810810efacb1b2230ce0de11df2329/tests/ut/distributed/ascend_store/test_metadata.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选test_pool_worker：保留global层ID",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/0fafb37576810810efacb1b2230ce0de11df2329/tests/ut/distributed/ascend_store/test_pool_worker_pp_layer_count.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "旧开放#24440：单组描述符边界和950PR报告",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/24440",
+        "publishedAt": "2026-12-03",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "开放#27496：混合组pipeline owner的另一项完整性问题",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/27496",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "固定正式v0.35.0rc1及base旧splitter按全局分区切每组列表，可能产生空后段；候选按组内物理层与descriptor offsets投影。",
+        "sourceIndices": [
+          2,
+          3,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "候选存在性和PUT复用相同key expansion，跳过无owner段；所有必需owner需命中。",
+        "sourceIndices": [
+          6,
+          8
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者910B4-1报告局部写回修复，但后续两轮没有加载Decode写出的KV，输出正确性未验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放候选未合入与正式发行；跨机、用户H20/910实际制品、真机端到端共享池均未验证。",
+        "sourceIndices": [
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "P/D交接成功与D共享缓存写回成功如何分辨？",
+      "hybrid group如何定位真正拥有该组的PP stage？",
+      "为什么短请求HTTP200无法发现满block后的写回错误？",
+      "如何独立证明下一请求实际加载D独有KV，而非P自己缓存？"
+    ],
+    "related": [
+      {
+        "title": "昇腾共享KV验收",
+        "path": "/radar/ascend-shared-kv-lifecycle-output-gates/"
+      },
+      {
+        "title": "Ascend layerwise DCP完整prefix",
+        "path": "/radar/vllm-ascend-layerwise-dcp-complete-prefix/"
+      },
+      {
+        "title": "同步KV加载的step契约",
+        "path": "/radar/vllm-ascend-sync-kv-load-step-contract/"
+      },
+      {
+        "title": "HiCache的L3身份与TP布局",
+        "path": "/radar/sglang-hicache-l3-namespace-tp-identity/"
+      },
+      {
+        "title": "P/D容错代理",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开固定源码、Ascend 910B4-1作者实际对照及本站CPU抽取纯函数；不运行模型设备或存储，不公开原报告服务器识别信息，不将开放PR当发布。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：P→D成功且HTTP200，D写回共享池仍可能失败",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "12月29日#29175记录：Ascend 910B4-1、Qwen4-35B-A3B hybrid KV，A2 P/D分离、Prefill PP2而Decode PP1，首个完整1152-token block之后Decode写回报Memcache layerNum=0 / -3000。HTTP仍200，作者日志证明P→D传输已成功；不是HCCL/网络故障或单纯池容量不足。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2,
+                3,
+                5,
+                6,
+                7,
+                1
+              ],
+              "text": "v0.35.0rc1固定4ec4888和当前base 0f57c82均使用全局PP partitions与每组均匀descriptor数的旧splitter。开放#29240最新0fafb37将全局物理层边界映射到每cache group真实descriptor offsets，PUT与existence使用同一非空owner范围。尚未合并或正式发行。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "更重要的反例：修复候选作者确认写回无错误，但同一token序列二轮Prefill仍不能从Decode写入的KV恢复。layerwise vs whole-block key格式不同；改成whole-block后又出现缺少其他pool group/某stage boundary state。作者因此明确无法验证真正读取Decode写回KV后输出正确性。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "三个独立阶段：P→D传输、D写回、下一次P复用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "Push/Pull KV传输将本请求Prefill状态交给Decode；共享KV池写回是另一个操作，用于将生成过程中完成的KV块保存给后续请求；真正后续加载还必须满足身份、空间布局、所有必要组/分片、可读内容与语义。三者工单和错误域不同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3,
+                2
+              ],
+              "text": "正式rc1的_init_metadata针对有写能力的kv_consumer构造Prefill PP partitions；显式分区总和必须等于全局num_hidden_layers。旧token_database对每组地址/size列表单独推平均caches_per_layer，按全局partition counts切片，不能正确表示实际group层归属或非均匀描述符数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "Hybrid模型可能有attention、recurrent/conv、压缩/indexer等不同存储需求；不同组的有效逻辑页长度、物理层与descriptor数不同。全局40层的两段[20,20]不表示每个cache group各有20层，也不代表某一PP stage必然拥有该组。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "全局物理层→每组descriptor offsets→正确PP key",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "原错误：每组descriptor列表套用全模型PP数量",
+              "caption": "原创4个物理层、7个descriptor教学示意；不是真实NPU地址或配置。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "p0",
+                  "label": "Prefill PP0",
+                  "detail": "全局物理层0–19",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "p1",
+                  "label": "Prefill PP1",
+                  "detail": "全局物理层20–39",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "group",
+                  "label": "Decode group G",
+                  "detail": "物理层[3,19,20,39]；offset[0,1,3,6,7]",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "old",
+                  "label": "旧全局切法",
+                  "detail": "[20,20] × avg descriptor数1",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad0",
+                  "label": "PP0 key",
+                  "detail": "收到全部7 descriptors",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad1",
+                  "label": "PP1 key",
+                  "detail": "收到空列表，key仍生成",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "新按group映射",
+                  "detail": "物理界20→offset3",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "ok0",
+                  "label": "PP0 3、PP1 4",
+                  "detail": "两段真实范围",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "probe",
+                  "label": "existence同映射",
+                  "detail": "只检查非空owner keys",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p0",
+                  "to": "group",
+                  "label": "真实层归属"
+                },
+                {
+                  "from": "p1",
+                  "to": "group",
+                  "label": "真实层归属"
+                },
+                {
+                  "from": "group",
+                  "to": "old",
+                  "label": "全局数量误用"
+                },
+                {
+                  "from": "old",
+                  "to": "bad0",
+                  "label": "首段"
+                },
+                {
+                  "from": "old",
+                  "to": "bad1",
+                  "label": "空后段"
+                },
+                {
+                  "from": "group",
+                  "to": "new",
+                  "label": "offset投影"
+                },
+                {
+                  "from": "new",
+                  "to": "ok0",
+                  "label": "组内切片"
+                },
+                {
+                  "from": "new",
+                  "to": "probe",
+                  "label": "同owner"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                7
+              ],
+              "text": "候选PoolWorker registration保留排序的global physical layer IDs；此前映射到stage-local的编号仍用于本地physical_layer_to_group_layers，不能混用来切全局边界。每层实际descriptor累积offset来自真实cache metadata，不假设每层描述符数一样。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6
+              ],
+              "text": "candidate set_group_buffers先累加global partitions前缀边界，对组内sorted physical IDs用bisect_left定位切分，取该位置的offset，首0末offset[-1]，过滤start<end。额外物理层（如MTP尾层）留在最后stage。decode_adaptor_prefill_pp在KV group有ranges时按每个非空owner修改pp_rank并切地址/size；未配置ranges仍有旧fallback。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                8
+              ],
+              "text": "existence probe传空buffer但使用相同key expansion；Write/lookup均不得虚造无owner的key。check逻辑若没有物理key或数量不合法返回失败；多个owner必须all存在。没有因为缺失owner自动宣称命中，实际data读取仍须另验。"
+            },
+            {
+              "type": "diagram",
+              "title": "候选修复之后仍有真正的复用门",
+              "caption": "原创阶段契约；作者后续两种Prefill形态都未成功消费Decode生成的KV。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "transfer",
+                  "label": "本请求P→D handoff",
+                  "detail": "原报告已经成功",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "business",
+                  "label": "Decode响应 HTTP200",
+                  "detail": "不表示异步写回正确",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "put",
+                  "label": "Decode PUT",
+                  "detail": "候选按真实组owner非空划分",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "layout",
+                  "label": "下一次P查key布局",
+                  "detail": "layerwise / whole-block",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "missfmt",
+                  "label": "layerwise key不匹配",
+                  "detail": "exact match=0",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "exists",
+                  "label": "whole-block组1存在",
+                  "detail": "两rank key找到",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "missing",
+                  "label": "其他必要组/状态缺失",
+                  "detail": "all-required未齐，无GET",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "read",
+                  "label": "完整GET+正确性",
+                  "detail": "作者未实现该证明",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "gate",
+                  "label": "实际业务/SLO准入",
+                  "detail": "覆盖、读校验、终态、延迟",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "transfer",
+                  "to": "business",
+                  "label": "同请求"
+                },
+                {
+                  "from": "business",
+                  "to": "put",
+                  "label": "另生命周期"
+                },
+                {
+                  "from": "put",
+                  "to": "layout",
+                  "label": "下一请求"
+                },
+                {
+                  "from": "layout",
+                  "to": "missfmt",
+                  "label": "键格式不同"
+                },
+                {
+                  "from": "layout",
+                  "to": "exists",
+                  "label": "bulk键同"
+                },
+                {
+                  "from": "exists",
+                  "to": "missing",
+                  "label": "其他组缺"
+                },
+                {
+                  "from": "missing",
+                  "to": "read",
+                  "label": "仍无GET"
+                },
+                {
+                  "from": "read",
+                  "to": "gate",
+                  "label": "实际读取才验"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者对照：首次完整block才有独立写回路径",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "原作者环境：910B4-1 64GB（机器8卡，部署使用部分卡）、vLLM 0.35.0 / Ascend 0.35.0rc1 固定4ec4888、CANN9.3.0、memcache_hybrid/memfabric_hybrid 1.3.1、Eco-Tech Qwen4-35B-A3B-w4a8c8；P TP1×PP2×DP1 / D TP1×PP1×DP2；六组block size 8及五个1152、LCM 1152，HBM+DRAM无SSD。不是泛指910都如此。"
+            },
+            {
+              "type": "table",
+              "caption": "作者问题日志，固定请求族不同总token数；记录新增CheckInput行，不是失败请求率",
+              "columns": [
+                "输入token",
+                "输出token",
+                "合计",
+                "新增日志行"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "975",
+                    "16",
+                    "991",
+                    "0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1119",
+                    "16",
+                    "1135",
+                    "0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1119",
+                    "32",
+                    "1151",
+                    "0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1119",
+                    "48",
+                    "1167",
+                    "1"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1142",
+                    "16",
+                    "1158",
+                    "1"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "4118",
+                    "1429",
+                    "5547",
+                    "2"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "候选作者在旧v0.35.0rc1镜像手工应用PR（目标main与旧版pool_worker调用有一hunk需手工调整），单长请求1798、3150总token及8并发长请求0写错日志、8/8 HTTP200。完成16 token的边界试验1151/1152/1153总token均无Decode PUT，1167出现两PP rank key且返回码0。因此不可把客户端total≥1152机械当必定触发，必须观察实际commit可存block边界；单点短smoke不足。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者报告组1 PP0 descriptors [0,140)（物理3,7,11,15,19），PP1 [140,308)（23…39加MTP物理80）；组5在PP1无层，只生成rank0 key。4个新增单测base失败→候选通过、2个测试文件112 pass。最新版0fafb37解决merge冲突，PR metadata open/mergeable_state unstable；这些作者测试不可视为最终合并版完整NPU/CI。"
+            },
+            {
+              "type": "table",
+              "caption": "作者独立后续读回反证，同token两轮，第二轮3152 tokens，P/D本地prefix cache reset",
+              "columns": [
+                "Prefill模式",
+                "写回后的证据",
+                "真正Decode KV复用"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "layerwise",
+                    "P per-layer vs D whole-block，exact match=0；P命中自己原先1152",
+                    "未命中D独有块"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "whole-block",
+                    "组1双rank key可查；P要求组1–5均齐，PP1 boundary state无transfer buffers；D只写组1",
+                    "无GET；未验证读回输出正确性"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "相关工作不是同一个已完成修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                11,
+                0
+              ],
+              "text": "12/3 #24440仍Open：针对单KV组覆盖全部Prefill层、非均匀descriptor及draft tail，作者在旧Ascend950PR GLM5.3 W4A4环境报告旧GET长度不符HTTP500，修复后4次replay各9088外部匹配tokens；并非910B混合六组或当前正式main。#29175评论指出该单组条件排除当前六组。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                12
+              ],
+              "text": "#27496仍Open：从Core stage_groups等获得hybrid组真实owner并控制查找扩张及未拥有组写回；作者举例PP4且某状态组只属PP3时查询64而实际16 keys。它涉及更完整的pool ownership和事件聚合，不能用#29240的Decode splitter修复来声称都已解决。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "位置/身份命名、descriptor大小、实际写成功、异步落池、整组可恢复、后续请求质量是不同保护层。修复一个错误不表示其它控制面/数据面机制消失。原报告和评论将考虑跳过Decode writeback作为候选隔离方向，未验证；正式scheduler源码确认非layerwise且禁用Decode增量保存时不会走相同保存metadata条件，代价是后续Decode新增KV无法复用。不得直接当生产配置建议。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产推理运维：一条请求的三个成功信号要分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小证据账本（建议，非内部规范）",
+              "columns": [
+                "生命周期",
+                "应该独立看到",
+                "不得替代"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P→D交接",
+                    "传输完成、目标状态/正确性、请求输出",
+                    "不能证明D写入共享池成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D增量写回",
+                    "实际完成block、每组owner、descriptor数/bytes、成功/失败键及job终态",
+                    "HTTP200或pool内部分键存在"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "后续P prefix恢复",
+                    "模型与布局身份、全部必要key/group/rank、实际GET内容与匹配token",
+                    "不能用自己旧本地cache命中或单组existence冒充"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "业务与资源",
+                    "输出完整、质量、延迟、SLO goodput、释放/重算代价",
+                    "不把写回修复的日志下降当真实吞吐收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "短请求、正常P→D、普通HTTP smoke覆盖不到满block后的D增量写回。建议把上述阶段拆成独立观察，按相同模型制品/版本/拓扑设计隔离的两轮请求复用证明；没有真实GET和业务正确性则保留未验证。真实生产修改与回滚须走已有授权，不建议复制候选中的部署参数。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：执行固定正式与候选切片函数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站从正式rc1 token_database.py的decode_adaptor_prefill_pp和候选0fafb37 set_group_buffers/decode_adaptor_prefill_pp抽取AST，构造虚拟descriptor编号与长度而非设备地址；使用stub get_block_size、bisect/accumulate及metadata。无引擎、权重、NPU、网络、Memcache或真实请求执行。"
+            },
+            {
+              "type": "table",
+              "caption": "固定代码局部测试实际结果",
+              "columns": [
+                "教学输入",
+                "旧/候选观察",
+                "断言"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "4个物理层[3,19,20,39], [0,1,3,6,7] offset",
+                    "正式旧[7,0]；候选[3,4]",
+                    "全部descriptor保留，PUT/probe keys一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "组层[3,7]（仅PP0）",
+                    "旧两key；候选仅rank0",
+                    "不为无owner生成空列表"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "组层[23,39,80]（仅最后stage，含extra）",
+                    "候选仅rank1，6 descriptors",
+                    "不把全局物理ID错成local"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "非均衡[8,12,20]及[3,37]",
+                    "候选严格按owner与offset",
+                    "5个切分case均通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "合成写回成功，但另一组或键格式不匹配",
+                    "required key集合不是stored的子集",
+                    "existence与生成侧单独成功不足以证明复用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "# 可计算的独立材料：虚拟descriptor，不是真实设备内存\nlayers = [3, 19, 20, 39]\noffsets = [0, 1, 3, 6, 7]\nfrom bisect import bisect_left\ncut = offsets[bisect_left(layers, 20)]\nassert cut == 3\nassert [cut, offsets[-1] - cut] == [3, 4]\n# 仅验证投影; 真正GET与完整请求不能由此推出。",
+              "language": "python"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "真实准入与回退门槛：检查下一请求实际加载而非仅写回无报错",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "对照矩阵（所有真实执行须隔离授权，本文不操作）",
+              "columns": [
+                "对照",
+                "证据",
+                "停止判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "短请求与跨实际完成block",
+                    "提交可保存边界、PUT有无、job状态",
+                    "测试未触发写回则不是通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "D/P不同PP、sparse/非均衡组",
+                    "global→local映射、owner ranges/每组bytes、PUT与probe key集合",
+                    "空owner虚造、实际owner缺、descriptor不匹配阻止晋级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "第二轮全相同token序列，清除允许的本地命中干扰",
+                    "组成真实D独有块的完整必要key，GET实际成功及来源",
+                    "只看到P自己命中、组1存在或无GET，不算通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "所有必要组、状态、版本和业务输出",
+                    "实际恢复边界、内容/质量、完整流式终态与SLO",
+                    "身份/数据/终态不一致即失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "过载/失败/回收及独立回退",
+                    "每轮error、资源结算与匹配before/after",
+                    "不能仅凭日志下降或200放行；已知安全路径独立验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在无后续复用证据时，候选只能标Decode writeback局部修复，不能宣称共享池完成闭环，更不能把尚未读取的缓存用于质量/成本收益估算。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "尚未验证：作者的0错误不等价最终正式能力",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                11,
+                12
+              ],
+              "text": "#29240截至核对仍Open；初次作者手工应用到v0.35.0rc1，最新版冲突合并0fafb37不是已合入main或正式镜像。没有运行候选完整测试或真实NPU、H20、跨机/用户环境，也没有独立验证组映射以外的状态/读回语义。#24440/#27496同为开放提案，各自实验不能混作本案证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "后续只有固定release/commit和真实D独有KV加载、完整必要组及正确输出的配对证据齐备时，才能更新为支持；如果只修写错误，维持部分已验证。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "magi2-diffusion-serving-multimodal-gates",
     "kind": "analysis",
     "title": "MAGI-2 Day-0 推理解读：从近1TB权重冷启动到合格音视频秒",

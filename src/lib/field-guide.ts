@@ -718,6 +718,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#62935仍是Open候选；固定v1.0.1源码只静态检查、局部CPU反例不代表用户H20/910、实际分布式或线上升级结果。没有执行实际权重更新。',
   },
 
+
+  {
+    id:'ascend-decode-writeback',short:'昇腾D写回闭环',symptom:'昇腾P/D传输和HTTP响应正常，但Decode写回报错，或下一轮Prefill复用不到D新增KV',
+    question:'是本次P→D交接、D→共享池写回，还是下一轮P实际读回和业务正确性失败？',
+    first:'冻结Ascend/vLLM/CANN/连接器精确版本、模型与量化、P/D各自PP/TP及hybrid group布局。只读核对真实请求提交与缓存身份、组/分片覆盖；只在授权隔离环境用自有测试样本复验。',
+    evidence:[
+      {name:'三段请求证据',look:'分别记录P→D传输完成、本请求完整终态、D新完成block的实际PUT及下一轮P对D独有KV的GET。短请求和total tokens达到LCM不必然触发D写回。'},
+      {name:'物理层、组和访问身份',look:'按global physical layer、每层descriptor实际offset、组归属和PP stage对应PUT/probe键及大小；layerwise与whole-block identity必须匹配，非空owner才生成键。'},
+      {name:'后续完整性和SLO',look:'清楚区分P自有前缀与D新增部分，确认必要组/rank/state都读回并校验内容、输出质量、正常终态和SLO；仅池中存在某组key不算命中。'},
+    ],
+    branches:[
+      {condition:'P→D成功且HTTP200，但D写回错误或无实际PUT',next:'先检查D实际完成block边界与组层切分，不把传输正常当写回正常；候选未合并，不直接修改生产参数。'},
+      {condition:'D已写回成功，但P没有匹配的D独有GET和完整组证据',next:'只记录写回局部通过；保留当前合格的生产方式，不宣称跨请求复用、命中收益或输出正确，补齐两轮隔离对照。'},
+    ],
+    links:[
+      {stage:'原理',title:'昇腾910B混合组D写回：物理层与PP owner',href:'/radar/ascend-decode-writeback-pp-group-ownership/#report-mechanism',task:'核对全局层数不能均匀切每组descriptor；候选按真实层和offset切分。'},
+      {stage:'公开案例',title:'作者910B写回成功与后续读回负控',href:'/radar/ascend-decode-writeback-pp-group-ownership/#report-evidence',task:'区分8/8 HTTP200、1167边界成功写回和两轮key/组读回缺失，不误报闭环。'},
+      {stage:'动手验证',title:'固定正式与候选CPU切片、PUT/probe一致性',href:'/radar/ascend-decode-writeback-pp-group-ownership/#report-experiments',task:'比较旧全局均匀切片与真实group层偏移的合成反例，检查后续key与必要组负控。'},
+      {stage:'补充反例',title:'昇腾共享KV生命周期与输出门禁',href:'/radar/ascend-shared-kv-lifecycle-output-gates/#report-acceptance',task:'将局部读写与完整正确请求终态、真实适配和回退验证分离。'},
+    ],
+    quiz:{context:'教学：两轮隔离请求中第一轮P→D和D的PUT都成功；第二轮P命中自己已有前缀，缓存池仍能读到D的一个group key，但无D独有GET及其他必要组。',question:'是否可以确认跨请求Decode新增KV复用成功？',choices:[
+      {label:'可以，HTTP200且D写回没有错误。',feedback:'PUT只能证明写操作的局部状态，本案没有D独有KV的实际读回。'},
+      {label:'不能。须确认匹配key、全部必要组/分片、D独有GET、内容/输出和完整SLO；目前最多写回局部通过。',feedback:'正确。三段证据独立，P自身命中和存在某组key不证明D新增KV复用。'},
+      {label:'不能，所以可以直接判定P→D传输也失败。',feedback:'P→D可能已经成功；失败在后续阶段不应倒推前一阶段错误。'},
+    ],correct:1},
+    boundary:'#29240仍为开放候选，作者手工回植旧rc1的写回结果与本站局部CPU反例不是用户H20/910现网验证，未证明完整KV读回或可正式上线。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
