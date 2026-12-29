@@ -11,3 +11,20 @@ export function matchGlossary<T extends {term:string;aliases:string[]}>(entries:
  });
  const exact=ranked.some(x=>x.score===3);return ranked.filter(x=>!exact||x.score===3).sort((a,b)=>b.score-a.score||a.i-b.i).map(x=>x.e);
 }
+
+// The lightweight preview is an independent fetch. Reject partial/invalid
+// payloads before matching or populating anchors; the catalogue still works.
+export function parseGlossaryPreview(payload:unknown,glossaryPath:string):GlossaryEntry[]{
+ if(!payload||typeof payload!=='object'||!glossaryPath.startsWith('/')||!glossaryPath.endsWith('/'))throw Error('index format');
+ const data=payload as {schemaVersion?:unknown;terms?:unknown};
+ if(data.schemaVersion!==1||!Array.isArray(data.terms)||!data.terms.length)throw Error('index format');
+ const seen=new Set<string>();
+ for(const term of data.terms){
+  if(!term||typeof term!=='object'||typeof term.id!=='string'||! /^[a-z]+(?:-[a-z]+)*$/.test(term.id)||seen.has(term.id)||
+   !['term','category','definition'].every(k=>typeof term[k]==='string'&&term[k].trim())||
+   !Array.isArray(term.aliases)||!term.aliases.length||!term.aliases.every((a:unknown)=>typeof a==='string'&&a.trim())||
+   term.href!==glossaryPath+'#'+term.id)throw Error('index format');
+  seen.add(term.id);
+ }
+ return data.terms as GlossaryEntry[];
+}

@@ -15,6 +15,13 @@ assert.equal(index.schemaVersion, 1);
 const catalog = index.records;
 const glossary=JSON.parse(readFileSync(join(root,'src/content/glossary.json'),'utf8'));
 const glossaryHtml=read('glossary/index.html');
+const glossaryPreview=JSON.parse(read('api/glossary-index.json'));
+assert.equal(glossaryPreview.schemaVersion,1);
+assert.deepEqual(glossaryPreview.terms,index.terms);
+assert.deepEqual(Object.keys(glossaryPreview).sort(),['schemaVersion','terms']);
+assert.ok(directory.includes('data-term-index="/LLMOpsGuide/api/glossary-index.json"'));
+assert.ok(!directory.includes('data-term-index="'+searchIndexPath+'"'));
+
 assert.equal(index.terms.length,glossary.length);
 assert.equal(new Set(index.terms.map(t=>t.href)).size,glossary.length);
 for(const r of glossary){const t=index.terms.find(x=>x.id===r.id);assert.equal(t.href,'/LLMOpsGuide/glossary/#'+r.id);assert.equal(t.definition,r.definition);assert.ok(glossaryHtml.includes('id="'+r.id+'"'));assert.ok(!catalog.some(x=>x.href===t.href));}

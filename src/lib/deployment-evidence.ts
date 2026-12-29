@@ -26,6 +26,22 @@ export const deploymentEvidence = [
     boundary:'不能把启动、单次请求成功或 1M 声称等同于真实长文质量、并发 SLO 和线上可用容量。',
   },
   {
+    model:'Qwen4-35B-A3B',target:'H20 96GB · TP4',kind:'measured',status:'作者同设备换位实测',
+    event:'qwen4-35b-a3b-open-weights',report:null,
+    source:'https://github.com/sgl-project/sglang/pull/56573',
+    condition:'8卡用作两组 A/B · ShareGPT C64 · 每对换位两次',
+    finding:'FP8 TP4 输出吞吐 2309→2383 tok/s；BF16 TP4 2141→2239，MTP BF16 TP4 2970→3129。',
+    boundary:'旧 CUDA13.0/Torch2.14.1；正式 v1.0.1 有独立配置但不是同镜像复测。H20-3e 141GB 是 #56981，不可互换。',
+  },
+  {
+    model:'MAGI-2',target:'950DT 96GiB / 910B A2',kind:'recipe',status:'公开实验配方',
+    event:'magi-2-open-weights',report:'magi2-diffusion-serving-multimodal-gates',
+    source:'https://github.com/vllm-project/vllm-omni/blob/7a23451f537f92b8f3f7005377de4c081d9f4c86/recipes/SandAI/MAGI-2/MAGI-2-NPU.md',
+    condition:'8×950DT 参考 · rank-local DLO · BF16 pinned 缓存',
+    finding:'固定配方每 worker 16GiB，8 rank 合128GiB仅 pinned cache；不是完整 host RAM 或磁盘预算。',
+    boundary:'910B/A2八卡与950DT text TP8+VAE8在线组合未验证；示例MAGI-2-Dev不代表公开权重复测。',
+  },
+  {
     model:'Kimi K3.2 Flash',target:'H20 / 昇腾 910',kind:'api',status:'原厂 API 可用',
     event:'kimi-k3-2-flash-first-party-api',report:null,
     source:'https://platform.kimi.com/docs/guide/kimi-k3-2-flash-quickstart',
