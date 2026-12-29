@@ -21,11 +21,17 @@ export function chapterEvidence(html) {
  return null;
 }
 export function chapterReading(html) {
- const root=parseFragment(html), result=[], ids=new Set();
+ const root=parseFragment(html), result=[], details=[], ids=new Set();
  function collect(n){const id=attr(n,'id');if(id)ids.add(id);children(n).forEach(collect);}
  collect(root);
- function walk(n){if (['h2','h3','h4'].includes(n.tagName)){const label=clean(text(n));if(label){let id=attr(n,'id');if(!id){id='handbook-chapter-section-'+(result.length+1);while(ids.has(id))id+='-x';ids.add(id);n.attrs.push({name:'id',value:id});}result.push({label,level:Number(n.tagName.slice(1)),id});}}children(n).forEach(walk);}
- walk(root); return {headings:result,html:serialize(root)};
+ function walk(n){
+ const heading=['h2','h3','h4'].includes(n.tagName),summary=n.tagName==='summary'&&n.parentNode?.tagName==='details';
+ if(heading||summary){const label=clean(text(n));if(label){let id=attr(n,'id');if(!id){id=(heading?'handbook-chapter-section-'+(result.length+1):'handbook-chapter-detail-'+(details.length+1));while(ids.has(id))id+='-x';ids.add(id);n.attrs.push({name:'id',value:id});}
+ if(heading)result.push({label,level:Number(n.tagName.slice(1)),id});else details.push({label,id});
+ }}
+ children(n).forEach(walk);
+ }
+ walk(root); return {headings:result,details,html:serialize(root)};
 }
 export const chapterHeadings=html=>chapterReading(html).headings;
 export function chapterFirstFigure(html) {

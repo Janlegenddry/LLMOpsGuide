@@ -28,9 +28,26 @@ for(const r of chapterIndex.records){
   assert.ok(!catalog.some(c=>c.href===r.href),'Chapter pollutes top-level catalogue');
 }
 
+const symbolIndexPath='/LLMOpsGuide/api/chapter-symbol-index.json';
+const symbolIndex=JSON.parse(read('api/chapter-symbol-index.json'));
+assert.equal(symbolIndex.schemaVersion,1);
+assert.equal(symbolIndex.records.length,expectedChapters.size);
+assert.equal(new Set(symbolIndex.records.map(r=>r.href)).size,expectedChapters.size);
+let symbolTerms=0;
+for(const record of symbolIndex.records){
+ assert.ok(expectedChapters.has(record.href),'Source index may only contain current reading units');
+ const html=read(record.href.slice('/LLMOpsGuide/'.length)+'index.html');
+ const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
+ assert.ok(record.groups.length<=65);
+ let terms=0;
+ for(const group of record.groups){assert.ok(ids.has(group.anchor),'Source evidence points to a missing anchor: '+record.href+'#'+group.anchor);assert.ok(group.label.length<=160);terms+=group.terms.length;}
+ assert.ok(terms<=256);symbolTerms+=terms;
+}
+assert.equal(symbolTerms,symbolIndex.stats.terms);
 for (const html of [home,directory,papers]) {
   assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
   assert.ok(html.includes('data-chapter-index="'+chapterIndexPath+'"'));
+  assert.ok(html.includes('data-symbol-index="'+symbolIndexPath+'"'));
   assert.ok(!html.includes('id="search-data"'),'Search index is embedded again');
 }
 assert.equal(new Set(catalog.map(item => item.href)).size,catalog.length,'Search duplicates a catalog item');
@@ -74,6 +91,7 @@ function inspect(folder) {
       } else {
       assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
   assert.ok(html.includes('data-chapter-index="'+chapterIndexPath+'"'));
+  assert.ok(html.includes('data-symbol-index="'+symbolIndexPath+'"'));
       const marks = [...html.matchAll(/<img\b[^>]*src="\/LLMOpsGuide\/brand\/guanzhi-library-mark\.png"[^>]*>/g)];
       assert.equal(marks.length,2,`Missing sidebar or mobile brand: ${path}`);
       for (const mark of marks) assert.ok(/\balt=""/.test(mark[0]),'Brand image must be decorative alongside accessible text');
@@ -98,4 +116,4 @@ function inspect(folder) {
 inspect(dist);
 const infraSites=verifyInfraSites();
 const interactiveLabs=verifyInteractiveLabRegistry(root);
-console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,interactiveLabs,chapters:chapterIndex.records.length,search:'separate lazy catalog and chapter indexes',legacyAnchors:'preserved'}));
+console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,interactiveLabs,chapters:chapterIndex.records.length,symbolTerms,search:'separate lazy catalog, chapter and source-symbol indexes',legacyAnchors:'preserved'}));

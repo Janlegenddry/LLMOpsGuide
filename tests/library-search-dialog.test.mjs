@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { rankSearch } from '../src/lib/library-filter.ts';
+import {evidenceWanted,matchChapterEvidence,mergeDiscovery} from '../src/lib/chapter-symbol-search.ts';
 
 test('title affinity ranks actual titles before incidental mentions, preserving date order for ties',()=>{
   const data=[{title:'Latest',search:'GPU KV Cache'}, {title:'KV Cache tuning',search:'KV Cache tuning GPU'}, {title:'KV Cache',search:'KV Cache GPU'}, {title:'Older',search:'KV Cache GPU'}];
@@ -15,7 +16,7 @@ test('title affinity ranks actual titles before incidental mentions, preserving 
 
 test('shared search lazy loads once, supports keyboard, safe text, retry, query while loading, and focus restoration', async () => {
   const astro=readFileSync(new URL('../src/components/SearchDialog.astro',import.meta.url),'utf8');
-  const source=astro.match(/<script>\s*([\s\S]*?)<\/script>/)[1].replace(/^\s*import[^\n]+\n/,'');
+  const source=astro.match(/<script>\s*([\s\S]*?)<\/script>/)[1].replace(/^\s*import[^\n]+\n/gm,'');
   let active=null,openedHref=null;
   class Element extends EventTarget {
     value='';textContent='';hidden=false;open=false;children=[];attributes={};className='';dataset={};
@@ -30,6 +31,7 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   const opener=new Element(),frame=new Element();
   elements['#search-dialog'].dataset.searchIndex='/LLMOpsGuide/api/search-index.json';
   elements['#search-dialog'].dataset.chapterIndex='/LLMOpsGuide/api/chapter-search-index.json';
+  elements['#search-dialog'].dataset.symbolIndex='/LLMOpsGuide/api/chapter-symbol-index.json';
   elements['#search-browse'].setAttribute('href','/LLMOpsGuide/library/');
   const data=[{title:'KV Cache <示意>',description:'资料 & 证据',section:'完整报告',href:'/LLMOpsGuide/radar/test/',search:'KV Cache GPU 缓存'}, {title:'学习路线',description:'系统知识地图',section:'文章',href:'/LLMOpsGuide/roadmap/llmops-roadmap/',search:'学习路线 地图'}];
   const document=new EventTarget();Object.defineProperty(document,'activeElement',{get:()=>active});
@@ -40,7 +42,7 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   const requests=[];
   const fetch=url=>new Promise(resolve=>requests.push({url,resolve}));
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
-  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,fetch,window:{setTimeout:fn=>fn()}});
+  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,evidenceWanted,matchChapterEvidence,mergeDiscovery,fetch,window:{setTimeout:fn=>fn()}});
   assert.equal(requests.length,0);
   function key(value,mod=false){const event=new Event('keydown',{cancelable:true});Object.assign(event,{key:value,ctrlKey:mod,metaKey:false});document.dispatchEvent(event);return event;}
   key('k',true);assert.ok(elements['#search-dialog'].open);assert.equal(active,elements['#search-input']);assert.ok('inert' in frame.attributes);
@@ -53,6 +55,8 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   assert.equal(requests[2].url,'/LLMOpsGuide/api/chapter-search-index.json');
   requests[1].resolve({ok:true,json:async()=>({schemaVersion:1,records:data})});
   requests[2].resolve({ok:true,json:async()=>({schemaVersion:1,records:[{title:'前缀树页表',description:'章',section:'白皮书章节',href:'/LLMOpsGuide/knowledge/book/chapter/',search:'前缀树页表'}]})});await flush();
+  assert.equal(requests[3].url,'/LLMOpsGuide/api/chapter-symbol-index.json');
+  requests[3].resolve({ok:true,json:async()=>({schemaVersion:1,records:[]})});await flush();
   assert.equal(elements['#search-recovery'].hidden,true);
   assert.equal(elements['#search-results'].children.length,1);
   assert.equal(elements['#search-results'].children[0].querySelector('strong').textContent,'KV Cache <示意>');
@@ -65,5 +69,5 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   assert.equal(elements['#search-results'].children[0].href,'/LLMOpsGuide/knowledge/book/chapter/');
   assert.equal(elements['#search-browse'].hidden,true);
   key('Escape');assert.equal(elements['#search-dialog'].open,false);assert.equal(active,opener);assert.ok(!('inert' in frame.attributes));
-  key('k',true);assert.equal(requests.length,3);key('Escape');
+  key('k',true);assert.equal(requests.length,4);key('Escape');
 });

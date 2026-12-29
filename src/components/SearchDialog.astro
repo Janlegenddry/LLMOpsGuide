@@ -2,7 +2,7 @@
 import { withBase } from '../paths';
 ---
 
-<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} data-chapter-index={withBase('/api/chapter-search-index.json')} aria-labelledby="search-title">
+<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} data-chapter-index={withBase('/api/chapter-search-index.json')} data-symbol-index={withBase('/api/chapter-symbol-index.json')} aria-labelledby="search-title">
   <div class="search-dialog__panel">
     <div class="search-dialog__field">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
@@ -11,7 +11,7 @@ import { withBase } from '../paths';
       </svg>
       <div class="search-dialog__control">
         <label for="search-input" id="search-title">搜索全部知识</label>
-        <input id="search-input" type="search" autocomplete="off" placeholder="例如：前缀树、KV 页表" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="例如：RadixCache 或前缀树" />
       </div>
       <button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
@@ -31,6 +31,8 @@ import { withBase } from '../paths';
 
 <script>
   import { rankSearch } from '../lib/library-filter';
+  import { evidenceWanted,matchChapterEvidence,mergeDiscovery,type DiscoveryEntry } from '../lib/chapter-symbol-search';
+  import type { ChapterEvidenceRecord } from '../lib/chapter-symbol-index';
   const dialog = document.querySelector<HTMLDialogElement>("#search-dialog");
   const openButtons = document.querySelectorAll<HTMLButtonElement>("[data-search-open]");
   const closeButton = document.querySelector<HTMLButtonElement>("#search-close");
@@ -50,10 +52,13 @@ import { withBase } from '../paths';
   let chapterData: Entry[] | null = null;
   let chapterPending: Promise<void> | null = null;
   let chapterFailed = false;
+  let symbolData: ChapterEvidenceRecord[] | null = null;
+  let symbolPending: Promise<void> | null = null;
+  let symbolFailed = false;
   let pending: Promise<void> | null = null;
   let failed = false;
   let activeIndex = 0;
-  let filtered: Entry[] = [];
+  let filtered: DiscoveryEntry[] = [];
   let lastOpenButton: HTMLElement | null = null;
 
   function render(query = "") {
@@ -61,25 +66,31 @@ import { withBase } from '../paths';
     if (browse) { browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : ''); browse.hidden = scope === 'chapters'; }
     const wantsChapters = Boolean(query.trim()) || scope === 'chapters';
     const wantsCatalog = scope === 'all';
-    const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed);
-    const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed);
+    const wantsSymbols=evidenceWanted(query,scope,chapterData);
+    const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed) || (wantsSymbols && symbolFailed);
+    const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed) || (wantsSymbols && !symbolData && !symbolFailed);
+
     if(recovery) recovery.hidden = !unavailable;
     const topMatches = wantsCatalog ? rankSearch(searchData || [],query) : [];
     const chapterMatches = wantsChapters ? rankSearch(chapterData || [],query) : [];
-    const ranked = rankSearch([...topMatches,...chapterMatches],query);
+    const proof=wantsSymbols&&chapterData&&symbolData?matchChapterEvidence(chapterData,symbolData,query):[];
+    const ranked=mergeDiscovery(topMatches,chapterMatches,proof,query);
+    const extra=proof.filter(r=>!chapterMatches.some(c=>c.href===r.href)).length;
+
     // Cap DOM work for broad queries; actual counts remain untruncated.
     filtered = ranked.slice(0, query.trim() || scope === 'chapters' ? 80 : 24);
     activeIndex = 0;
     results.innerHTML = "";
     empty.hidden = filtered.length > 0 || loading || unavailable;
     const matches = scope === 'all'
-      ? `${topMatches.length} 项馆藏 · ${chapterMatches.length} 个章节`
-      : `${chapterMatches.length} 个章节`;
+      ? `${topMatches.length} 项馆藏 · ${chapterMatches.length+extra} 个章节`
+      : `${chapterMatches.length+extra} 个章节`;
     count.textContent = (loading ? '正在加载检索索引… · ' : unavailable ? '部分索引暂不可用 · ' : '')
-      + (!query.trim() && scope === 'all' ? "最近更新 · 输入关键词同时检索白皮书章节" : matches)
+      + (!query.trim() && scope === 'all' ? "最近更新 · 输入关键词检索章节与源码符号" : matches)
+      + (extra ? `（含 ${extra} 个原文线索）` : '')
       + (ranked.length > filtered.length ? `（显示前 ${filtered.length} 项，请缩小关键词范围）` : '');
 
-    filtered.forEach((entry: { title: string; description: string; href: string; section: string }, index: number) => {
+    filtered.forEach((entry, index: number) => {
       const link = document.createElement("a");
       link.className = `search-result${index === activeIndex ? " is-active" : ""}`;
       link.href = entry.href;
@@ -91,7 +102,7 @@ import { withBase } from '../paths';
       const description = link.querySelector(".search-result__description");
       if (section) section.textContent = entry.section;
       if (title) title.textContent = entry.title;
-      if (description) description.textContent = entry.description;
+      if (description) description.textContent = entry.evidence || entry.description;
       results.append(link);
     });
   }
@@ -137,14 +148,34 @@ import { withBase } from '../paths';
       } finally {
         chapterPending = null;
         render(input?.value);
+        if(chapterData&&evidenceWanted(input?.value||'',scope,chapterData)&&!symbolFailed)void loadSymbols();
       }
     })();
     return chapterPending;
   }
 
+  function loadSymbols() {
+    if(symbolData||symbolPending)return symbolPending;
+    symbolFailed=false;
+    render(input?.value);
+    symbolPending=(async()=>{
+      try{
+        const url=dialog?.dataset.symbolIndex;
+        if(!url)throw new Error('Missing source-symbol index');
+        const response=await fetch(url);
+        if(!response.ok)throw new Error('Source-symbol index unavailable');
+        const data=await response.json();
+        if(data.schemaVersion!==1||!Array.isArray(data.records))throw new Error('Source-symbol index format');
+        symbolData=data.records;
+      }catch{symbolFailed=true;}
+      finally{symbolPending=null;render(input?.value);}
+    })();
+    return symbolPending;
+  }
   function loadWanted() {
     if(scope === 'all' && !failed) void loadIndex();
     if((scope === 'chapters' || input?.value.trim()) && !chapterFailed) void loadChapters();
+    if(evidenceWanted(input?.value||'',scope,chapterData)&&!symbolFailed)void loadSymbols();
   }
   function chooseScope(next: 'all' | 'chapters') {
     scope = next;
@@ -188,7 +219,7 @@ import { withBase } from '../paths';
   input?.addEventListener("input", () => { render(input.value); loadWanted(); });
   allScope?.addEventListener("click",()=>chooseScope('all'));
   chapterScope?.addEventListener("click",()=>chooseScope('chapters'));
-  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); });
+  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(input?.value||'',scope,chapterData))void loadSymbols(); });
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) closeSearch();
   });
