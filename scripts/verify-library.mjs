@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {parse} from 'parse5';
 import { verifyInfraSites } from './verify-infra-sites.mjs';
 import {verifyInteractiveLabRegistry} from '../src/lib/home-updates.mjs';
+import {isSafeSourceIndexText,isSafeSourceIndexHref} from '../src/lib/chapter-symbol-index.ts';
 const root = fileURLToPath(new URL('../',import.meta.url)), dist = join(root,'dist');
 const read = path => readFileSync(join(dist,path),'utf8');
 const home = read('index.html'), directory = read('library/index.html'), papers = read('knowledge/index.html');
@@ -36,11 +37,12 @@ assert.equal(new Set(symbolIndex.records.map(r=>r.href)).size,expectedChapters.s
 let symbolTerms=0;
 for(const record of symbolIndex.records){
  assert.ok(expectedChapters.has(record.href),'Source index may only contain current reading units');
+ assert.ok(isSafeSourceIndexHref(record.href),'Unsafe lexical source path (redacted)');
  const html=read(record.href.slice('/LLMOpsGuide/'.length)+'index.html');
  const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
  assert.ok(record.groups.length<=65);
  let terms=0;
- for(const group of record.groups){assert.ok(ids.has(group.anchor),'Source evidence points to a missing anchor: '+record.href+'#'+group.anchor);assert.ok(group.label.length<=160);terms+=group.terms.length;}
+ for(const group of record.groups){assert.ok(isSafeSourceIndexText(group.anchor)&&isSafeSourceIndexText(group.label)&&group.terms.every(isSafeSourceIndexText),'Unsafe lexical source evidence (redacted)');assert.ok(ids.has(group.anchor),'Source evidence points to a missing anchor: '+record.href+'#'+group.anchor);assert.ok(group.label.length<=160);terms+=group.terms.length;}
  assert.ok(terms<=256);symbolTerms+=terms;
 }
 assert.equal(symbolTerms,symbolIndex.stats.terms);
