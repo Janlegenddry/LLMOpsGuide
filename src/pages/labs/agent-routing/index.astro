@@ -1,0 +1,88 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import RoutingPolicyBoard from '../../../components/RoutingPolicyBoard.astro';
+import {withBase} from '../../../paths';
+import {defaultRouting,compareRouting} from '../../../lib/agent-routing-lab';
+const initial=compareRouting(defaultRouting);
+---
+<BaseLayout title="Agent 路由实验：缓存命中与首 token · Guanzhi Library" description="调整 P 剩余工作、声明命中率、KV 索引可信度与 D 槽位，观察同一合成 Agent 回流请求在两种路由策略下的调度轨迹。">
+  <div class="library-shell routing-lab" data-routing-lab>
+    <header class="routing-hero">
+      <div class="routing-hero-copy"><p class="library-eyebrow">INTERACTIVE / AGENT ROUTING</p>
+      <h1>96% 命中，为什么还会等？</h1>
+      <p>同一批 Agent 回流请求，哪一个 Prefill Worker 先算完、哪一个 Decode Worker 有槽位，并不只由缓存命中率决定。切换条件，观察具体请求从网关到首 token 的每一步。</p>
+      <div class="routing-links"><a href={withBase('/radar/vllm-router-agent-program-scheduling/#report-mechanism')}>读 vLLM-Router 机制与原始依据 ↗</a><a href={withBase('/field-guide/#ttft')}>回到 TTFT 排障路线 ↗</a></div></div>
+      <div class="routing-contract"><strong>教学模型，不是实测。</strong> 每请求 100 token；P 每 tick 算 10 个未命中 token，向 D 交接固定 2 tick，D 首输出 1 tick 后还占槽 5 tick。背景 D0 槽到 tick 12、D1 到 tick 8 释放。前缀命中固定，不模拟真实 KV 页写入、恢复成本或 GPU 执行。槽位为简化逻辑单位，不等价显存容量。两策略定义独立的 D 时序，可能优于或劣于对照。</div>
+    </header>
+
+    <section class="routing-control" aria-labelledby="routing-control-heading">
+      <h2 id="routing-control-heading">改变输入条件</h2>
+      <fieldset data-routing-config disabled>
+        <label>Agent 回流<select data-config="workload"><option value="burst">突发：A@0 / B@2 / C@4</option><option value="single">单请求：A@0</option><option value="spaced">分散：A@0 / B@14 / C@28</option></select></label>
+        <label>P0 声明命中率<select data-config="p0Hit"><option value="96">96%</option><option value="50">50%</option><option value="0">0%</option></select></label>
+        <label>P0 初始剩余工作<select data-config="p0Work"><option value="100">100 token</option><option value="80">80 token</option><option value="10">10 token</option><option value="0">0 token</option></select></label>
+        <label>P0 KV 索引<select data-config="valid"><option value="true">可信</option><option value="false">缺事件 · 不认为可复用</option></select></label>
+        <label>每个 D 容量<select data-config="dSlots"><option value="2">2 个槽</option><option value="1">1 个槽（紧张）</option></select></label>
+      </fieldset>
+      <p class="routing-note">P1 固定 50% 命中、初始剩余 4 token。两策略同一负载、同一时钟；变更输入会同步重算两条路径并暂停。</p>
+    </section>
+
+    <section class="routing-trace" aria-label="共享时间轴">
+      <div class="routing-trace-top"><div><span class="routing-overline">SAME CLOCK / TEACHING TICK</span><strong data-clock>0 / {initial.maxTick} tick</strong></div><div class="routing-target"><label>跟踪请求 <select data-follow disabled>{initial.prefix.requests.map(r=><option value={r.id}>{r.id}</option>)}</select></label><span class="routing-compare" data-compare>令 A 等待 {initial.prefix.requests[0].first} / {initial.aware.requests[0].first} tick</span></div></div>
+      <div class="routing-arrivals" data-arrivals>{initial.prefix.requests.map(r=><span data-request-id={r.id}><b>{r.id}</b><small>@{r.arrive}</small><i>100 tok</i></span>)}</div>
+      <div class="routing-player"><button data-player="toggle" disabled type="button" aria-pressed="false">播放</button><button data-player="prev" disabled type="button" aria-label="上一 tick">◀</button><button data-player="next" disabled type="button" aria-label="下一 tick">▶</button><button data-player="reset" disabled type="button">重播</button><button data-player="first" disabled type="button">看首 token</button><input type="range" min="0" max={initial.maxTick} value="0" data-time disabled aria-label="教学时间轴 tick"/></div>
+      <p class="routing-note">A/B/C 为请求 ID；槽位中的「背景」是初始占用。两侧流程同步播放。下方等待分解为完整合成轨迹，不随当前帧误写最终数值。</p>
+    </section>
+
+    <div class="routing-boards"><RoutingPolicyBoard run={initial.prefix} config={defaultRouting}/><RoutingPolicyBoard run={initial.aware} config={defaultRouting}/></div>
+    <section class="routing-evidence">
+      <h2>试着推翻「命中越高越快」</h2>
+      <div class="routing-examples">
+        <button type="button" data-preset="work" disabled><strong>01 · 高命中，P0 忙</strong><span>96% vs 50%；P0 剩余 100。看 B 为何可能选 P1。</span></button>
+        <button type="button" data-preset="control" disabled><strong>02 · 匹配负控</strong><span>仅把 P0 剩余降到 10。P0 仍可能最优，两个策略可持平。</span></button>
+        <button type="button" data-preset="invalid" disabled><strong>03 · KV 索引失效</strong><span>96% 是声明值，实际当作 0。对比是否路由到重算热点。</span></button>
+        <button type="button" data-preset="capacity" disabled><strong>04 · D 槽紧张</strong><span>每 D 只剩一个槽。看等待是否从 D 队列移到了网关。</span></button>
+        <button type="button" data-preset="slower" disabled><strong>05 · 准入反例</strong><span>P0 零命中、零剩余，D 仅一槽。B 会比 A 更晚，观察为何。</span></button>
+      </div>
+      <div class="routing-source"><strong>读完该带走什么：</strong>命中率只是重算成本的一部分；对可恢复状态与在途 D 容量独立取证，再观察真实客户端 TTFT、TPOT、端到端完成与成功率。两策略同时改变了 P 选择和 D 准入，不能由这里的差值单独归因，更不能当任何版本的性能结果。实际 Router 有 Program 生命周期、worker report、KV 事件回放及多种路径，这里只模拟两条简化规则。<a href={withBase('/radar/vllm-router-agent-program-scheduling/#report-evidence')}>阅读全文的真实作者实验 ↗</a></div>
+    </section>
+    <noscript><p class="routing-contract">无 JavaScript：上方默认条件、起始帧以及完整合成等待分解仍可读；切换输入与动画需要 JavaScript。</p></noscript>
+  </div>
+</BaseLayout>
+<script>
+import {mountAgentRouting} from '../../../scripts/agent-routing-lab';
+document.querySelectorAll<HTMLElement>('[data-routing-lab]').forEach(mountAgentRouting);
+</script>
+<style is:global>
+.routing-lab{max-width:76rem}.routing-lab h1{font-size:clamp(1.8rem,4vw,3rem);line-height:1.25;margin:.25rem 0 .75rem;letter-spacing:-.05em}.routing-lab h2{font-size:1.15rem;line-height:1.4;margin:.25rem 0 .6rem}
+.routing-hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:center;gap:1.2rem;background:var(--hub-light);border:1px solid var(--hub-line);border-radius:12px;padding:clamp(.85rem,3vw,1.5rem)}.routing-hero-copy>p:not(.library-eyebrow){max-width:75ch;color:var(--hub-quiet);line-height:1.75;margin:.5rem 0}
+.routing-links{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem}.routing-links a,.routing-source a{color:var(--hub-brand);text-underline-offset:3px;display:inline-flex;align-items:center;min-height:2.5rem;font-size:.83rem}
+.routing-contract,.routing-source{padding:.7rem .85rem;border-left:3px solid var(--hub-brand);background:var(--color-surface);color:var(--hub-quiet);font-size:.81rem;line-height:1.65;margin:.5rem 0 0}
+.routing-control,.routing-trace,.routing-evidence{padding:1rem;border:1px solid var(--hub-line);background:var(--color-surface);border-radius:9px;margin:1rem 0}
+.routing-control fieldset{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.65rem;margin:0;padding:0;border:none;min-width:0}.routing-control label,.routing-target label{display:grid;gap:.25rem;font-size:.78rem;color:var(--hub-quiet);min-width:0}
+.routing-lab select,.routing-player button{border:1px solid var(--hub-line);border-radius:6px;color:var(--hub-text);padding:.45rem .55rem;background:var(--hub-light);font:inherit;min-height:2.75rem;min-width:0}.routing-lab button:not(:disabled){cursor:pointer}.routing-lab button:focus-visible,.routing-lab select:focus-visible,.routing-lab input:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+.routing-note{font-size:.76rem;color:var(--hub-quiet);line-height:1.55;margin:.4rem 0 0}
+.routing-trace-top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}.routing-overline{font:600 .68rem/1.5 var(--font-mono);color:var(--hub-brand);display:block}.routing-trace-top>div:first-child>strong{font:600 1.35rem/1.2 var(--font-mono)}
+.routing-target{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}.routing-target label{display:flex;align-items:center;gap:.4rem}.routing-compare{background:var(--hub-brand-soft);color:var(--hub-brand);font-size:.82rem;border-radius:6px;padding:.55rem}
+.routing-arrivals{display:flex;flex-wrap:wrap;gap:.5rem;margin:.65rem 0}.routing-arrivals>span{display:flex;gap:.55rem;align-items:center;border:1px solid var(--hub-line);background:var(--hub-light);border-radius:5px;padding:.3rem .6rem;font:600 .82rem var(--font-mono)}.routing-arrivals b{color:var(--hub-brand);font-size:1.05rem}.routing-arrivals>span[data-selected],.routing-chip[data-selected],.routing-slots>div[data-selected]{outline:2px solid var(--hub-brand);outline-offset:1px}.routing-arrivals i{font-style:normal;color:var(--hub-quiet);font-size:.74rem}
+.routing-player{display:grid;grid-template-columns:auto auto auto auto auto minmax(5rem,1fr);gap:.4rem;align-items:center}.routing-player button[data-player="toggle"]{background:var(--hub-brand);color:var(--color-accent-ink)}.routing-player input{width:100%;min-width:0;accent-color:var(--hub-brand)}
+.routing-boards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}.routing-board{background:var(--color-surface);border:1px solid var(--hub-line);border-radius:10px;padding:.8rem;min-width:0}
+.routing-board-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.5rem}.routing-board-head h2{font-size:clamp(.98rem,2vw,1.22rem);margin:.25rem 0}.routing-result{font:600 1.15rem/1.4 var(--font-mono);color:var(--hub-brand);white-space:nowrap}
+.routing-rule,.routing-reason{font-size:.75rem;color:var(--hub-quiet);line-height:1.55;margin:.35rem 0}.routing-choice{display:flex;justify-content:space-between;gap:.45rem;flex-wrap:wrap;padding:.55rem .7rem;background:var(--hub-brand-soft);border-radius:6px;color:var(--hub-brand);font-size:.77rem}.routing-choice strong{font-family:var(--font-mono)}
+.routing-reason{padding:.2rem .25rem;min-height:2.4rem}.routing-path{display:flex;flex-direction:column;gap:.35rem}.routing-lane{padding:.5rem .65rem;background:var(--hub-light);border:1px solid var(--hub-line);border-radius:6px;display:grid;grid-template-columns:minmax(6.4rem,.72fr) minmax(0,1fr);gap:.45rem;align-items:center;min-height:3rem}.routing-label{font-weight:600;font-size:.73rem;color:var(--hub-quiet);overflow-wrap:anywhere}
+.routing-chip-list{display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;min-width:0}.routing-chip-list small{color:var(--hub-quiet);font-size:.72rem}.routing-chip{font:600 .7rem/1.4 var(--font-mono);padding:.25rem .35rem;border:1px solid #93b2bd;border-radius:4px;color:#20445c;background:#e8f2f7;animation:routing-enter .26s ease-out both}.routing-chip.B{color:#395c43;background:#e7f2e8;border-color:#a2bca6}.routing-chip.C{color:#6b451f;background:#f6ecdb;border-color:#d5b890}.routing-chip.bg{color:var(--hub-quiet);background:var(--color-surface);border-color:var(--hub-line)}
+@keyframes routing-enter{from{opacity:.35;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
+.routing-connector{display:grid;justify-items:center;color:var(--hub-brand);font-size:.68rem;line-height:1.5;position:relative}.routing-connector span{background:var(--color-surface);padding:0 .3rem}
+.routing-pool{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}.routing-node{border:1px solid var(--hub-line);padding:.6rem;background:var(--hub-light);border-radius:7px;min-width:0}
+.routing-node-top{display:flex;align-items:center;justify-content:space-between;gap:.35rem;flex-wrap:wrap}.routing-node-top strong{font:600 .93rem var(--font-mono);color:var(--hub-text)}.routing-node-top small{font:400 .66rem var(--font-body);color:var(--hub-quiet)}.routing-node-status{font:600 .7rem var(--font-mono);color:var(--hub-brand)}
+.routing-cache-label{font-size:.69rem;color:var(--hub-quiet);margin:.35rem 0}.routing-cache{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:2px;height:17px}.routing-cache i{border:1px solid #91b4ad;border-radius:2px;background:linear-gradient(90deg,#69a89c var(--fill),var(--color-surface) var(--fill))}.routing-cache[data-invalid="true"] i{background:repeating-linear-gradient(135deg,var(--color-surface),var(--color-surface) 3px,#d2c9b7 3px,#d2c9b7 6px);border-color:#ba9457}
+.routing-small-label{display:flex;justify-content:space-between;font-size:.68rem;color:var(--hub-quiet);margin:.4rem 0 .25rem}.routing-small-label span{font-weight:600;color:var(--hub-brand)}.routing-p-queue{min-height:1.4rem}
+.routing-wait{border-style:dashed}.routing-done{margin-top:.2rem}.routing-slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;margin-top:.45rem}.routing-slots>div{border-radius:5px;border:1px solid var(--hub-line);background:var(--color-surface);padding:.35rem .4rem;display:grid;gap:.1rem;min-width:0;min-height:3.9rem}.routing-slots>div[hidden]{display:none}.routing-slots small,.routing-slots span{font-size:.65rem;color:var(--hub-quiet);overflow-wrap:anywhere}.routing-slots strong{font-size:.85rem;line-height:1.4}.routing-slots div[data-slot-state="reserved"]{background:#f4ead7;border-color:#ccb17e;color:#775020}.routing-slots div[data-slot-state="decoding"],.routing-slots div[data-slot-state="output"]{background:#e1efe5;border-color:#7ba98b;color:#2a6040}.routing-slots div[data-slot-state="background"]{background:var(--hub-light);border-style:dashed}.routing-slots div[data-slot-state="reserved"] span,.routing-slots div[data-slot-state="decoding"] span,.routing-slots div[data-slot-state="output"] span{color:inherit}
+.routing-breakdown{margin-top:.75rem;border-top:1px solid var(--hub-line);padding-top:.6rem}.routing-breakdown h3{font-size:.85rem;margin:0 0 .4rem}.routing-timing{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.25rem}.routing-timing>div{background:var(--hub-light);border-radius:4px;padding:.35rem .25rem;display:grid;justify-items:center;gap:.2rem}.routing-timing small{font-size:.65rem;color:var(--hub-quiet);text-align:center}.routing-timing strong{font:700 .93rem var(--font-mono);color:var(--hub-brand)}.routing-breakdown p{font-size:.74rem;color:var(--hub-quiet);margin:.4rem 0 0}
+.routing-examples{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.55rem}.routing-examples button{text-align:left;background:var(--hub-light);border:1px solid var(--hub-line);border-radius:6px;padding:.7rem;font:inherit;color:var(--hub-text)}.routing-examples button:hover:not(:disabled){border-color:var(--hub-brand)}.routing-examples strong{display:block;font-size:.85rem;line-height:1.4}.routing-examples span{display:block;color:var(--hub-quiet);font-size:.75rem;line-height:1.6;margin-top:.25rem}
+@media(max-width:1100px){.routing-examples{grid-template-columns:repeat(3,minmax(0,1fr))}.routing-control fieldset{grid-template-columns:repeat(3,minmax(0,1fr))}.routing-board{padding:.65rem}.routing-timing{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:840px){.routing-hero{grid-template-columns:minmax(0,1fr);gap:.4rem}.routing-boards{grid-template-columns:minmax(0,1fr)}.routing-control fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}.routing-examples{grid-template-columns:repeat(2,minmax(0,1fr))}.routing-timing{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:460px){.routing-control,.routing-trace,.routing-evidence{padding:.75rem}.routing-control fieldset{grid-template-columns:minmax(0,1fr)}.routing-player{grid-template-columns:repeat(3,minmax(0,1fr))}.routing-player input{grid-column:1/-1}.routing-timing{grid-template-columns:repeat(3,minmax(0,1fr))}.routing-cache{height:14px}.routing-lane{grid-template-columns:minmax(0,1fr);gap:.2rem}.routing-node{padding:.5rem}.routing-pool{gap:.3rem}.routing-examples{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:335px){.routing-pool{grid-template-columns:minmax(0,1fr)}.routing-hero{padding:.7rem}}
+@media(prefers-reduced-motion:reduce){.routing-chip{animation:none}}
+</style>

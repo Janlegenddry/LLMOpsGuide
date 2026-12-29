@@ -24,7 +24,7 @@ export const fieldPaths: FieldPath[] = [
     links:[
       {stage:'原理',title:'Metrics、Logs 与 Traces',href:'/observability/three-pillars/',task:'列出同一请求贯穿三类信号的关联键，区分现象与根因。'},
       {stage:'公开案例',title:'vLLM-Router：高 Prefix Cache Hit 与长等待',href:'/radar/vllm-router-agent-program-scheduling/#report-evidence',task:'阅读 AgentX 的负载与时间口径；把 Program 准入排队与 engine queue 分开。'},
-      {stage:'动手验证',title:'一次推理旅程 · 时间链路',href:'/observability/inference-animation/',task:'跟随请求从输入到 Prefill 和首 token；标出哪些状态不属于 GPU 执行。'},
+      {stage:'动手验证',title:'Agent 路由实验 · 缓存与首 token',href:'/labs/agent-routing/',task:'只改变 P0 剩余工作或 D 槽位；在双策略时间轴上分辨网关等待、P 计算和 D 等待。'},
       {stage:'补充反例',title:'Mooncake：KV 读回的在途字节预算',href:'/radar/mooncake-batchget-inflight-window/#report-experiments',task:'固定对象总量与端点，比较不同批次窗口；不要把作者传输结果当服务 TTFT。'},
     ],
     quiz:{context:'教学数据：同一客户端请求发出后 500 ms 收到首个有效输出；有已对齐的跨组件 Trace 表明引擎接收点为 410 ms；GPU 平均利用率 5%。',question:'哪条结论现在就成立？',choices:[

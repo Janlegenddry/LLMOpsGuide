@@ -1,0 +1,47 @@
+---
+import {routingConstants as c,routingFrame,routingStage,routingBreakdown,type PolicyRun,type RoutingConfig} from '../lib/agent-routing-lab';
+const {run,config}=Astro.props as {run:PolicyRun;config:RoutingConfig};
+const f=routingFrame(run,config,0),r=run.requests[0],aware=run.policy==='aware';
+const labels=['网关等待','P 排队','P 计算','交接','D 等待','首 token'];
+const chip=(id:string)=>id==='背景'?'routing-chip bg':'routing-chip '+id;
+---
+<section class="routing-board" data-policy={run.policy} aria-label={aware?'策略 B：剩余工作与 D 准入':'策略 A：前缀优先与固定 D'}>
+  <div class="routing-board-head">
+    <div><span class="routing-overline">{aware?'B / WORK + ADMISSION':'A / PREFIX ONLY'}</span><h2>{aware?'剩余工作 + D 准入':'最大前缀 + 固定 D0'}</h2></div>
+    <span class="routing-result" data-route-result>{r.first-r.arrive} tick</span>
+  </div>
+  <p class="routing-rule">{aware?'先为 D 预留槽位；按剩余工作 + 可确认的未命中 token 选 P。':'先按声明命中选 P；固定 D0，交接后再等槽位。'}</p>
+  <div class="routing-choice"><strong data-route-pick>{r.id} · P{r.p} → D{r.d}/槽{r.slot+1}</strong><span data-route-stage>当前在：{routingStage(r,0)==='gateway'?'网关':'P 排队'}</span></div>
+  <div class="routing-reason" data-route-reason>
+    P0 {r.work[0]}+{r.miss[0]} / P1 {r.work[1]}+{r.miss[1]} token
+  </div>
+  <div class="routing-path">
+    <section class="routing-lane"><span class="routing-label">Gateway / Program 回流</span><div class="routing-chip-list" data-chip-box="gateway">{f.gateway.map(id=><b class={chip(id)}>{id} 等准入</b>)}{!f.gateway.length&&<small>当前无等待</small>}</div></section>
+    <div class="routing-connector" aria-hidden="true"><span>↓ 选择 P · 只计算 miss</span></div>
+    <div class="routing-pool" aria-label="Prefill Worker">
+      {f.p.map((p,i)=><section class="routing-node p-node" data-p-worker={i}>
+        <div class="routing-node-top"><strong>P{i} <small>Prefill</small></strong><span class="routing-node-status" data-p-work>剩 {p.work} tok</span></div>
+        <p class="routing-cache-label" data-cache-label>{i===0?config.p0Hit:c.p1Hit} / 100 token 命中</p>
+        <div class="routing-cache" data-cache-strip aria-hidden="true">{Array.from({length:10},(_,n)=><i style={'--fill:'+Math.max(0,Math.min(100,((i===0?config.p0Hit:c.p1Hit)-n*10)*10))+'%'}></i>)}</div>
+        <div class="routing-small-label">计算中 <span data-p-active>{p.active||'空闲'}</span></div>
+        <div class="routing-chip-list routing-p-queue" data-p-queue>{p.waiting.map(id=><b class={chip(id)}>{id} 等 P</b>)}{!p.waiting.length&&<small>无等待请求</small>}</div>
+      </section>)}
+    </div>
+    <div class="routing-connector" aria-hidden="true"><span>↓ KV 数据交接 · 固定 2 tick</span></div>
+    <section class="routing-lane"><span class="routing-label">KV 传输中</span><div class="routing-chip-list" data-chip-box="transfer">{f.transfer.map(x=><b class={chip(x.id)}>{x.id} KV {x.step}/2</b>)}{!f.transfer.length&&<small>当前无传输</small>}</div></section>
+    <section class="routing-lane routing-wait"><span class="routing-label">数据已齐 · 等 D</span><div class="routing-chip-list" data-chip-box="dqueue">{f.dqueue.map(id=><b class={chip(id)}>{id} 等槽</b>)}{!f.dqueue.length&&<small>无 D 等待</small>}</div></section>
+    <div class="routing-connector" aria-hidden="true"><span>↓ D 槽位 · 预留 / 执行 / 释放</span></div>
+    <div class="routing-pool" aria-label="Decode Worker">
+      {f.d.map((slots,i)=><section class="routing-node d-node" data-d-worker={i}>
+        <div class="routing-node-top"><strong>D{i} <small>Decode</small></strong><span class="routing-node-status" data-d-cap>{config.dSlots} 槽</span></div>
+        <div class="routing-slots">{slots.map((s,j)=><div data-d-slot={j} data-slot-state={s.state}><small>槽{j+1}</small><strong>{s.id||'空闲'}</strong><span>{s.id==='背景'?'背景运行':s.state==='free'?'可用':'预留'}</span></div>)}</div>
+      </section>)}
+    </div>
+    <section class="routing-lane routing-done"><span class="routing-label">已输出并归还槽位</span><div class="routing-chip-list" data-chip-box="done">{f.done.map(id=><b class={chip(id)}>{id} 完成</b>)}{!f.done.length&&<small>暂无完成</small>}</div></section>
+  </div>
+  <section class="routing-breakdown" aria-label="选中请求首 token 耗时分解">
+    <h3>首 token 等待分解 · <span data-breakdown-request>{r.id}</span></h3>
+    <div class="routing-timing">{routingBreakdown(r).map((v,i)=><div><small>{labels[i]}</small><strong data-timing-index={i}>{v}</strong></div>)}</div>
+    <p><span data-timing-formula>{routingBreakdown(r).join(' + ')} = {r.first-r.arrive}</span> tick（教学总时延）</p>
+  </section>
+</section>
