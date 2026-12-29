@@ -17,7 +17,12 @@ const mime={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/jav
 const report={doctor:{build:dir,books:books.length,chapters:books.reduce((n,b)=>n+b.chapters.length,0),radar:radar.length},checks:[],sweep:[],screens:[]};
 let browser;
 async function context(w=1366,h=768,mode='normal'){const c=await browser.newContext({viewport:{width:w,height:h},offline:true,serviceWorkers:'block',locale:'zh-CN',javaScriptEnabled:mode!=='noscript',reducedMotion:mode==='reduce'?'reduce':'no-preference'});await c.route('**/*',async r=>{let u=new URL(r.request().url());if(u.origin!==origin||!u.pathname.startsWith(prefix))return r.abort();let f=path.resolve(dir,decodeURIComponent(u.pathname.slice(prefix.length)));if(!f.startsWith(dir+path.sep)&&f!==dir)return r.abort();if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');if(!fs.existsSync(f))return r.fulfill({status:404,body:'not found'});return r.fulfill({body:fs.readFileSync(f),contentType:mime[path.extname(f)]||'application/octet-stream'});});return c;}
-async function nav(p,route){const r=await p.goto(origin+prefix+route,{waitUntil:'load',timeout:30000});assert.equal(r.status(),200,route);await p.evaluate(()=>document.fonts.ready);return r;}
+async function nav(p,route){
+  // Interaction readiness is DOM/module readiness, not every below-fold image
+  // or media resource. The full sweep explicitly decodes source images.
+  const r=await p.goto(origin+prefix+route,{waitUntil:'domcontentloaded',timeout:60000});assert.equal(r.status(),200,route);
+  await p.waitForFunction(()=>document.fonts.status==='loaded',null,{timeout:15000});return r;
+}
 async function screen(p,name){await p.screenshot({path:path.join(out,name+'.png')});report.screens.push(name+'.png');}
 async function check(name,fn){if(process.env.CHECK_ONLY&&!name.includes(process.env.CHECK_ONLY))return;try{await fn();report.checks.push({name,pass:true});console.log('PASS',name);}catch(e){report.checks.push({name,pass:false,error:String(e.message)});console.log('FAIL',name,e.message);}}
 function bookCount(){return books.length;}

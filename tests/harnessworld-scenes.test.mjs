@@ -57,5 +57,10 @@ test('The fixed 14-lesson player has a separate non-overlay control bar and keyb
  assert.doesNotMatch(html,/\.hw-overlay\{[^}]*position:absolute/);
  assert.match(html,/\.hw-frame:fullscreen\{[^}]*grid-template-rows:minmax\(0,1fr\) auto/);
  assert.match(html,/data-exit-fullscreen aria-label="退出全屏"/);
- assert.match(html,/muted playsinline preload="metadata"/);
+ assert.match(html,/<video controls muted playsinline loading="lazy" preload="none" width="1080" height="1202"[^>]+poster=\{[^\n]+src=\{/);
+ const index=fs.readFileSync(new URL('../src/components/ExternalAnimationReferences.astro',import.meta.url),'utf8');
+ assert.match(index,/<video controls playsinline muted loading="lazy" preload="none"[^>]+poster=\{[^\n]+src=\{/);
+ // Native controls/src/poster remain available without custom JS while neither
+ // route requests MP4 metadata before playback. Intrinsic video ratio is reserved.
+ assert.match(html,/\.hw-movie video\{[^}]*aspect-ratio:1080 \/ 1202/);
 });

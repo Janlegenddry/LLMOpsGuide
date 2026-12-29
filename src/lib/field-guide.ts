@@ -499,6 +499,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'公开作者单910B3 W8A8短请求对照与独立CPU source fixture不代表用户生产、H20或其他模型；真实编译器、NPU和放量仍待验证。',
   },
 
+
+  {
+    id:'capacity-isolation-gate',short:'容量与隔离门禁',symptom:'声明的上下文可用，如何确认实际容量与输出状态始终正确？',
+    question:'上线前双侧资源、拒绝终态和状态所有权是否都被验证，而不只是HTTP成功与吞吐？',
+    first:'记录本次变更版本、两侧真实可服务容量和声明范围。仅在授权隔离环境使用自有合成标记与正常/拒绝反例，验证每个请求的状态身份、完整终态和资源结算；不操作他人或真实客户数据。',
+    evidence:[
+      {name:'声明与资源事实',look:'从实际运行的P/D实例读取容量、并行切分、精度、KV管理配置及版本；同一模型不同池可能不同。声明合格范围须有双侧可证明容量和同范围服务验收。'},
+      {name:'终态与请求所有权',look:'区别HTTP成功、正确输出、明确拒绝和断流；隔离环境合成标记只用于确认自己的请求与状态匹配。已经持有资源或存在在途操作的请求不得走未入场的无资源路径。'},
+      {name:'变更和恢复证据',look:'记录隔离、回滚、双侧状态终止与回收完成/超时/失败分类。Ready、资源数恢复及无checksum告警各自都不能代替正确性和隔离完整性。'},
+    ],
+    branches:[
+      {condition:'P或D实际可服务容量小于声明，或缺少一侧证据',next:'拒绝当前发布门禁，调整经授权的声明或资源配置并在隔离环境走完整验收；不要从HTTP成功推定容量已满足。'},
+      {condition:'出现请求状态归属、完整终态或资源结算异常',next:'依既有流程隔离受影响候选，保留必要且受保护的证据，回滚或修正后先独立验证正常路径与安全拒绝/回收，再恢复流量。'},
+    ],
+    links:[
+      {stage:'原理',title:'P/D 分离的状态交接与可接管条件',href:'/handbooks/pd-handoff/',task:'读原教学路径并区分数据齐套、控制消息、身份与接管；教学不证明真实部署。'},
+      {stage:'公开案例',title:'Cloudflare 运维复盘：真实容量与请求隔离',href:'/radar/cloudflare-pd-production-admission-isolation-gates/#report-evidence',task:'按厂商事件范围区分配置、退役安全修复和恢复验证；仅防御性研读，不复现事故。'},
+      {stage:'动手验证',title:'本地KV归属教学实验',href:'/labs/kv-identity/',task:'用自有合成场景判断等长状态何时仍不能复用；不触碰真实服务或跨账户数据。'},
+      {stage:'补充反例',title:'SGLang HiCache ACK与实际资源结算',href:'/radar/sglang-hicache-backup-lock-last-decode-oom/#report-mechanism',task:'分开请求结束、确认、可驱逐、实际可分配资源；不以超时或计数变化推断状态安全。'},
+    ],
+    quiz:{context:'纯教学：声明契约需要两侧都通过容量验证；P侧证据不足、D侧已通过，普通HTTP/流式冒烟成功。本地正常路径通过，但安全拒绝与状态身份证据仍缺失。',question:'当前可否将该候选视为通过稳定性门禁？',choices:[
+      {label:'可以，HTTP成功且D侧资源通过就足够。',feedback:'两个阶段的资源、真实终态与所有权是独立约束，HTTP成功不足以补齐另一侧。'},
+      {label:'不能。冻结声明和版本，补齐双侧资源、正常/安全拒绝、状态身份与结算证据再独立评审。',feedback:'正确。这是运行态部署验收，不是重跑一套通用效果评测，也不能先放量再等待证据。'},
+      {label:'只要资源计数回到了基线，就可以忽略其他证据。',feedback:'资源数不能证明每次状态归属、输出语义与异步完成，必须保留对应终态和所有权。'},
+    ],correct:1},
+    boundary:'协调披露的历史公开事件不是用户公司事故、当前新漏洞或外部服务测试指引；本路径仅使用公开案例与授权隔离合成数据的防御性验收。任何线上变更、隔离和恢复须沿既有审批。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
