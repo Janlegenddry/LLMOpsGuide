@@ -74,7 +74,7 @@ export const fieldPaths: FieldPath[] = [
     links:[
       {stage:'原理',title:'分页与 Radix 前缀',href:'/labs/harnessworld/paged-radix/',task:'理解分页分配和前缀复用是两个机制，避免以命中长度推断所有权。'},
       {stage:'公开案例',title:'Mooncake DCP 条带归属调查',href:'/radar/vllm-ascend-mooncake-dcp-rank-identity/#report-evidence',task:'分别核对逻辑身份和物理坐标；开放 PR 不表示正式版本已修复。'},
-      {stage:'动手验证',title:'KV Cache 12 项机制',href:'/labs/harnessworld/kv-twelve/',task:'对比共享/未共享前缀，观察缓存读写与释放为何是不同状态。'},
+      {stage:'动手验证',title:'KV 身份与 Canary 实验',href:'/labs/kv-identity/',task:'对照 TP4/TP8 等长错头、安全 miss 和 Canary 覆盖，亲自验证命中不等于正确。'},
       {stage:'补充反例',title:'SGLang Decode Radix 的复用与释放',href:'/radar/sglang-decode-radix-ownership/#report-experiments',task:'用有意保留零命中的最小样例核对回收责任，不仅比较最终输出。'},
     ],
     quiz:{context:'教学状态：缓存读回成功，两个版本的缓存块数与总字节一致；但 writer 与 reader 的 DCP 逻辑 rank 排列不同，未核对目标条带映射。',question:'对这个复用组合应怎样判断？',choices:[

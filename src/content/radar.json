@@ -4397,6 +4397,10 @@
       {
         "title": "回暖评估：跨主机复用的缓存空间与恢复路径",
         "path": "/radar/sglang-hicache-linker-pd-cross-host/"
+      },
+      {
+        "title": "动手实验：等长错头与 Canary 覆盖盲区",
+        "path": "/labs/kv-identity/"
       }
     ],
     "report": {
@@ -12014,6 +12018,1106 @@
   },
   {
     "schemaVersion": 1,
+    "id": "multinode-inference-rdma-hostnetwork-transport",
+    "kind": "analysis",
+    "title": "多机推理：PP / PD 为什么不等于必须 hostNetwork=true？",
+    "summary": "从进程 rendezvous、Pod 网络命名空间到 NIC 的 RDMA QP 与实际数据路径，区分同机 P2P、跨机 PP activation 和 P/D KV 交接。固定 SGLang v1.0.1、vLLM v0.36.0 及 CNI 文档，拆解官方 hostNetwork 示例的实用理由与限制，提供 12 个 CPU 证据判定反例、逐层诊断与验证矩阵。",
+    "publishedAt": "2026-12-22",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "GPU 通信",
+      "PD 分离",
+      "SGLang",
+      "vLLM",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang RoCE + LWS K8s 部署示例（v1.0.1 正式快照）",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/docs/docs/references/multi_node_deployment/deploy_on_k8s.mdx",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang v1.0.1 正式发布",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang 多机 rendezvous 示例",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/docs/docs/references/multi_node_deployment/multi_node.mdx",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang P/D 与 Mooncake 设备设置",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/docs/docs/advanced_features/pd_disaggregation.mdx",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang PP scheduler 调用点",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/scheduler_pp_mixin.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang PP tensor dict 通信实现",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/distributed/parallel_state.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "vLLM v0.36.0 Parallelism and Scaling",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/docs/serving/parallelism_scaling.md",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "NCCL 2.32.3 环境变量与设备选择",
+        "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "NCCL 2.32.3 P2P 双端通信",
+        "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/p2p.html",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "NCCL 网络排查指南",
+        "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/networking_troubleshooting.html",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "NCCL GPU 排查指南",
+        "url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Kubernetes v1.37 Pod API",
+        "url": "https://v1-37.docs.kubernetes.io/docs/reference/kubernetes-api/core/pod-v1",
+        "review": {
+          "category": "blog",
+          "publisher": "Kubernetes 项目",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Kubernetes hostNetwork DNS 策略",
+        "url": "https://kubernetes.io/docs/concepts/services-networking/dns-pod-service",
+        "review": {
+          "category": "blog",
+          "publisher": "Kubernetes 项目",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "NVIDIA CUDA 13.5 GPUDirect RDMA",
+        "url": "https://docs.nvidia.com/cuda/gpudirect-rdma",
+        "review": {
+          "category": "blog",
+          "publisher": "NVIDIA CUDA 官方文档",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "GPU Operator 25.10 GDRDMA 支持条件",
+        "url": "https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/25.10/gpu-operator-rdma.html",
+        "review": {
+          "category": "blog",
+          "publisher": "NVIDIA GPU Operator 官方文档",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Multus CNI v4.3.2",
+        "url": "https://github.com/k8snetworkplumbingwg/multus-cni/blob/v4.3.2/README.md",
+        "review": {
+          "category": "blog",
+          "publisher": "K8s Network Plumbing Working Group",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SR-IOV device plugin v3.11.0",
+        "url": "https://github.com/k8snetworkplumbingwg/sriov-network-device-plugin/blob/v3.11.0/README.md",
+        "review": {
+          "category": "blog",
+          "publisher": "K8s Network Plumbing Working Group",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SR-IOV CNI v2.10.0",
+        "url": "https://github.com/k8snetworkplumbingwg/sriov-cni/blob/v2.10.0/README.md",
+        "review": {
+          "category": "blog",
+          "publisher": "K8s Network Plumbing Working Group",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "RDMA CNI v1.6.0",
+        "url": "https://github.com/k8snetworkplumbingwg/rdma-cni/blob/v1.6.0/README.md",
+        "review": {
+          "category": "blog",
+          "publisher": "K8s Network Plumbing Working Group",
+          "status": "attributed",
+          "note": "官方项目或厂商公开技术文档已核对；此域不在本站官方来源目录，按显式归属记录，未复现部署。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "SGLang v1.0.1 RoCE + LWS 示例开启 hostNetwork，同时配置其他依赖；多机启动示例还需要可达的 dist-init-addr 与一致的节点 rank。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "SGLang PP tensor dict 将 metadata 与设备 tensor 交给不同 process groups；NCCL socket IP interface 与 IB HCA 选择参数分别存在。",
+        "sourceIndices": [
+          4,
+          5,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "hostNetwork 只选择宿主网络命名空间；具备必要 RDMA 资源和网络命名空间支持的 VF 路径不必共享宿主网络命名空间，具体 GDR 支持仍要独立验证。",
+        "sourceIndices": [
+          11,
+          13,
+          15,
+          16,
+          17,
+          18
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "本文未运行容器、集群、网卡、QP、GPU/NPU、引擎；无实际性能或生产部署结论。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "同机切分 PP 是否一定走跨机网卡？",
+      "Pod IP 能 ping 通，又看到了 mlx5，为何 NCCL 仍可能走 Socket？",
+      "hostNetwork=true 与 GPUDirect RDMA 分别控制哪一层？",
+      "PP 的 activation 和 PD 的 KV 应分别看哪些 transport 证据？"
+    ],
+    "related": [
+      {
+        "title": "SGLang v1.0.1 P/D 设备选择边界",
+        "path": "/radar/sglang-v1-0-1-release/"
+      },
+      {
+        "title": "P/D 与 PP 在途 KV 回收",
+        "path": "/radar/sglang-pd-pp-prefill-transfer-release-consensus/"
+      },
+      {
+        "title": "Mooncake RDMA 完成回执",
+        "path": "/radar/mooncake-rdma-sparse-completion/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "教学报告，2026-12-29 核对：SGLang v1.0.1 commit 48602b700b00aab999a28a1925c8012bec4c604a（2026-12-22发布；首来源日期为该文档的正式版本快照日期而非初次发表日期），vLLM v0.36.0，NCCL 2.32.3 当前文档，CUDA 13.5 GPUDirect 文档，K8s v1.37 API，Multus v4.3.2 / SR-IOV device plugin v3.11.0 / SR-IOV CNI v2.10.0 / RDMA CNI v1.6.0。版本是文档核对点而非一套已验证组件组合。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：宿主机网卡与宿主机网络命名空间不是一回事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "RDMA 使用物理 NIC/HCA 收发包；高速网卡通常确实位于宿主机。但 Pod 是否共享宿主 network namespace 与网卡 DMA 能否访问已注册内存是两件事。hostNetwork=true 不是 RDMA 成立的必要条件，也不是充分条件。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "PP 是按模型层划分的执行方式，其通信依赖实际 rank 拓扑和后端。所有 stage 同机可以经 PCIe/NVLink P2P 等路径，跨机才需要互连网络；跨机互连可以用 TCP 或在条件满足时用 RDMA。是否使用 hostNetwork 由部署约束决定。",
+              "title": "直接回答 PP"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0
+              ],
+              "text": "公开 SGLang K8s 示例确实采用 hostNetwork，并搭配特权、DNS、GID、网卡检查；文档列出这一选择的性能考虑与隔离限制。这只能证明该 recipe 的选择，不是 PP 或 RDMA 的数学前提。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "基础：三层概念拆开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同一请求对应的不同平面",
+              "columns": [
+                "平面",
+                "对象",
+                "看什么"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "管理/控制",
+                    "API IP/port、DNS、rendezvous、rank、metadata",
+                    "地址可绑定与可达，进程互认"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "设备分配",
+                    "Pod netns、PF/VF、device plugin、/dev/infiniband",
+                    "设备暴露和权限、网络绑定"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "数据传输",
+                    "RDMA QP、MR、NIC port/GID、PCIe / NVLink",
+                    "选中的 transport、传输回执及正确性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                13,
+                14
+              ],
+              "text": "传统 TCP 的数据路径可能涉及 socket 与内核网络栈；RDMA 的数据面由网卡访问已注册的本地/远程内存，降低每次数据复制的 CPU 介入。CPU 仍负责驱动、控制描述符、MR 注册、QP 建连及同步。GPU Direct RDMA 是在支持的拓扑和驱动条件下让 NIC 直接访问 GPU memory，不等同于把 CPU 从系统中消除。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "所谓 QP 是队列对（发送/接收队列）；MR 是已注册内存区域。以常见 RDMA verbs 为例，设备权限、建立连接、fabric 可达、访问合法远程区域和完成同步缺一不可。特定后端可能使用不同的 CM、控制协议、传输形式。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "图解：管理面与高速数据面怎样分别走",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "三条数据/控制路径：同机 P2P、跨机 PP、跨机 P/D",
+              "caption": "原创逻辑示意，三行是独立情形。不是同一次请求按三行顺序执行，不是实测时序。跨机物理网卡连线不表示必然 GDR。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "r0",
+                  "label": "同节点 GPU A",
+                  "detail": "PP stage0 activation",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "GPU A",
+                  "subtitle": "同机",
+                  "tone": "compute"
+                },
+                {
+                  "id": "p2p",
+                  "label": "物理 GPU 互连",
+                  "detail": "NVLink / PCIe；依拓扑实际选择",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "P2P",
+                  "subtitle": "物理链路",
+                  "tone": "communication"
+                },
+                {
+                  "id": "r1",
+                  "label": "同节点 GPU B",
+                  "detail": "PP stage1 activation",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "GPU B",
+                  "subtitle": "同机",
+                  "tone": "compute"
+                },
+                {
+                  "id": "m0",
+                  "label": "Rank A process",
+                  "detail": "rendezvous 与 metadata",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "Rank A",
+                  "subtitle": "控制",
+                  "tone": "control"
+                },
+                {
+                  "id": "m1",
+                  "label": "IP management",
+                  "detail": "Pod IP / node IP 的 TCP 连通性",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "IP",
+                  "subtitle": "控制面",
+                  "tone": "control"
+                },
+                {
+                  "id": "m2",
+                  "label": "Rank B process",
+                  "detail": "rendezvous 与 metadata",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "Rank B",
+                  "subtitle": "控制",
+                  "tone": "control"
+                },
+                {
+                  "id": "pp0",
+                  "label": "节点 A GPU",
+                  "detail": "PP 中间激活",
+                  "column": 0,
+                  "row": 2,
+                  "shortLabel": "PP0",
+                  "subtitle": "设备数据",
+                  "tone": "compute"
+                },
+                {
+                  "id": "ppnet",
+                  "label": "两端 NIC + fabric",
+                  "detail": "TCP 或 RDMA；后者可能 GDR",
+                  "column": 1,
+                  "row": 2,
+                  "shortLabel": "NIC path",
+                  "subtitle": "实际 transport",
+                  "tone": "communication"
+                },
+                {
+                  "id": "pp1",
+                  "label": "节点 B GPU",
+                  "detail": "PP 后续层接收激活",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "PP1",
+                  "subtitle": "设备数据",
+                  "tone": "compute"
+                },
+                {
+                  "id": "p",
+                  "label": "P worker",
+                  "detail": "Prefill 已生成 KV 块",
+                  "column": 0,
+                  "row": 3,
+                  "shortLabel": "Prefill",
+                  "subtitle": "KV",
+                  "tone": "kv"
+                },
+                {
+                  "id": "pdnet",
+                  "label": "独立 KV transfer engine",
+                  "detail": "Mooncake / NIXL 等；可能选不同 NIC",
+                  "column": 1,
+                  "row": 3,
+                  "shortLabel": "KV transfer",
+                  "subtitle": "backend",
+                  "tone": "communication"
+                },
+                {
+                  "id": "d",
+                  "label": "D worker",
+                  "detail": "恢复 KV 再 decode",
+                  "column": 2,
+                  "row": 3,
+                  "shortLabel": "Decode",
+                  "subtitle": "KV",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "r0",
+                  "to": "p2p",
+                  "label": "实际相邻 stage"
+                },
+                {
+                  "from": "p2p",
+                  "to": "r1",
+                  "label": "设备传输"
+                },
+                {
+                  "from": "m0",
+                  "to": "m1",
+                  "label": "握手/元数据"
+                },
+                {
+                  "from": "m1",
+                  "to": "m2",
+                  "label": "可达"
+                },
+                {
+                  "from": "pp0",
+                  "to": "ppnet",
+                  "label": "中间 tensor"
+                },
+                {
+                  "from": "ppnet",
+                  "to": "pp1",
+                  "label": "设备传输"
+                },
+                {
+                  "from": "p",
+                  "to": "pdnet",
+                  "label": "KV 交接"
+                },
+                {
+                  "from": "pdnet",
+                  "to": "d",
+                  "label": "接收"
+                }
+              ]
+            },
+            {
+              "type": "diagram",
+              "title": "Pod 双网络：物理网卡来自宿主机，netns 可以不是宿主机",
+              "caption": "示意仅适用于支持的 SR-IOV + RDMA CNI 链路，GPU direct 仍需验证。设备插件分配资源、CNI 配网与 RDMA namespace，而不是把应用置于 hostNetwork。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "pod",
+                  "label": "Pod：独立 netns",
+                  "detail": "hostNetwork=false",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "Pod",
+                  "subtitle": "独立 netns",
+                  "tone": "neutral"
+                },
+                {
+                  "id": "eth",
+                  "label": "eth0",
+                  "detail": "默认 CNI；API/控制流",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "eth0",
+                  "subtitle": "管理",
+                  "tone": "control"
+                },
+                {
+                  "id": "cm",
+                  "label": "对端管理地址",
+                  "detail": "控制通信",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "IP peer",
+                  "subtitle": "rendezvous",
+                  "tone": "control"
+                },
+                {
+                  "id": "gpu",
+                  "label": "GPU memory",
+                  "detail": "已注册 / 同步完成",
+                  "column": 0,
+                  "row": 1,
+                  "shortLabel": "GPU",
+                  "subtitle": "数据",
+                  "tone": "compute"
+                },
+                {
+                  "id": "vf",
+                  "label": "net1 / RDMA VF",
+                  "detail": "分配设备并配置网卡",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "VF",
+                  "subtitle": "RDMA path",
+                  "tone": "kv"
+                },
+                {
+                  "id": "pf",
+                  "label": "NIC PF / 物理端口",
+                  "detail": "VF 共享物理 NIC 资源",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "NIC",
+                  "subtitle": "硬件",
+                  "tone": "communication"
+                },
+                {
+                  "id": "remote",
+                  "label": "对端 NIC + memory",
+                  "detail": "远端 MR 权限与连接",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "peer",
+                  "subtitle": "数据",
+                  "tone": "compute"
+                },
+                {
+                  "id": "plugin",
+                  "label": "Device plugin",
+                  "detail": "分配 PCI device / RDMA device resources",
+                  "column": 0,
+                  "row": 2,
+                  "shortLabel": "device",
+                  "subtitle": "资源",
+                  "tone": "control"
+                },
+                {
+                  "id": "sriov",
+                  "label": "Multus + SR-IOV CNI",
+                  "detail": "NAD 选网络；VF 配到 Pod",
+                  "column": 1,
+                  "row": 2,
+                  "shortLabel": "CNI",
+                  "subtitle": "网络",
+                  "tone": "control"
+                },
+                {
+                  "id": "rdmacni",
+                  "label": "RDMA CNI",
+                  "detail": "隔离关联 RDMA interface",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "RDMA CNI",
+                  "subtitle": "命名空间",
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "pod",
+                  "to": "eth",
+                  "label": "默认网络"
+                },
+                {
+                  "from": "eth",
+                  "to": "cm",
+                  "label": "控制 TCP"
+                },
+                {
+                  "from": "gpu",
+                  "to": "vf",
+                  "label": "候选 GDR"
+                },
+                {
+                  "from": "vf",
+                  "to": "pf",
+                  "label": "设备关联"
+                },
+                {
+                  "from": "pf",
+                  "to": "remote",
+                  "label": "fabric"
+                },
+                {
+                  "from": "plugin",
+                  "to": "sriov",
+                  "label": "PCI ID"
+                },
+                {
+                  "from": "sriov",
+                  "to": "vf",
+                  "label": "配网"
+                },
+                {
+                  "from": "rdmacni",
+                  "to": "vf",
+                  "label": "netns"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4,
+                5
+              ],
+              "text": "SGLang 的 PP 调用通过 pp_group.send_tensor_dict，把 metadata 先通过对象消息发送，CPU tensor 进入 metadata group，device tensor 则进入 device group；通信路径不等同于 Mooncake 的 P/D 传输。具体 device backends/拓扑需读运行态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3
+              ],
+              "text": "P/D 是服务阶段分离：Prefill 到 Decode 的 KV transfer，SGLang 文档列出 Mooncake、NIXL 后端及特定场景 TCP/EFA。PP stage 间传中间激活，而不是默认把每层 KV 都跨 PP 传给下个 stage；P/D 内部也可再使用 TP/PP。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "公开证据与参数选择：不要混用三类配置",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "参数/机制",
+              "columns": [
+                "参数或机制",
+                "来源",
+                "作用范围",
+                "不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "--dist-init-addr / --nnodes / --node-rank",
+                    "SGLang v1.0.1",
+                    "启动时可达且各 rank 一致",
+                    "RDMA transport 已选"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "NCCL_SOCKET_IFNAME",
+                    "NCCL 2.32.3",
+                    "IP interface 选择（socket及相应控制路径）；不是 HCA 选择",
+                    "GDR 或 RDMA data path"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "NCCL_IB_HCA",
+                    "NCCL 2.32.3",
+                    "IB/RoCE RDMA HCA 与 port 过滤",
+                    "实际路径一定被使用"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "--disaggregation-ib-device",
+                    "SGLang v1.0.1",
+                    "Mooncake P/D 共享列表或每 GPU 映射",
+                    "NCCL 的 PP 路径自动换卡"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "hostNetwork / dnsPolicy",
+                    "Kubernetes v1.37",
+                    "使用 host netns；集群 DNS 需匹配策略",
+                    "RDMA char device 或 GPU BAR 可用"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "isRdma + NAD/CNI",
+                    "SR-IOV device plugin + Multus + SR-IOV CNI + RDMA CNI",
+                    "设备和 VF 网卡分配/配置；可做 netns 隔离",
+                    "VF 一定支持 GDR / 所有网络策略"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    15,
+                    16,
+                    17,
+                    18
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6
+              ],
+              "text": "vLLM v0.36.0 文档举两台各 8 卡的 TP8+PP2 建议，并给出同机不均匀分层的 PP 用法；也明确用 NCCL 日志区分 NET/IB/GDRDMA 与 NET/Socket。日志文字和 plugin 可能随版本不同，路径需按 rank/边逐一核对。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "为什么实际部署经常选择 hostNetwork=true？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "原因通常是降低运行环境差异：节点 IP 与 rendezvous 直达、减少 overlay/地址转换/端口映射因素、网卡名与 GID/路由较稳定、已有设备暴露方式与部署模板一致。hostNetwork 的实际优势应通过网络策略、性能和故障对照验证，不应把它当全局优化公式。"
+            },
+            {
+              "type": "table",
+              "caption": "两个可选方案",
+              "columns": [
+                "方案",
+                "优势",
+                "需要补齐的条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "hostNetwork=true",
+                    "地址与宿主同命名空间，模板更直接",
+                    "端口冲突、网络隔离、DNS、device permissions；物理网卡仍须 RDMA可用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "hostNetwork=false + SR-IOV/RDMA",
+                    "默认 eth0 与高带宽 VF 分工，可按设计隔离",
+                    "设备插件、VF 数量、内核/驱动、RDMA netns、IPAM、VLAN/GID、GPU PCIe 拓扑、网络策略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "普通 Pod TCP",
+                    "管理面部署灵活；无 RDMA 时也可运行支持 TCP 的 backend",
+                    "性能/资源预算、数据路径及跨节点路由需实测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "不要因为模板把 privileged/hostIPC/hostNetwork 一起打开，就认为它们是同一开关或都是 RDMA 的必需条件。设备/安全最佳实践取决于实际驱动、locked memory、安全策略、/dev/shm 和版本。部署指南采用特权模式并注明安全不足，该选择不应照搬。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                13,
+                14,
+                18
+              ],
+              "text": "NVIDIA GDR 需要 NIC、GPU、driver、kernel、DMA-BUF 或兼容 peer-memory 路径，以及 PCIe 拓扑支持。SR-IOV VF 支持普通 RDMA 不代表支持 GPU buffer 的 MR 注册；也不意味着所有虚拟化硬件或 NPU 平台行为相同。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "诊断：从控制连接查到真实 data path",
+          "blocks": [
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "下列命令只展示如何观察本地已有资源，本文未执行。命令是否存在和输出字段依系统而定。不要由本文直接修改节点 GID、IOMMU、网络策略或安全上下文。",
+              "title": "仅供隔离实验环境的只读采集示例"
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "# 在已授权的 Linux 实验容器中，只读查看\nip -br addr\nip route\nls -l /dev/infiniband\nrdma link show\nibv_devices\nibv_devinfo\nnvidia-smi topo -m\n# 如工具存在，可将 rdma link 与 ibdev2netdev 的 port/netdev 对照\n# 避免打印完整 env；只读取需要的非敏感变量\nprintf \"%s\\n\" \"$NCCL_SOCKET_IFNAME\" \"$NCCL_IB_HCA\"",
+              "language": "bash"
+            },
+            {
+              "type": "table",
+              "caption": "分层证据闭环",
+              "columns": [
+                "检查",
+                "验证",
+                "失败的意义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "控制/启动",
+                    "明确 rank 与绑定/公布的地址；实际双端可达、DNS正确",
+                    "rendezvous 出错不是数据面故障结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "设备",
+                    "对照两端 netdev/HCA/port/GID/VLAN，权限、驱动、locked memory",
+                    "存在设备不等于可建 QP / 注册 MR"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "RDMA fabric",
+                    "授权隔离实验做双端 host-buffer RDMA 读/写，收回执并验证 payload",
+                    "独立二端链路不通优先排网络与资源"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "GPU buffer",
+                    "同测试用 GPU buffer 且确认实际 GPUDirect，记录 GPU/NIC PCIe 位置",
+                    "host-buffer RDMA 成功不意味着 GDR"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实 PP/PD",
+                    "分别记录 runtime backend / rank / NIC、NCCL 与 KV engine log，完成输出、数据校验",
+                    "一个 backend 成功不能替代另一个"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务层",
+                    "固定模型版本、切分、并发、tokens、cache mix；比较 p95 TTFT/TPOT和完成 goodput",
+                    "性能差异需结合 transport 路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "看 NCCL 的具体边与实际 transport，而不仅是启动日志包含 IB；不同通道可选不同路径。PD transfer engine 的选择与 NCCL 网卡变量各自独立。详细 TRACE 日志可能带来负载和敏感内容，短时受控验证后恢复原配置。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "动手：12 个纯 CPU 网络证据断言",
+          "blocks": [
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "python3 network-path.py；以互相独立的布尔条件和已知 transport 作为人工输入，抽象判定所需证据。脚本不发包、不查网卡、不进行 NCCL 或任何 verbs 操作，不模拟真实 fallback policy。",
+              "title": "独立运行范围"
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "\"\"\"CPU teaching logic; consumes synthetic observations, not real hardware.\nNo probes run. python3 network-path.py\"\"\"\nfrom dataclasses import dataclass\n@dataclass\nclass Case:\n    host_network: bool\n    peer_rendezvous: bool\n    cross_node: bool\n    hca_visible: bool=False\n    hca_pair_works: bool=False\n    transport: str=\"unknown\"\n    gpu_direct_confirmed: bool=False\n    p2p_confirmed: bool=False\n    data_operation_ok: bool=False\n\ndef classify(c):\n    # A generalized evidence gate, not actual backend fallback policy.\n    if not c.peer_rendezvous:\n        return \"control-path-failed\"\n    if not c.cross_node:\n        return \"local-p2p\" if c.p2p_confirmed and c.data_operation_ok else \"local-unverified\"\n    if not c.data_operation_ok:\n        return \"data-path-unverified\"\n    if c.transport==\"socket\":\n        return \"TCP\"\n    if c.transport==\"rdma\":\n        if not (c.hca_visible and c.hca_pair_works):\n            return \"RDMA-evidence-incomplete\"\n        if c.gpu_direct_confirmed:\n            return \"verified-GDR\"\n        return \"RDMA-GDR-unverified\"\n    return \"unknown-transport\"\n\ndef main():\n    tests=0\n    def ck(case,expected):\n        nonlocal tests\n        assert classify(case)==expected,(case,classify(case))\n        tests+=1\n    # host networking is neither necessary nor sufficient\n    ck(Case(True,True,True,transport=\"socket\",data_operation_ok=True),\"TCP\")\n    ck(Case(False,True,True,True,True,\"rdma\",True,data_operation_ok=True),\"verified-GDR\")\n    ck(Case(True,True,True,True,True,\"rdma\",True,data_operation_ok=True),\"verified-GDR\")\n    ck(Case(True,True,True,True,True,\"socket\",data_operation_ok=True),\"TCP\")\n    ck(Case(False,True,True,True,True,\"rdma\",False,data_operation_ok=True),\"RDMA-GDR-unverified\")\n    ck(Case(True,False,True,True,True,\"rdma\",True),\"control-path-failed\")\n    ck(Case(False,False,True,True,True,\"rdma\",True),\"control-path-failed\")\n    ck(Case(False,True,True,True,False,\"rdma\",True,data_operation_ok=True),\"RDMA-evidence-incomplete\")\n    ck(Case(True,True,True,True,True,\"rdma\",True,data_operation_ok=False),\"data-path-unverified\")\n    ck(Case(True,True,True,False,False,\"unknown\",data_operation_ok=True),\"unknown-transport\")\n    ck(Case(False,True,False,p2p_confirmed=True,data_operation_ok=True),\"local-p2p\")\n    ck(Case(True,True,False,p2p_confirmed=False,data_operation_ok=True),\"local-unverified\")\n    print(f\"{tests} CPU teaching assertions passed\")\nif __name__==\"__main__\":main()",
+              "language": "python"
+            },
+            {
+              "type": "table",
+              "caption": "控制与数据路径反例",
+              "columns": [
+                "场景",
+                "教学分类"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "hostNetwork=true；TCP 可达，实际 transport socket",
+                    "TCP；不是已证 RDMA"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "hostNetwork=false；VF/HCA 可见，双端 probe pass，GPU direct 及真实操作验证",
+                    "verified-GDR；理论可满足，无实际硬件结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "hostNetwork=true；HCA可见且probe pass，实际 transport socket",
+                    "TCP；存在和使用两回事"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "独立 Pod；RDMA已证但 GPU direct未知",
+                    "RDMA-GDR-unverified"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "hostNetwork设置任意，peer rendezvous失败",
+                    "control-path-failed"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同机 PP 与设备 P2P 证据成立",
+                    "local-p2p，而非跨机 RDMA"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把网络改造当一组匹配对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "非生产对照方案（尚未执行）",
+              "columns": [
+                "条件",
+                "配对方式",
+                "通过证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "TCP 基线",
+                    "同模型同拓扑同 workload，明确 socket",
+                    "输出成功与实际路径一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Host network RDMA",
+                    "相同模型与硬件，固定 rank；验证 host-buffer/GPU-buffer",
+                    "可达、data integrity、真实 GDR debug 及服务 SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "独立 netns RDMA",
+                    "同规格 VF/port，PF 的共享负载一致；确认 driver/namespace",
+                    "rendezvous 与 PP/PD 各自 transport 达成，输出完整"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "负控 A",
+                    "有 hostNetwork，但无 RDMA 资源或仅选 socket",
+                    "监控拒绝认定 RDMA"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "负控 B",
+                    "已见设备、但 QP / MR / GPU direct 没有证据",
+                    "按未验证处理，不能按 GDR 发布"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回滚",
+                    "还原已有网络隔离与启动契约，先保容量",
+                    "路径、性能、输出回读"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对照时控制 NUMA、PCIe 拓扑、NIC port 与两端其他负载。例如两种方案用不同的 NIC/Fabric，单纯性能差异不能归因于 hostNetwork。只有固定其余因素再改变 network namespace 才能提出该因素的对照结论。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "适用边界：硬件与运行态仍需实测",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "上述版本只用于读文档，并非已确认可混装的 release matrix。本文未建立 RDMA QP、未运行 SGLang/vLLM、未测 GPU/NPU 或实际 Kubernetes。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立 netns 的 RoCE/IB 是否可用、GPUDirect 与 VF 兼容、backend 默认选择与 fallback，都须按部署的 kernel/driver/plugin 版本与实际设备证明。对 Ascend/HCCL 或其他 accelerator，不套用 CUDA GDR 细节。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最终判断问题应从“hostNetwork 必须开吗”换成“谁绑定哪个 IP、谁访问哪个 HCA、谁传什么、真实走了哪个 transport、端到端输出能否验收”。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-kv-canary-observation-boundaries",
     "kind": "analysis",
     "title": "SGLang KV Canary：如何发现 HTTP 200 背后的 KV 静默错误？",
@@ -12206,6 +13310,10 @@
       {
         "title": "版本基线：v1.0.1 发布与实际运行配置验收",
         "path": "/radar/sglang-v1-0-1-release/"
+      },
+      {
+        "title": "动手实验：等长错头与 Canary 覆盖盲区",
+        "path": "/labs/kv-identity/"
       }
     ],
     "report": {
@@ -13719,6 +14827,10 @@
       {
         "title": "正确性检查：v1.0.1 KV Canary 的覆盖与活性",
         "path": "/radar/sglang-kv-canary-observation-boundaries/"
+      },
+      {
+        "title": "多机 PP/P-D 实际通信路径：RDMA 与 hostNetwork 的边界",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
       }
     ],
     "report": {
@@ -27704,7 +28816,12 @@
       "全部状态成功后，哪个 stage 仍持有 room？",
       "归还页、网关输出和完整任务达标是否能分开观察？"
     ],
-    "related": [],
+    "related": [
+      {
+        "title": "多机 PP/P-D 实际通信路径：RDMA 与 hostNetwork 的边界",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
+      }
+    ],
     "report": {
       "version": 1,
       "scope": "据 2026-11-24 SGLang 主线合入、PR 描述、CI 和 v0.5.23 标签静态核对。作者的 Prefill-only 跑分、旧修订准确率和本报告拟议实验不混算。",
@@ -73353,6 +74470,10 @@
       {
         "title": "Mooncake 异步元数据与握手故障边界",
         "path": "/radar/mooncake-rdma-failure-containment/"
+      },
+      {
+        "title": "多机 PP/P-D 实际通信路径：RDMA 与 hostNetwork 的边界",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
       }
     ],
     "report": {
@@ -85063,6 +86184,10 @@
       {
         "title": "线上推理挂起排查",
         "path": "/inference/sglang-hang-diagnosis/"
+      },
+      {
+        "title": "多机 PP/P-D 实际通信路径：RDMA 与 hostNetwork 的边界",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
       }
     ],
     "report": {
