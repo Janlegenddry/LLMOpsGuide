@@ -340,6 +340,33 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "教学只约束本例Chat兼容文本/JSON任务；实际Responses、工具、拒绝、限长、取消、多个choice等各有契约。固定SGLang PR不能证明所有入口、模型或生产版本已修复。"
   },
+
+  {
+    id:'version-fence',short:'变更后串版本',symptom:'权重或 LoRA 更新后，同样请求输出却不一致',question:'旧流、新流、缓存和实际计算使用的是哪个版本世代？',
+    first:'先保存一条异常请求的请求 ID、实际模型/adapter 世代、各 Rank 的有效版本、路由目标与客户端完整终态；不要仅以服务名、路径、HTTP 200 或 Ready 判断切换完成。',
+    evidence:[
+      {name:'生成与控制操作',look:'reload/add/remove/control 请求是否独立，何时通知完成；在途流开始/结束与每次生成读取到的adapter世代、调度ID能否对齐。'},
+      {name:'权重与缓存身份',look:'权重/adapter immutable revision、实际加载摘要，持久缓存命名及运行时布局；同名路径、相同尺寸或prefix命中不证明同一世代。'},
+      {name:'恢复/对照',look:'独立新旧请求、无缓存冷算，与缓存命中路径及原流完整终态逐一比较；记录失败数、合格goodput、回暖、旧资源结算及回滚可用性。'},
+    ],
+    branches:[
+      {condition:'不同世代混入同一在途请求或旧缓存',next:'按现有变更门禁隔离未证实世代、冻结候选证据；分别验旧流终止、新请求实际版本、缓存隔离，不拿命中率掩盖错误。'},
+      {condition:'仅有主干修复或Ready，无目标发行及请求级证明',next:'先核对实际镜像、固定源码与完整变更契约，使用离线和批准的灰度负控验证；未经验证不能认定修复已生效。'},
+    ],
+    links:[
+      {stage:'原理',title:'同路径重启换权重：持久KV身份与Linker分裂',href:'/radar/sglang-hicache-checkpoint-restart-identity/#report-mechanism',task:'列出controller、direct-linker和session各自的缓存身份或世代入口。'},
+      {stage:'公开案例',title:'vLLM LoRA热更：主干修复并不等于发行',href:'/radar/vllm-lora-generation-reload-version-fence/#report-evidence',task:'比较正式v0.36.0与候选的生成入口和显式add_lora约束，记录作者真实反例与尚未覆盖的边界。'},
+      {stage:'动手验证',title:'KV身份实验：同长度不等于同状态',href:'/labs/kv-identity/',task:'用逻辑head错配负控理解“身份等于长度”的错误；这是布局教学，不是adapter实际热更实验。'},
+      {stage:'补充反例',title:'Dynamo 滚动升级：新路由不等于容量恢复',href:'/radar/dynamo-pd-rollout-route-and-capacity-gates/#report-acceptance',task:'将请求完整交付、旧实例退出、候选容量及回滚逐项核对，不能只看健康状态。'},
+    ],
+    quiz:{context:'教学现象：同一adapter名称从版本A切到B，新Worker Ready。一个切换前发出的流仍在生成，另一个新请求命中持久缓存。未取得实际世代和缓存证据。',question:'现在最有把握的结论与下一步是？',choices:[
+      {label:'Ready就证明旧流和新流都只能使用B。',feedback:'Ready没有证明在途流的权重世代，也未证明缓存命名隔离。'},
+      {label:'分别核对旧流世代、实际新请求世代及冷算/缓存身份，再走既有门禁。',feedback:'正确。只有请求级证据才能判定混用、完整终态与回滚条件；不要事后拼接不同请求的日志。'},
+      {label:'同一adapter名称说明缓存仍可安全复用。',feedback:'名称、路径和逻辑token相同并不证明权重未变或实际状态相容。'},
+    ],correct:1},
+    boundary:'此路径用于隔离证据和验收设计。LoRA作者A100案例、HiCache作者单910B小模型及公开候选并不证明其它引擎或实际线上版本存在同一缺陷；任何生产变更/止损仍经既有批准路径。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
