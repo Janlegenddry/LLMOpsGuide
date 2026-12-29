@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fieldPaths,judgeFieldQuiz} from '../src/lib/field-guide.ts';
 import {readFileSync} from 'node:fs';
 test('problem-driven pathways reference distinct existing evidence and specific reading tasks',()=>{
-  assert.deepEqual(fieldPaths.map(p=>p.id),['ttft','pd-handoff','kv-identity','rsi-gate','ready-first-request','503-endpoint-ejection','stream-final-contract','version-fence','startup-fault-domain','running-kv-reclaim','shutdown-host-reclaim']);
+  assert.deepEqual(fieldPaths.map(p=>p.id),['ttft','pd-handoff','kv-identity','rsi-gate','ready-first-request','503-endpoint-ejection','stream-final-contract','version-fence','startup-fault-domain','running-kv-reclaim','shutdown-host-reclaim','agent-replay-fidelity']);
   const radar=JSON.parse(readFileSync(new URL('../src/content/radar.json',import.meta.url),'utf8'));
   const ids=new Map(radar.map(r=>[r.id,r]));
   for(const p of fieldPaths){

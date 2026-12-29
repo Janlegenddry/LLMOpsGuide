@@ -58953,6 +58953,832 @@
   },
   {
     "schemaVersion": 1,
+    "id": "agent-trace-replay-workload-fidelity-llmd",
+    "kind": "analysis",
+    "title": "真实 Agent 负载回放：为什么保留跨会话共享 Prefix，才能发现容量与路由问题？",
+    "summary": "补录IBM/Red Hat 11月19日研究：目标模型trace仅达公共trace约半最优并发、60%每卡吞吐，跨session共享工具定义暴露路由偏置。固定Inference Perf v0.7.1依赖图、失败传播、工具替换与marker；11组实际函数CPU反例，回放不等于模型质量。",
+    "publishedAt": "2026-11-19",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "vLLM",
+      "SGLang",
+      "服务调度",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "IBM/Red Hat 论文固定v1：§4/7/8",
+        "url": "https://arxiv.org/html/2611.25905v1",
+        "review": {
+          "category": "community",
+          "publisher": "IBM Research / Red Hat AI 研究作者",
+          "status": "attributed",
+          "note": "公开论文作者结果；本站未独立复测原始部署。"
+        },
+        "publishedAt": "2026-11-19",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "论文摘要及发布记录",
+        "url": "https://arxiv.org/abs/2611.25905",
+        "review": {
+          "category": "community",
+          "publisher": "IBM Research / Red Hat AI 研究作者",
+          "status": "attributed",
+          "note": "公开论文作者结果；本站未独立复测原始部署。"
+        },
+        "publishedAt": "2026-11-19",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Inference Perf v0.7.1正式发布与指标口径",
+        "url": "https://github.com/kubernetes-sigs/inference-perf/releases/tag/v0.7.1",
+        "review": {
+          "category": "community",
+          "publisher": "Kubernetes SIG Inference Perf 官方开源项目",
+          "status": "attributed",
+          "note": "固定发布/tag及公开源码；本站未完整部署。"
+        },
+        "publishedAt": "2026-11-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定v0.7.1 OTel Trace Replay文档",
+        "url": "https://github.com/kubernetes-sigs/inference-perf/blob/v0.7.1/docs/otel_trace_replay.md",
+        "review": {
+          "category": "community",
+          "publisher": "Kubernetes SIG Inference Perf 官方开源项目",
+          "status": "attributed",
+          "note": "固定发布/tag及公开源码；本站未完整部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定图构造：get_causal_dep、find_predecessors_by_text_matching · 实际 L807–894 / L1219–1300",
+        "url": "https://github.com/kubernetes-sigs/inference-perf/blob/fb31686a48d79682f761a4620101b961c5052874/inference_perf/datagen/replay/otel_trace_to_replay_graph.py",
+        "review": {
+          "category": "community",
+          "publisher": "Kubernetes SIG Inference Perf 官方开源项目",
+          "status": "attributed",
+          "note": "固定发布/tag及公开源码；本站未完整部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定session运行时：等待、替换、失败、marker · Tracker L252–346 / Registry L349–440 / _fail_and_notify L561–597",
+        "url": "https://github.com/kubernetes-sigs/inference-perf/blob/fb31686a48d79682f761a4620101b961c5052874/inference_perf/datagen/replay/replay_graph_session_datagen.py",
+        "review": {
+          "category": "community",
+          "publisher": "Kubernetes SIG Inference Perf 官方开源项目",
+          "status": "attributed",
+          "note": "固定发布/tag及公开源码；本站未完整部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定HTTP 200异常体识别：in_band_error · 实际 L66–77",
+        "url": "https://github.com/kubernetes-sigs/inference-perf/blob/fb31686a48d79682f761a4620101b961c5052874/inference_perf/apis/response_errors.py#L66-L77",
+        "review": {
+          "category": "community",
+          "publisher": "Kubernetes SIG Inference Perf 官方开源项目",
+          "status": "attributed",
+          "note": "固定发布/tag及公开源码；本站未完整部署。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "公开研究对应llm-d文章：trace格式区别",
+        "url": "https://llm-d.ai/blog/from-agent-traces-to-replay",
+        "review": {
+          "category": "community",
+          "publisher": "IBM Research / Red Hat AI 研究作者",
+          "status": "attributed",
+          "note": "公开论文作者结果；本站未独立复测原始部署。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "目标模型Agent trace与公共trace在四MoE H100/H200部署的容量、跨session prefix与路由表现不同；作者未公开最终配置。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定v0.7.1实际图构造支持因果和时间fallback；session等待全部前驱，失败可标整session，工具记录替换与unique marker会改变回放语义。",
+        "sourceIndices": [
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "v0.7.1新HTTP 200错误体和reasoning指标规则需重新核对，OTel session支持Chat/Anthropic而非自动支持所有native API。",
+        "sourceIndices": [
+          2,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "公开数据没有用户H20/910性能、模型真实质量或生产可用性验证；论文具体软件版本与后续发行不可混写。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "同样输入输出长度为什么仍可能漏掉路由偏置？",
+      "一个前驱失败后没有发出的request如何进入会话SLO分母？",
+      "强制工具和重复session会怎样改变回放证据？"
+    ],
+    "related": [
+      {
+        "title": "Herschel：保住生产触发依赖",
+        "path": "/radar/herschel-production-inference-rsi-evidence-loop/"
+      },
+      {
+        "title": "请求级SLO与goodput",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "Dynamo真实流量调优与放量边界",
+        "path": "/radar/dynamo-v170-live-retune-replay-gates/"
+      },
+      {
+        "title": "vLLM-Router Agent程序调度",
+        "path": "/radar/vllm-router-agent-program-scheduling/"
+      },
+      {
+        "title": "llm-d P/D饱和信号",
+        "path": "/radar/llm-d-router-kv-transfer-queue-saturation/"
+      },
+      {
+        "title": "AIPerf自动搜索的证据边界",
+        "path": "/radar/aiperf-adaptive-search-rsi-evidence-boundary/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29补录IBM Research/Red Hat AI arXiv:2611.25905v1 (11/19)；另固定Inference Perf v0.7.1 fb31686a48d79682f761a4620101b961c5052874 (11/28)文档及选定实际函数。作者80任务、8×H200 coverage和四MoE部署证据与本站11组CPU测试分开；没有真实工具、GPU/NPU、API重放或生产数据。 根另独立核对官方tag commit及上述固定raw完整文件82,959B、116,997B、3,277B和实际行范围，未运行真实HTTP。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：回放真实Agent负载时，不能只回放token长度",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "IBM Research/Red Hat AI 2026年11月19日公开论文（本次旧文补录）对四款MoE的llm-d部署发现：同样的模型服务器用目标模型捕获的Agent trace做容量实验，最优并发约为公共trace的半数，每GPU吞吐约为60%。真正的原因不能仅用请求长度解释：工具定义与system prompt在多个独立会话之间共用，且工具结果、上下文增长和并行依赖改变调度。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这不是‘回放比分支真实执行更正确’，而是‘把线上相关负载形态变成可重复实验’。请求级SLO、会话终态、真实任务质量应分别验收；禁止模型回放错误被后续替换、会话取消或不同版本metric定义掩盖。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：回放的三个单位是请求、会话、依赖图",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文将live agent任务跑分、完整内容采集、依赖感知回放、合成场景和上线后分布对比串成一条验证链。普通独立请求回放复现到达率/长度；多轮会话保留历史；图回放再加入分支、汇合和等待。公开Exgentic语料作者报告10,056 sessions（241,674 LLM calls），不是目标生产请求原文。完整trace需事先取得授权、避免将用户数据/真实工具凭据带到公共站点。"
+            },
+            {
+              "type": "diagram",
+              "title": "同一工作负载，两个Agent分支跨时间再汇合",
+              "caption": "教学DAG，不是原论文trace或真实时序。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "根请求 A",
+                  "detail": "完整消息+工具目录",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "请求 B",
+                  "detail": "依赖A，记录工具结果",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "请求 C",
+                  "detail": "依赖A，可与B并行",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "请求 D",
+                  "detail": "等B和C，再等待gap",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "B失败",
+                  "detail": "唤醒等待者，标session失败",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "skip",
+                  "label": "D不发HTTP",
+                  "detail": "失败/取消独立计数",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "ok",
+                  "label": "正常终态",
+                  "detail": "live任务质量另测",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "A输出"
+                },
+                {
+                  "from": "a",
+                  "to": "c",
+                  "label": "A输出"
+                },
+                {
+                  "from": "b",
+                  "to": "d",
+                  "label": "结果/等待"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "结果/等待"
+                },
+                {
+                  "from": "b",
+                  "to": "f",
+                  "label": "失败"
+                },
+                {
+                  "from": "f",
+                  "to": "skip",
+                  "label": "传播"
+                },
+                {
+                  "from": "d",
+                  "to": "ok",
+                  "label": "双方成功"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "固定Inference Perf v0.7.1是11月28日发行（commit fb31686），晚于11月19日论文。本文用论文数据解释产业流程，用该发行代码核验具体当前实现，不能将后来新增选项当成论文实验参数。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：构造可重复的负载图，而不是重演全部真实动作",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "实际find_predecessors_by_text_matching先基于助手消息匹配寻找因果候选，匹配接口可识别工具调用ID与多part形式；在未重叠前驱中加时间fallback；后续build_graph处理消息段和冗余边。重要边界：get_causal_dep对包含整个旧输出的子串也建边（allow_partial_match=True），仅完全相等记录进exact substitution cache。文档的简写不能理解成完整依赖已验证；时间和内容匹配仍是推断，不是业务因果标注。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                5
+              ],
+              "text": "等待逻辑使用session内同worker的EventOutputRegistry：成功登记真正输出并唤醒，失败只登记失败信号，不造空串。wait_for_predecessors_and_substitute等待全部前驱，有限超时后失效；再执行wait_ms及消息替换。_fail_and_notify标整session失败并记录首因、通知主进程；同session尚未进入请求的独立分支也可被preflight跳过，已发出的并行请求不一定被撤销。取消事件计数是首次失败时的公式估计，不是所有HTTP真正取消的确认。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3,
+                5
+              ],
+              "text": "output-aware替换live assistant消息、保持记录工具结果，按函数名/顺序消费live tool_call_id；未匹配时可能保留dangling ID。force_recorded模式若唯一工具已在目录，会强制该工具；多工具或未匹配要求tool call；文字结束turn可禁结构化工具调用。use_recorded可在live arguments JSON语法坏时换记录assistant消息，原始结果保留，计数按前驱去重；默认none不修；记录也坏则失败。即便JSON可解析，schema/参数语义仍可能错。回放不真正执行外部工具，因此不得拿任务质量作纯replay结果。"
+            },
+            {
+              "type": "diagram",
+              "title": "同长度的两个独立session，不同的跨会话前缀",
+              "caption": "合成token序列/标记，不是实际tokenizer、KV hit或具体路由算法；工具模板顺序影响真实公共前缀。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "共享：tools/system",
+                  "detail": "相同公共前缀",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "ra",
+                  "label": "Session A",
+                  "detail": "公共前缀+私有任务A",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "rb",
+                  "label": "Session B",
+                  "detail": "公共前缀+私有任务B",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "hot",
+                  "label": "部分副本缓存热",
+                  "detail": "负载估算若失真，可能偏置",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "mark",
+                  "label": "隔离对照",
+                  "detail": "unique消息前插marker",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "xa",
+                  "label": "A′ / B′",
+                  "detail": "系统文本的共享形态改变",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cold",
+                  "label": "另一负载条件",
+                  "detail": "不能替代真实共享场景",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "slo",
+                  "label": "验收三账",
+                  "detail": "缓存、请求、会话",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "ra",
+                  "label": "共享"
+                },
+                {
+                  "from": "p",
+                  "to": "rb",
+                  "label": "共享"
+                },
+                {
+                  "from": "ra",
+                  "to": "hot",
+                  "label": "可能命中"
+                },
+                {
+                  "from": "rb",
+                  "to": "hot",
+                  "label": "可能命中"
+                },
+                {
+                  "from": "mark",
+                  "to": "xa",
+                  "label": "改变"
+                },
+                {
+                  "from": "xa",
+                  "to": "cold",
+                  "label": "隔离对照"
+                },
+                {
+                  "from": "hot",
+                  "to": "slo",
+                  "label": "查偏置"
+                },
+                {
+                  "from": "cold",
+                  "to": "slo",
+                  "label": "匹配比较"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3,
+                5
+              ],
+              "text": "固定v0.7.1对重复session无需手动开启inject_random_session_id，也会给unique消息插入随机标识；普通session默认不插。实际CPU调用确认根unique system/user都可被改写。因此‘扩大样本’可能改变跨会话公共前缀。独立tool definitions与chat template的序列化顺序还可能保留一些共享段，不能声称所有KV一律miss。测真实共享system/tool时，保留原会话语料与隔离对照两组并检查实际渲染后的token公共前缀，而不是默认复制语料等于真实高并发。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：80组任务与四款部署的实验口径不可混",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "论文Table 1：每组40任务，各自session总token比值 replay/live重跑÷原记录；P95非延迟",
+              "columns": [
+                "模型任务",
+                "输入/输出/峰值上下文P95",
+                "解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "GLM-5.3 HWE-Bench",
+                    "replay 1.12/1.28/1.14；重跑4.98/3.84/1.85",
+                    "live重跑为自然波动参考，不是劣质系统；输入比上尾不是所有样本误差"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DeepSeek-V4.1-Flash-1017 CyberGym",
+                    "replay 1.18/2.04/1.30；重跑3.97/4.52/1.76",
+                    "输出仍可能翻倍；不能宣称逐token完全相同"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "两组各一条trace重复50次",
+                    "token加权TPOT CV 5.2%/10.7%；工具标签工作流一致率86.8%/99.3%",
+                    "与真实任务质量、全部80任务重播不同"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Table 2的TPOT为单次replay中所有请求decode时间总和÷所有(output−1)总和，非平均请求TPOT。比较指标分母和版本时须独立保存。论文中默认强制工具选择/记录工具结果本来就约束行为，所以replay更稳定不等价天然泛化。"
+            },
+            {
+              "type": "table",
+              "caption": "论文§7/§8独立实验，平台边界",
+              "columns": [
+                "测量对象",
+                "作者实际观察",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "四款MoE H100/H200 llm-d",
+                    "GLM-5.3、Nemotron3 Ultra、DS-V4.1-Flash-1017、Kimi-K3；目标模型trace约0.5×最优并发、0.6×每GPU吞吐",
+                    "初始WEKA/H100与Moontrace/H200，目标模型捕获后另测，非同模型-配置固定的提速实验；最终配置非公开"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Router相同公共前缀",
+                    "Terminal-Bench2.1共享约17K-token工具定义，后接26K–27K字符相似system；部分replica过载其余近空闲",
+                    "改token producer为真实tokenization缓解，作者未给配对吞吐或具体权重；WEKA session-local hash无法触发相同跨session prefix"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "上线后GLM-5.3 4天约2.2M请求",
+                    "WEKA输入/输出KS 0.223/0.212；同目标模型HWE-Bench 0.135/0.044，其他三类也更接近",
+                    "KS越小越近，但只长度边际分布，不能证明session依赖或任务质量等价"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "代码覆盖8×H200，vLLM0.31.0",
+                    "24 runs五类请求驱动Python语句并集9778，其中437只在单一family到达；live331、WEKA54、Exgentic27、smoke20、synthetic5",
+                    "API/采样设置不同也影响unique；编译kernel未覆盖，覆盖≠正确；额外专门合成cache restore新增124语句"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：可复现性与真实性形成两条独立轴",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "为什么公共trace还要用：它适合初始容量扫描及公平比较同一序列，但不保证目标模型实际Agent长度/工具轨迹和系统上下文共享。真实目标模型trace能保留这些结构，仍需要受控合成负控补未覆盖状态，例如GPU KV不足且隔足够久重新访问、迫使CPU→GPU cache restore；论文前24 runs都未走该恢复分支，专门合成才触发。不能以长时间压同一种流量替代丰富负控。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2,
+                5,
+                6
+              ],
+              "text": "v0.7.1新增SGLang native /generate API支持、严格检查外层200内error body、reasoning token纳入TTFT/TPOT/ITL及独立first-answer-token指标。OTel SessionGenerator本身get_supported_apis仍是Chat和Anthropic Messages，不可把全工具native支持说成OTel可用。实际in_band_error只识别truthy顶层error，Chat replay的空体判断还允许usage或reasoning；这不等价有效final answer/正确工具schema。因此升级压测器时固定版本和指标定义，旧版数据不能直接和新版兑算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "失败会改变后续可发请求数：一次HTTP失败可能标session失败，使尚未发出的多个请求消失；峰值吞吐下降有时来自请求变少，不是目标系统实际更慢。反过来，只统计实际发出的成功请求会高估整个会话成功率。stage主动截止、故障中断、过滤无效文件、未调度、取消、记录替换应分账，而不是从分母消失。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "落地：用负载证据包连接推理RSI和生产稳定性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "推荐从既有运维职责切入：同版本疑似路由偏置、长上下文后短请求超时、工具流失败，首先选择经过授权的目标模型trace或等价合成请求。最小证据包固定模型/权重/tokenizer/chat template、引擎镜像、网关协议、采样、实测prefix结构、请求起止及父子关系；脱敏需保持相等关系和长度分布，不输出真实公司或用户数据。若不能捕获原文，就明确采用合成或哈希，记录不可重建的行为。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "做对照时保留：同一公共前缀跨多session vs 隔离每个session；相同请求长度却不同工具分支；另测自然工具调用/真实任务质量。模型版本/配置改变后公开trace只作为参考，与目标trace及独立held-out流量共同复验。以已有准出流程保障质量，本岗位可补交付后真实路径、完整会话、失败扩散、容量/延迟边界及可复现证据，不复制通用评测。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "将回放工件纳入推理RSI候选-验证记录：明确问题发生在哪个负载族、根因假设、同一输入复现、候选修复和被拒绝的反例、冷/热态和版本身份；上线灰度需owner批准与真实SLO停止线。避免拿回放重复性直接宣称一次生产稳定性改善。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU验证：实际v0.7.1选定函数的11组通过",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站从固定v0.7.1 raw提取实际find_predecessors_by_text_matching、get_causal_dep、EventOutputRegistry、WorkerSessionTracker以及session wait/substitution等函数，使用纯Python模拟消息、队列和事件；不是完整安装包、HTTP回放、GPU或实际tokenizer。为避免web行标与真实GitHub行数不一致，仅给固定commit与函数名。本组11个通过的输出覆盖以下场景。"
+            },
+            {
+              "type": "table",
+              "caption": "CPU真实函数最小反例",
+              "columns": [
+                "输入/场景",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A/B时间重叠，C引用A/B",
+                    "图中双父；实际registry两信号都到才放行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "局部文本匹配或只有时间关系",
+                    "边可成立但不进exact替换cache；无文本的D走temporal"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "前驱失败/缺失超时",
+                    "不写phantom output；同session未发的独立事件也skip，其他session不受影响；首因通知一次"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "live tool调用次序改变",
+                    "同名映射live IDs；仍使用REC_READ/REC_LIST记录结果，未执行真实工具"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "live malformed，记录正常",
+                    "启用use_recorded替换；两个消费者只统计同前驱一次；raw仍坏；记录也坏则记录失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "default none；JSON标量42",
+                    "原坏输出保留；42通过语法检查，证明schema门不等同JSON解析"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "original session与duplicate root unique",
+                    "原公共system保留，duplicate给system/user文本加marker；真实tokenizer与tool模板未执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "HTTP200 body顶层error为非空对象 / 正常content出现error文字",
+                    "实际in_band_error只识别前者，error=None也不命中；不是完整业务终态验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：按负载形状、会话结果与SLO共同判定",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "可执行受控实验矩阵（未运行真实服务）",
+              "columns": [
+                "场景",
+                "通过/拒绝判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同模型同版本目标trace A/B",
+                    "固定trace revision、routing/worker数、arrival/session/concurrent和tokenizer；区分输入、输出、峰值上下文及共享前缀分布"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "共享prefix与隔离负控",
+                    "实际token化公共前缀长度、各worker实际请求/运行token/KV命中、尾延迟；仅高hit不是成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "工具链：自然/强制/替换",
+                    "记录工具名/ID/args语义，强制及fallback计数单独；真实agent外部工具结果和任务成功另测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "前驱失败、超时、截断、非200及200-error",
+                    "未发和在途分开；完整session终态、取消数及实际资源回收；不把跳过当成功，不能隐瞒缺失request"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "容量及覆盖",
+                    "依相同SLO-qualified请求/session goodput与每卡吞吐，检查多类负载/冷热点；独立真实质量和恢复门"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实平台",
+                    "用户实际SGLang/H20、vLLM-Ascend/910卡/镜像/协议/路由矩阵需授权离线实测；结果不达标或样本不代表实际负载，拒绝推广"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：可复现负载不等于生产准确率和可普遍迁移",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "text": "论文11月19日发布，未宣称新模型/新引擎发行；v0.7.1 11月28日为后来固定软件，原实验实际版本不能直接假定。论文报告H100/H200和目标模型具体部署、未公布最终router/engine配置及修复增益。本站没有运行真实模型、工具、GPU、NPU、路由或生产trace，也没有验证H20/910适用性。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "公开论文已有多负载互补、失败报告和目标trace的证据；完整工作流图推断可能错误，采样保真度因模型/版本/强制工具及等待截断而变，且没有通过实际外部动作来验证质量。它可作为Herschel式优化周期的复现证据输入，不是推理RSI自治优化效果证明。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sgl-router-v0-1-0",
     "kind": "release",
     "title": "sgl-router 0.1.0：独立发布之后，先验收网关边界，再追求缓存命中",

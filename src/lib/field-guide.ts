@@ -445,6 +445,32 @@ export const fieldPaths: FieldPath[] = [
     boundary:'910B4作者报告是固定设备、软件、配置与单轮对照；#26350/#26389 仍开放，原teardown错误及其它泄漏未解决；任何NPU/driver释放时机、生产关停顺序和容器操作需按现有授权流程验收。',
   },
 
+  {
+    id:'agent-replay-fidelity',short:'Agent负载偏差',symptom:'公开压测SLO通过，真实Agent多轮流量却把少数副本打满',question:'压测保留了真实跨会话共享prefix、依赖和请求形态，还是只模拟了请求长度？',
+    first:'先按授权保留聚合或脱敏的目标模型流量形态：跨会话共享系统/工具prefix、同session后继、输入输出长度、并发与到达间隔、工具调用与取消/终态。真实文本或工具输出需要符合数据治理；无法访问时明确合成负载的盲区。',
+    evidence:[
+      {name:'工作量保真',look:'同一目标模型、版本与采样条件，检查每会话 token总量/峰值、跨会话公共prefix保留、工具依赖及session marker；记录回放与原记录的比值而非仅平均吞吐。'},
+      {name:'路由和副本',look:'按同负载对齐实例分布、真实token成本、prefix命中与排队/尾延迟；控制回放中是否无意隔离共享前缀，避免用不共享负载证明热点路由安全。'},
+      {name:'质量与SLO分开',look:'工具强制、记录输出替换、图依赖与失败传播会改变行为；区分真实live质量验证、回放稳定性/性能及合成负载覆盖。每项均看完整成功终态及合格goodput。'},
+    ],
+    branches:[
+      {condition:'压测请求长度接近，但共享prefix/依赖结构被打散',next:'构造匹配的跨会话公共prefix与依赖负控，比较副本负载和真实token估算；缺真实分布时不要直接外推最优并发。'},
+      {condition:'回放强制工具、复用记录结果或失败传播改变了模型行为',next:'用回放复测负载和服务SLO，用独立live‑run/人工质量集核对真实行为及完整终态；记录版本、替换比例、跳过session与不确定性。'},
+    ],
+    links:[
+      {stage:'原理',title:'Herschel：保留触发依赖的受控实验',href:'/radar/herschel-production-inference-rsi-evidence-loop/#report-mechanism',task:'判断缩小部署后是否仍保留原瓶颈触发条件，而非只比较不同配置的峰值。'},
+      {stage:'公开案例',title:'IBM/Red Hat：目标Agent trace暴露路由偏置',href:'/radar/agent-trace-replay-workload-fidelity-llmd/#report-evidence',task:'分清会话token比值、真实共享prefix、每卡吞吐与作者现场容量测量，勿从输入P95推导延迟或质量。'},
+      {stage:'动手验证',title:'Agent路由与调度对照实验',href:'/labs/agent-routing/',task:'比较prefix亲和与拥塞，并记录请求完成/归还槽，不把教学调度当实际llm-d复现。'},
+      {stage:'补充反例',title:'请求级SLO与goodput门禁',href:'/radar/inference-request-level-slo-goodput-contract/#report-acceptance',task:'保留失败、错误后终态与取消的分母；在实际业务契约下选择匹配基线与受控复测。'},
+    ],
+    quiz:{context:'教学：公共负载按session独立散列大段prefix，实际Agent会话共享约17K token的工具定义。两种压测平均输入长度相同，公开负载各副本均衡，真实形态虽高命中却排队。',question:'哪项结论更可靠？',choices:[
+      {label:'平均token长度同样大，公开压测的最优并发可以直接用于生产。',feedback:'长度不是共享结构和到达依赖；两种负载可能触发不同路由亲和与排队。'},
+      {label:'保留跨session共享prefix、依赖和目标模型形态，对照真实token负载估算与副本SLO；另行验证真实Agent质量。',feedback:'正确。测试应保住实际触发条件，同时区分回放工具强制/记录替换与真实质量。'},
+      {label:'既然某些prefix命中高，所有副本可用性一定提高。',feedback:'高命中仍可能使少数副本过载，合格goodput和尾延迟需独立观测。'},
+    ],correct:1},
+    boundary:'公开作者H100/H200四MoE测量、Inference Perf v0.7.1局部函数证据与本站教学并不是用户H20/昇腾910、网关或生产质量验证；测试使用授权数据并走既有审批。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
