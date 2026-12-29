@@ -67,6 +67,25 @@ for(const [name,records,links] of [
   ['Animations',JSON.parse(readFileSync(join(root,'src/content/animation-references.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/labs/harnessworld/')||r.href.startsWith('/LLMOpsGuide/labs/#xhs-'))],
   ['Infra resources',JSON.parse(readFileSync(join(root,'src/content/infra-sites.json'),'utf8')),catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/infra-sites/#'))],
 ]) assert.equal(links.length,records.length,name+' search coverage mismatch');
+// HTML and API share one exact publication snapshot, including pending
+// record timestamps. Compare every historical day/row rather than counts.
+const daily=JSON.parse(read('api/home-updates.json'));
+let deskStamp=null;
+const actualDaily=[];
+function inspectDaily(node,day=null,row=null){
+ const attrs=Object.fromEntries((node.attrs||[]).map(a=>[a.name,a.value]));
+ if('data-daily-desk' in attrs)deskStamp=attrs['data-build-generated-at'];
+ if('data-panel' in attrs)day=attrs['data-panel'];
+ if('data-update-row' in attrs){row={key:attrs['data-key'],category:attrs['data-category'],change:attrs['data-change'],day};actualDaily.push(row);}
+ if(row&&node.tagName==='time'&&!row.at)row.at=attrs.datetime;
+ if(row&&node.tagName==='a'&&!row.href)row.href=attrs.href;
+ for(const child of node.childNodes||[])inspectDaily(child,day,row);
+}
+inspectDaily(parse(home));
+assert.equal(deskStamp,daily.generatedAt,'Home HTML and public feed were built from different snapshot timestamps');
+const expectedDaily=daily.records.map(r=>({key:r.key,category:r.category,change:r.change,day:r.day,at:r.at,href:r.href.startsWith('/')?'/LLMOpsGuide'+r.href:'/LLMOpsGuide/'+r.href}));
+const compareDaily=(a,b)=>a.day.localeCompare(b.day)||a.key.localeCompare(b.key);
+assert.deepEqual(actualDaily.sort(compareDaily),expectedDaily.sort(compareDaily),'Home HTML daily history differs from API at row level');
 assert.ok(home.includes('Guanzhi Library') && home.includes('id="notes"') && home.includes('id="path"'));
 assert.ok(home.includes('action="/LLMOpsGuide/library/"'));
 const knowledge = JSON.parse(readFileSync(join(root,'src/content/knowledge.json'),'utf8'));

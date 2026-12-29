@@ -1,4 +1,4 @@
-import {getHomeUpdates} from '../../lib/home-updates.mjs';
+import {getBuildHomeUpdates} from '../../lib/home-updates.mjs';
 export function GET(){
- return new Response(JSON.stringify(getHomeUpdates()),{headers:{'Content-Type':'application/json; charset=utf-8'}});
+ return new Response(JSON.stringify(getBuildHomeUpdates()),{headers:{'Content-Type':'application/json; charset=utf-8'}});
 }

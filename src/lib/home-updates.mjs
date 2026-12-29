@@ -1,6 +1,7 @@
 // Public content changes, not crawl timestamps. The Git ledger makes older
 // source dates visible on the day the material actually enters this library.
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {scenes} from './harnessworld-scenes.mjs';
@@ -104,7 +105,8 @@ function labRecords(labs,get){
   return [{key:rowKey('animations','lab-'+r.id),id:'lab-'+r.id,category:'animations',title:r.title,href:'/labs/'+r.id+'/',sourceDate:null,digest}];
  });
 }
-const git=(args,cwd)=>execFileSync('git',args,{cwd,encoding:'utf8',maxBuffer:96*1024*1024,stdio:['ignore','pipe','pipe']}).trim();
+const gitRaw=(args,cwd)=>execFileSync('git',args,{cwd,encoding:'utf8',maxBuffer:96*1024*1024,stdio:['ignore','pipe','pipe']});
+const git=(args,cwd)=>gitRaw(args,cwd).trim();
 const exists=(path,revision,cwd)=>{
  try{return git(['show',revision+':'+path],cwd);}catch{return null;}
 };
@@ -115,18 +117,95 @@ function mediaChange(path){
  if(!match)return null;
  const scene=sceneBySlug.get(match[1]);return scene?rowKey('animations',scene.id):null;
 }
-export function getHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
- const generatedAt=now.toISOString(), today=beijingDay(generatedAt);
- const startDate=new Date(now.getTime()-6*86400000), startDay=beijingDay(startDate);
- const current=new Map();for(const path of listFiles(cwd))for(const r of extract(path,read(path,cwd)))current.set(r.key,r);
+function recentHistory(cwd,startDay){
+ // %P supplies the actual first parent, including the missing parent at a
+ // shallow boundary. Avoid spawning rev-parse once for every commit.
+ return git(['log','--first-parent','--since-as-filter='+startDay+'T00:00:00+08:00','--format=%H|%P|%cI'],cwd).split('\n').filter(Boolean).reverse();
+}
+function pendingChanges(cwd,trackedPaths){
+ return [...new Set([...gitRaw(['diff','HEAD','--name-only','--no-renames','-z','--',...trackedPaths],cwd).split('\0'),...gitRaw(['ls-files','--others','--exclude-standard','-z','--',...trackedPaths],cwd).split('\0')].filter(Boolean))];
+}
+function changedObjects(cwd,parent,sha,trackedPaths){
+ // Raw diff supplies both content-addressed blob IDs and exact path names.
+ // No rename pairing: old/new paths are explicit, including deleted files.
+ const fields=gitRaw(['diff','--raw','--no-abbrev','--no-renames','-z',parent,sha,'--',...trackedPaths],cwd).split('\0');
+ const result=new Map();
+ for(let i=0;i+1<fields.length;i+=2){
+  const meta=fields[i];if(!meta)break;
+  const match=meta.match(/^:[0-7]{6} [0-7]{6} ([0-9a-f]+) ([0-9a-f]+) [A-Z]$/);
+  if(!match||!fields[i+1])throw Error('Unexpected Git change format in public history');
+  result.set(fields[i+1],{before:match[1],after:match[2]});
+ }
+ return result;
+}
+function prepare(cwd,now){
+ const startDay=beijingDay(new Date(now.getTime()-6*86400000));
  const labs=registeredLabs(read(labRegistryPath,cwd));
  const labPaths=new Set([labRegistryPath,...labs.flatMap(r=>[labPage(r.id),labModel(r.id),labController(r.id)])]);
  const trackedPaths=[...paths,...labs.flatMap(r=>[labPage(r.id),labModel(r.id),labController(r.id)])];
+ return {startDay,labs,labPaths,trackedPaths,commits:recentHistory(cwd,startDay),pending:pendingChanges(cwd,trackedPaths)};
+}
+function snapshotKey(cwd,now,prepared){
+ // Scope to the semantic public feed inputs; hash actual pending bytes, not
+ // only Git status or mtime. Head + first-parent sequence also invalidates
+ // after a history deepen while HEAD stays unchanged. No values are exposed.
+ const digest=createHash('sha256');
+ // Include currently read public files even if an ignored/untracked file
+ // were accidentally in the whitepaper directory: identical status alone is
+ // not sufficient to guarantee identical current titles and visibility.
+ const relevant=[...new Set([...listFiles(cwd),labRegistryPath,...prepared.labPaths,...prepared.pending.filter(p=>specFor(p)||prepared.labPaths.has(p)||mediaChange(p))])].sort();
+ digest.update(JSON.stringify([resolve(cwd),beijingDay(now),git(['rev-parse','HEAD'],cwd),prepared.commits,relevant]));
+ for(const path of relevant){
+  digest.update(JSON.stringify(path));
+  let bytes=null;try{bytes=readFileSync(resolve(cwd,path));}catch(e){if(e.code!=='ENOENT')throw e}
+  if(bytes===null)digest.update('missing');
+  else{digest.update('present');digest.update(createHash('sha256').update(bytes).digest());}
+ }
+ return digest.digest('hex');
+}
+export function getHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
+ return computeHomeUpdates(cwd,now,prepare(cwd,now));
+}
+// Static site API and HTML share one coherent publication snapshot. This is
+// never a cross-process/persistent cache and is invalidated by day/history/
+// pending byte identity. The fresh getHomeUpdates API remains uncached.
+let buildMemo=null;
+export function getBuildHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
+ const prepared=prepare(cwd,now),key=snapshotKey(cwd,now,prepared);
+ if(buildMemo?.key===key)return structuredClone(buildMemo.feed);
+ const feed=computeHomeUpdates(cwd,now,prepared);
+ // A concurrent import changing inputs must not silently cache a mixed
+ // snapshot. Fail closed so the next build can use the new inputs.
+ const after=prepare(cwd,now);
+ if(snapshotKey(cwd,now,after)!==key)throw Error('Public feed source changed during build; retry with a stable snapshot');
+ buildMemo={key,feed};
+ return structuredClone(feed);
+}
+function computeHomeUpdates(cwd,now,prepared){
+
+ const generatedAt=now.toISOString(), today=beijingDay(generatedAt);
+ const {startDay,labs,labPaths,trackedPaths,commits,pending}=prepared;
+ const current=new Map(),currentFiles=new Map();
+ for(const path of listFiles(cwd)){const items=extract(path,read(path,cwd));currentFiles.set(path,items);for(const r of items)current.set(r.key,r);}
  for(const r of labRecords(labs,p=>read(p,cwd)))current.set(r.key,r);
  // Do not pretend that an incomplete shallow history establishes coverage.
- const commits=git(['log','--first-parent','--since-as-filter='+startDay+'T00:00:00+08:00','--format=%H|%cI'],cwd).split('\n').filter(Boolean).reverse();
  const rows=new Map();let coverageComplete=true;
- const apply=(changed,before,after,at)=>{
+ // One prior extracted object per changed path: bounded by source files,
+ // not full history size. Adjacent changes share the same before/after blob.
+ const previousByPath=new Map();
+ function fromBlob(path,oid){
+  if(/^0+$/.test(oid))return [];
+  const prior=previousByPath.get(path);if(prior?.oid===oid)return prior.rows;
+  const parsed=extract(path,git(['cat-file','blob',oid],cwd));
+  previousByPath.set(path,{oid,rows:parsed});return parsed;
+ }
+ // Only small lab page/model/registry texts use historical path lookup;
+ // cache previous revision calls within this computation.
+ const labText=new Map();
+ function cachedText(path,revision){
+  const key=revision+'\0'+path;if(!labText.has(key))labText.set(key,exists(path,revision,cwd));return labText.get(key);
+ }
+ const apply=(changed,before,after,at,contentRows=(p,side)=>extract(p,(side==='before'?before:after)(p)))=>{
   // A page, its model, controller and registration may all change in one
   // commit; compare the lab once. Controller/visual-only edits intentionally
   // have no effect unless semanticRevision is advanced in the registry.
@@ -135,22 +214,21 @@ export function getHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
   }
   for(const path of new Set(changed)){
    if(specFor(path)){
-    for(const r of recordChanges(extract(path,before(path)),extract(path,after(path))))if(current.has(r.key))mergeDaily(rows,r,at);
+    for(const r of recordChanges(contentRows(path,'before'),contentRows(path,'after')))if(current.has(r.key))mergeDaily(rows,r,at);
    }else{
     const key=mediaChange(path);if(key&&current.has(key))mergeDaily(rows,{...current.get(key),change:'updated'},at);
    }
   }
  };
  for(const line of commits){
-  const [sha,at]=line.split('|');let parent;
-  try{parent=git(['rev-parse',sha+'^'],cwd);}catch{coverageComplete=false;continue;}
-  const changed=git(['diff','--name-only',parent,sha,'--',...trackedPaths],cwd).split('\n').filter(Boolean);
-  apply(changed,p=>exists(p,parent,cwd),p=>exists(p,sha,cwd),at);
+  const [sha,parents,at]=line.split('|'),parent=parents.split(' ')[0];
+  if(!parent){coverageComplete=false;continue;}
+  const changes=changedObjects(cwd,parent,sha,trackedPaths);
+  apply([...changes.keys()],p=>cachedText(p,parent),p=>cachedText(p,sha),at,(p,side)=>fromBlob(p,changes.get(p)[side]));
  }
  // Dispatch workflows build imported records BEFORE committing them. Include
  // the pending validated changes, instead of losing that day's update.
- const pending=[...git(['diff','HEAD','--name-only','--',...trackedPaths],cwd).split('\n'),...git(['ls-files','--others','--exclude-standard','--',...trackedPaths],cwd).split('\n')].filter(Boolean);
- apply(pending,p=>exists(p,'HEAD',cwd),p=>read(p,cwd),generatedAt);
+ apply(pending,p=>exists(p,'HEAD',cwd),p=>read(p,cwd),generatedAt,(p,side)=>side==='after'?(currentFiles.get(p)||[]):extract(p,exists(p,'HEAD',cwd)));
  const records=[...rows.values()].filter(r=>r.day>=startDay&&r.day<=today&&current.has(r.key)).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)||a.key.localeCompare(b.key)).map(r=>{
   const {digest,...visible}=r;const cur=current.get(r.key);return {...visible,title:cur.title,href:cur.href};
  });

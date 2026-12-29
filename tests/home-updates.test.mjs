@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,utimesSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {beijingDay,recordChanges,mergeDaily,significantDigest,getHomeUpdates,verifyInteractiveLabRegistry} from '../src/lib/home-updates.mjs';
+import {beijingDay,recordChanges,mergeDaily,significantDigest,getHomeUpdates,getBuildHomeUpdates,verifyInteractiveLabRegistry} from '../src/lib/home-updates.mjs';
 test('Beijing date boundary and same-day new plus update are not counted twice',()=>{
  assert.equal(beijingDay('2026-12-27T16:00:00Z'),'2026-12-28');
  assert.equal(beijingDay('2026-12-27T15:59:59Z'),'2026-12-27');
@@ -86,3 +86,35 @@ test('registered labs recover original Beijing publication, coalesce model/page/
 });
 
 test('every standalone repository lab with its teaching model has exactly one valid registry entry',()=>{assert.ok(verifyInteractiveLabRegistry()>0);});
+
+test('build snapshot is coherent, invalidated by pending bytes, commit and Beijing day, and refresh remains uncached',()=>{
+ const cwd=mkdtempSync(join(tmpdir(),'home-memo-'));
+ const git=(args,at)=>execFileSync('git',args,{cwd,stdio:'pipe',env:{...process.env,...(at?{GIT_AUTHOR_DATE:at,GIT_COMMITTER_DATE:at}:{})}});
+ const path=join(cwd,'src/content/radar.json');
+ const put=summary=>writeFileSync(path,JSON.stringify([{id:'r',title:'Report',summary,publishedAt:'2026-12-28',visibility:'public',containsPrivateData:false}]));
+ try{
+  mkdirSync(join(cwd,'src/content/whitepapers'),{recursive:true});git(['init']);git(['config','user.email','fixture@example.org']);git(['config','user.name','fixture']);put('old');git(['add','.']);git(['commit','-m','root'],'2026-12-20T12:00:00+08:00');
+  put('new');git(['add','.']);git(['commit','-m','update'],'2026-12-29T23:00:00+08:00');
+  const now=new Date('2026-12-30T00:01:00+08:00'),later=new Date('2026-12-30T00:02:00+08:00');
+  const first=getBuildHomeUpdates({cwd,now});assert.deepEqual(first,getHomeUpdates({cwd,now}));
+  assert.deepEqual(getBuildHomeUpdates({cwd,now:later}),first);assert.equal(getHomeUpdates({cwd,now:later}).generatedAt,later.toISOString());
+  // Same length and deliberately identical mtime: cache keys depend on bytes.
+  const stamp=new Date('2026-12-30T00:00:00+08:00');put('one');utimesSync(path,stamp,stamp);
+  const second=getBuildHomeUpdates({cwd,now:later});assert.equal(second.records[0].day,'2026-12-30');assert.deepEqual(second,getHomeUpdates({cwd,now:later}));
+  put('two');utimesSync(path,stamp,stamp);const thirdNow=new Date('2026-12-30T00:03:00+08:00'),third=getBuildHomeUpdates({cwd,now:thirdNow});assert.equal(third.generatedAt,thirdNow.toISOString());assert.deepEqual(third,getHomeUpdates({cwd,now:thirdNow}));
+  git(['add','.']);git(['commit','-m','update'],'2026-12-30T00:04:00+08:00');const committedNow=new Date('2026-12-30T00:05:00+08:00');assert.deepEqual(getBuildHomeUpdates({cwd,now:committedNow}),getHomeUpdates({cwd,now:committedNow}));
+  const tomorrow=new Date('2026-12-31T00:01:00+08:00');assert.equal(getBuildHomeUpdates({cwd,now:tomorrow}).today,'2026-12-31');
+ }finally{rmSync(cwd,{recursive:true,force:true})}
+});
+test('shallow coverage and same-HEAD history deepening invalidate the build snapshot',()=>{
+ const root=mkdtempSync(join(tmpdir(),'home-shallow-')),source=join(root,'source'),clone=join(root,'clone');
+ const git=(cwd,args,at)=>execFileSync('git',args,{cwd,stdio:'pipe',env:{...process.env,...(at?{GIT_AUTHOR_DATE:at,GIT_COMMITTER_DATE:at}:{})}});
+ try{
+  mkdirSync(join(source,'src/content/whitepapers'),{recursive:true});git(source,['init']);git(source,['config','user.email','fixture@example.org']);git(source,['config','user.name','fixture']);
+  const file=join(source,'src/content/radar.json');writeFileSync(file,'[]');git(source,['add','.']);git(source,['commit','-m','old'],'2026-12-20T12:00:00+08:00');
+  writeFileSync(file,JSON.stringify([{id:'new',title:'New',publishedAt:'2026-12-27',visibility:'public'}]));git(source,['add','.']);git(source,['commit','-m','new'],'2026-12-29T23:00:00+08:00');
+  git(root,['clone','--depth=1','file://'+source,clone]);mkdirSync(join(clone,'src/content/whitepapers'),{recursive:true});
+  const now=new Date('2026-12-30T00:01:00+08:00'),first=getBuildHomeUpdates({cwd:clone,now});assert.equal(first.coverageComplete,false);assert.equal(first.records.length,0);
+  git(clone,['fetch','--unshallow']);const second=getBuildHomeUpdates({cwd:clone,now});assert.equal(second.coverageComplete,true);assert.equal(second.records.length,1);assert.deepEqual(second,getHomeUpdates({cwd:clone,now}));
+ }finally{rmSync(root,{recursive:true,force:true})}
+});

@@ -3,10 +3,13 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import { withBase } from '../../paths';
 import { sotaKindNames, sotaRecords } from '../../sota';
 import '../../styles/jobs.css';
+import {groupSotaRecords,sotaGroupKey,sotaKinds} from '../../lib/sota-filter';
+const groups=groupSotaRecords(sotaRecords);
+const labels={all:'全部事件','open-weights':'开放权重事件',api:'API 上线',release:'正式发布'};
 const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
 ---
 <BaseLayout title="SOTA 模型实时监测 · Guanzhi Library" description="追踪前沿大模型的正式发布、API 上线和官方权重开放，保留原始来源、许可证和推理部署验证边界。">
-  <div class="library-shell">
+  <div class="library-shell" data-sota-index>
     <header class="library-page-heading jobs-heading">
       <p class="library-eyebrow">GUANZHI LIBRARY / MODEL RELEASES</p>
       <h1>SOTA 模型实时监测</h1>
@@ -14,9 +17,20 @@ const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
       <div class="jobs-overview"><span><strong>{sotaRecords.length}</strong> 条发布记录</span>{latest && <span>最近核验 <time datetime={latest}>{latest}</time></span>}</div>
       <div class="library-heading-links"><a href="#model-releases">查看最新发布 ↓</a><a href={withBase('/api/sota.json')}>公开数据 JSON ↗</a></div>
     </header>
+    <section class="sota-filter-shell" aria-label="筛查模型开放状态" data-sota-filter hidden>
+      <form role="search" class="sota-query"><label for="sota-query">按完整模型名或厂商搜索</label><div><input id="sota-query" name="query" type="search" placeholder="例如 Kimi K3.2 Flash、智谱 Z.ai" autocomplete="off"/><button type="button" data-sota-reset hidden>清除筛选</button></div></form>
+      <div class="sota-kinds" role="group" aria-label="按事件类型筛选">{sotaKinds.map(kind=><button type="button" data-kind={kind} aria-pressed={kind==='all'?'true':'false'}>{labels[kind]} <b data-kind-count>{sotaRecords.filter(r=>kind==='all'||r.kind===kind).length}</b></button>)}</div>
+      <p class="sota-filter-note">只筛选本站已核实事件。开放权重不等于商用许可、适配完成或可独立部署；未收录权重事件不代表厂商未发布。</p>
+      <p class="sota-count" role="status" data-sota-count>全部 {sotaRecords.length} 条事件</p>
+    </section>
     <section class="jobs-results sota-handbook-list" id="model-releases" aria-label="模型发布记录">
-      {sotaRecords.map(record => <article class="job-card sota-handbook-record" id={record.id}>
+      {sotaRecords.map(record => {const group=groups.get(sotaGroupKey(record))!;const weight=group.filter(r=>r.kind==='open-weights');return <article class="job-card sota-handbook-record" id={record.id} data-sota-record data-model={record.model} data-publisher={record.publisher} data-event-kind={record.kind} tabindex="-1">
         <header><div class="job-card__company"><span>{record.publisher}</span><span class="job-priority" data-priority={record.kind === 'open-weights' ? 'strong' : undefined}>{sotaKindNames[record.kind]}</span></div><h2>{record.model}</h2></header>
+        <div class="sota-model-state" data-sota-weight-status={weight.length?'recorded':'unrecorded'}>
+          <strong>{weight.length?'本站已核实权重开放事件':'本站暂无已核实权重事件'}</strong>
+          {weight.length?<span> · {weight.map(r=>r.eventDate).join(' / ')}</span>:<span> · 不代表尚未发布</span>}
+        </div>
+        {group.length>1&&<nav class="sota-event-group" aria-label={'同一模型已收录事件：'+record.model}><small>同模型 · 已收录事件（{group.length}）</small><ul>{group.map(event=><li>{event.id===record.id?<span aria-current="true"><time datetime={event.eventDate}>{event.eventDate}</time> · {sotaKindNames[event.kind]} · {event.publisher}</span>:<a href={'#'+event.id}><time datetime={event.eventDate}>{event.eventDate}</time> · {sotaKindNames[event.kind]} · {event.publisher} ↗</a>}</li>)}</ul></nav>}
         <p class="job-card__summary">{record.summary}</p>
         <div class="handbook-field-question"><span>核验任务</span><strong>{record.kind === "open-weights" ? "权重可下载吗？许可证和部署制品是否明确？" : record.kind === "api" ? "API 真正可用吗？是否已开放独立权重？" : "此次发布开放到什么范围？"}</strong></div>
         <dl class="job-card__facts">
@@ -26,9 +40,22 @@ const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
         </dl>
         <details class="job-assessment" open><summary>核验来源<span aria-hidden="true">＋</span></summary><div class="job-assessment__body"><ul>{record.sources.map(source => <li><a href={source.url}>{source.label} ↗</a></li>)}</ul></div></details>
         <footer><div><span>核验 <time datetime={record.verifiedAt}>{record.verifiedAt}</time></span></div></footer>
-      </article>)}
+      </article>})}
+      <div class="sota-empty" data-sota-empty hidden><p>当前筛选暂无已核实事件。可切换事件类型或修改完整模型名/厂商关键词。</p><button type="button" data-sota-clear>查看全部事件</button></div>
       {!sotaRecords.length && <p class="jobs-note">暂无已核验发布。</p>}
     </section>
     <aside class="jobs-method"><h2>如何收录</h2><p>用开发者或发布方原始链接核验。开放权重须检查权重文件和许可证；API 上线不等于开源。厂商评测不等于独立复测，部署示例不等于生产验证。</p></aside>
   </div>
 </BaseLayout>
+<script>import {mountSotaIndex} from '../../scripts/sota-index';document.querySelectorAll<HTMLElement>('[data-sota-index]').forEach(mountSotaIndex);</script>
+<style>
+.sota-filter-shell{margin:1rem 0 1.2rem;padding:1rem;border:1px solid var(--hub-line);background:var(--color-surface);border-radius:10px;min-width:0}
+.sota-filter-shell[hidden],.sota-empty[hidden],.sota-handbook-list [hidden]{display:none!important}
+.sota-query{display:grid;gap:.35rem}.sota-query label{font-size:.78rem;color:var(--hub-quiet)}.sota-query>div{display:flex;gap:.4rem;min-width:0}.sota-query input{flex:1 1 10rem;width:auto;min-width:0;max-width:38rem;background:var(--hub-light);color:var(--hub-text);border:1px solid var(--hub-line);border-radius:6px;padding:.55rem .7rem;min-height:2.75rem;font:inherit;font-size:.85rem}
+.sota-filter-shell button,.sota-empty button{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:2.75rem;padding:.4rem .65rem;border:1px solid var(--hub-line);background:var(--color-surface);border-radius:6px;color:var(--hub-text);font:inherit;font-size:.77rem;cursor:pointer;white-space:nowrap}
+.sota-filter-shell button[hidden]{display:none}.sota-filter-shell button:hover,.sota-empty button:hover{border-color:var(--hub-brand)}.sota-filter-shell button:focus-visible,.sota-filter-shell input:focus-visible,.sota-empty button:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}.sota-kinds{display:flex;flex-wrap:wrap;gap:.35rem;margin:.6rem 0}.sota-kinds button[aria-pressed=true]{background:var(--hub-brand);color:var(--color-accent-ink);border-color:var(--hub-brand);font-weight:650}.sota-kinds b{font:600 .75rem var(--font-mono)}
+.sota-filter-note,.sota-count{font-size:.75rem;color:var(--hub-quiet);line-height:1.6;margin:.35rem 0}.sota-count{font-weight:650;color:var(--hub-brand)}.sota-empty{grid-column:1/-1;padding:1rem;border:1px dashed var(--hub-line);border-radius:8px;background:var(--hub-light);color:var(--hub-quiet);font-size:.82rem;line-height:1.65}.sota-empty p{margin:.1rem 0 .65rem}
+.sota-model-state{background:var(--hub-light);border-left:3px solid var(--hub-line);padding:.5rem .65rem;margin:.55rem 0;color:var(--hub-quiet);font-size:.74rem;line-height:1.5}.sota-model-state[data-sota-weight-status=recorded]{border-left-color:var(--hub-brand)}.sota-model-state strong{color:var(--hub-text)}
+.sota-event-group{margin:.6rem 0 .5rem;padding:.45rem .6rem;border:1px solid var(--hub-line);border-radius:6px;background:var(--hub-light)}.sota-event-group>small{display:block;color:var(--hub-quiet);font-size:.68rem}.sota-event-group ul{list-style:none;padding:0;margin:.35rem 0 0;display:grid;gap:.2rem}.sota-event-group li{font-size:.72rem;line-height:1.5;overflow-wrap:anywhere}.sota-event-group li span,.sota-event-group li a{display:block;padding:.35rem .4rem;border-radius:4px}.sota-event-group li span[aria-current=true]{background:var(--color-surface);color:var(--hub-text);font-weight:650;border-left:2px solid var(--hub-brand)}.sota-event-group li a{color:var(--hub-brand);text-decoration:none;min-height:2.25rem}.sota-event-group li a:hover{text-decoration:underline}.sota-event-group li a:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}.sota-event-group time{font-family:var(--font-mono)}.sota-handbook-record{scroll-margin-block-start:5rem}.sota-handbook-record:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+@media(max-width:500px){.sota-filter-shell{padding:.7rem}.sota-query input{max-width:none}.sota-kinds button{padding:.4rem .5rem}.sota-event-group li a{min-height:2.75rem}}
+</style>
