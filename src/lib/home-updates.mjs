@@ -15,7 +15,7 @@ export const updateCategories = [
 const specs={
  'sota.json': ['sota',r=>r.model+' · '+({'release':'发布','api':'API 上线','open-weights':'权重开放'}[r.kind]||r.kind),r=>'/sota/#'+r.id,r=>r.eventDate],
  'radar.json':['radar',r=>r.title,r=>'/radar/'+r.id+'/',r=>r.publishedAt],
- 'aihot.json':['aihot',r=>r.title,r=>'/aihot/#'+r.id,r=>r.firstSeen],
+ 'aihot.json':['aihot',r=>r.title,r=>'/aihot/#'+r.id,r=>aihotSourceDate(r)],
  'creators.json':['creators',r=>r.title,r=>'/creators/#'+r.id,r=>r.date],
  'harness.json':['harness',r=>r.title,r=>'/harness/#'+r.id,r=>r.date],
  'jobs.json':['jobs',r=>r.company+' · '+r.title,r=>'/jobs/#'+r.id,r=>r.postedAt],
@@ -35,10 +35,15 @@ function meaningful(value,category){
 // Related reading and topic classification are navigation; edits alone do not announce a technical
 // report revision. A new ID or a changed summary, evidence or report still appears.
 export const significantDigest=(r,category)=>{
- const content=category==='radar'?Object.fromEntries(Object.entries(r).filter(([key])=>key!=='related'&&key!=='topics')):r;
+ const content=category==='radar'?Object.fromEntries(Object.entries(r).filter(([key])=>key!=='related'&&key!=='topics')):category==='aihot'?Object.fromEntries(Object.entries(r).filter(([key])=>key!=='related'&&key!=='sameEvent')):r;
  return JSON.stringify(meaningful(content,category));
 };
 export function beijingDay(iso){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));}
+// Earliest verified original X post day, not the local firstSeen day.
+export function aihotSourceDate(record){
+ const dates=(Array.isArray(record.posts)?record.posts:[]).filter(p=>typeof p.publishedAt==='string'&&Number.isFinite(Date.parse(p.publishedAt))).map(p=>beijingDay(p.publishedAt)).sort();
+ return dates[0]||null;
+}
 const rowKey=(category,id)=>category+':'+id;
 function specFor(path){
  if(path.startsWith('src/content/whitepapers/')&&path.endsWith('.json'))return bookSpec;

@@ -38,7 +38,8 @@ export function validateAIHot(data) {
     }
     const urls=new Set();
     for(const e of r.evidence){const u=publicURL(e.url);assert(text(e.label,120)&&!urls.has(u.href)&&u.hostname!=='aihot.news','invalid evidence');urls.add(u.href);}
-    if(r.related!==undefined) assert(/^\/(?:sota|radar)\/(?:[a-z0-9-]+\/)?(?:#[a-z0-9-]+)?$/.test(r.related),'invalid related page');
+    if(r.related!==undefined) assert(/^(?:\/(?:sota|radar)\/(?:[a-z0-9-]+\/)?(?:#[a-z0-9-]+)?|\/harness\/#[a-z0-9-]+)$/.test(r.related),'invalid related page');
+    if(r.sameEvent!==undefined) assert(r.sameEvent===true&&r.category==='model'&&typeof r.related==='string'&&/^\/sota\/#[a-z0-9-]+$/.test(r.related),'invalid same-event relationship');
   }
   return data;
 }

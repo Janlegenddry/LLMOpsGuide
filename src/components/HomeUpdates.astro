@@ -3,6 +3,8 @@ import {getBuildHomeUpdates,updateCategories,beijingDay} from '../lib/home-updat
 import {withBase} from '../paths';
 import {sotaRecords} from '../sota';
 import {radar} from '../radar';
+import {aihot} from '../aihot';
+import {dailyEventPairs} from '../lib/daily-event-pairs.mjs';
 import labRegistry from '../content/interactive-labs.json';
 import {priorityMetadata,candidatesForDay,chooseDailyPriority} from '../lib/daily-priority.mjs';
 const feed=getBuildHomeUpdates();
@@ -58,6 +60,8 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
   {dates.map(day=>{
     const records=feed.records.filter(r=>r.day===day);
     const candidates=candidatesForDay(records,metadata);
+    const pairs=dailyEventPairs(records,aihot.records);
+    const aliasMap=new Map(pairs.map(pair=>[pair.aliasKey,pair.primaryKey]));
     const selected=day===feed.today?chooseDailyPriority(candidates,records.length):[];
     const byKey=new Map(candidates.map(c=>[c.key,c]));
     return <section class="daily-panel" data-panel={day}>
@@ -68,9 +72,9 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
       </aside>
       <div class="daily-result-nav" data-result-nav hidden><span data-result-summary></span><a href="#daily-filter-controls" data-back-filters>返回筛选 ↑</a></div>
       <ol class="daily-list" id={'daily-all-'+day}>
-        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
+        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
           <div class="daily-row-meta"><time datetime={r.at}>{time(r.at)}</time><span class="daily-badge" data-tone={r.category}>{categoryMap.get(r.category)}</span><span class="daily-change" data-kind={r.change}>{r.change==='updated'?'更新':r.sourceDate&&r.sourceDate<r.day?'补录':'新增'}</span></div>
-          <div class="daily-row-main"><a href={withBase(r.href)}>{r.title} <span aria-hidden="true">↗</span></a>{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':'原始日期'} {r.sourceDate}</small>}</div>
+          <div class="daily-row-main"><a href={withBase(r.href)}>{r.title} <span aria-hidden="true">↗</span></a>{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':r.category==='aihot'?'最早原帖日期':'原始日期'} {r.sourceDate}</small>}{pairs.filter(pair=>pair.primaryKey===r.key).map(pair=>{const alias=records.find(x=>x.key===pair.aliasKey)!;return <small data-related-event={pair.aliasKey} hidden><a href={withBase(alias.href)}>{pair.kind==='aihot'?'亦见 AIHOT 原帖观察':'关联状态同步（'+alias.title+'）'} ↗</a></small>})}</div>
 
         </li>)}
       </ol>
@@ -153,13 +157,21 @@ if(desk){
   let count=0;
   const categoryRows=queryRows.filter(r=>cat==='all'||r.dataset.category===cat);
   reading.render(categoryRows);
-  const matches=new Set(categoryRows);rows.forEach(r=>{r.hidden=!matches.has(r)||!reading.matches(r);if(!r.hidden)count++});
+  const matches=new Set(categoryRows);rows.forEach(r=>{r.hidden=!matches.has(r)||!reading.matches(r);if(!r.hidden)count++;r.querySelectorAll<HTMLElement>('[data-related-event]').forEach(link=>link.hidden=true)});
+  let merged=0;
+  if(cat==='all'&&reading.getFilter()==='all'&&!terms){
+   const byKey=new Map(rows.map(row=>[row.dataset.key,row]));
+   for(const alias of rows){const parent=alias.dataset.aliasOf?byKey.get(alias.dataset.aliasOf):undefined;if(alias.hidden||!parent||parent.hidden)continue;
+    const link=[...parent.querySelectorAll<HTMLElement>('[data-related-event]')].find(el=>el.dataset.relatedEvent===alias.dataset.key);
+    if(link){alias.hidden=true;link.hidden=false;merged++;count--;}
+   }
+  }
   if(panel){
    const priority=panel.querySelector<HTMLElement>('[data-priority-panel]')!,list=priority.querySelector<HTMLOListElement>('[data-priority-list]')!;
    // The shortcuts represent unread candidates from the full day's ledger.
    // Explicit category/read filters are authoritative; do not leak unrelated
    // items or make a manually marked item reappear as a recommendation.
-   const unread=rows.filter(r=>!reading.isAlreadyRead(r));
+   const unread=rows.filter(r=>!r.hidden&&!reading.isAlreadyRead(r));
    const candidates=unread.flatMap((r,index)=>r.dataset.priorityKind?[{key:r.dataset.key!,kind:r.dataset.priorityKind,score:Number(r.dataset.priorityScore),reason:r.dataset.priorityReason!,index}]:[]);
    const picks=cat==='all'&&reading.getFilter()==='all'&&!terms?chooseDailyPriority(candidates,unread.length):[];
    priority.hidden=!picks.length;
@@ -182,7 +194,7 @@ if(desk){
   const status=desk.querySelector('[data-daily-status]')!;
   const prior=status.textContent||'';const coverage=prior.includes('历史深度不足')?'历史深度不足，较早记录可能不完整。':'近 7 天实质收录/修订。';
   const built=day===buildDay?desk.dataset.buildAt!.slice(11):desk.dataset.buildAt;
-  status.textContent=day+' · '+count+' 条'+(cat==='all'&&!reading.isFiltered()&&!terms?'':'（当前筛选）')+' · 构建 '+built+'（北京时间）。'+coverage+'仅核验不计。';
+  status.textContent=day+' · '+count+' 条'+(merged?'（合并显示 '+merged+' 条同事件索引；各栏目仍可单独查看）':cat==='all'&&!reading.isFiltered()&&!terms?'':'（当前筛选）')+' · 构建 '+built+'（北京时间）。'+coverage+'仅核验不计。';
  }
  window.addEventListener('pageshow',event=>{if(event.persisted){
   const currentDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -213,7 +225,7 @@ if(desk){
 .daily-row-meta time{font-family:var(--font-mono)}.daily-badge{border-radius:4px;background:var(--hub-brand-soft);color:var(--hub-brand);padding:.18rem .35rem;font-weight:650}
 .daily-change{padding:.13rem .35rem;border:1px solid var(--hub-line);border-radius:4px;font-weight:650;color:var(--hub-quiet)}
 .daily-change[data-kind=new]{color:var(--hub-brand);border-color:var(--hub-brand)}
-.daily-row-main{display:flex;flex-direction:column;gap:.24rem;min-width:0}.daily-row-main a{font-size:.88rem;font-weight:650;line-height:1.45;text-decoration:none;color:var(--hub-text);overflow-wrap:anywhere}.daily-row-main a:hover{color:var(--hub-brand);text-decoration:underline}.daily-row-main a span{color:var(--hub-brand)}.daily-row-main small{font-size:.68rem;color:var(--hub-quiet)}
+.daily-row-main{display:flex;flex-direction:column;gap:.24rem;min-width:0}.daily-row-main a{font-size:.88rem;font-weight:650;line-height:1.45;text-decoration:none;color:var(--hub-text);overflow-wrap:anywhere}.daily-row-main a:hover{color:var(--hub-brand);text-decoration:underline}.daily-row-main [data-related-event] a{font-size:.73rem;color:var(--hub-brand);text-decoration:underline}.daily-row-main a span{color:var(--hub-brand)}.daily-row-main small{font-size:.68rem;color:var(--hub-quiet)}
 .daily-empty{font-size:.82rem;margin:.8rem 0;padding:1rem;background:var(--hub-light);border:1px dashed var(--hub-line);border-radius:8px;color:var(--hub-quiet)}
 .daily-footer{display:flex;justify-content:space-between;gap:.45rem;flex-wrap:wrap;padding-top:.65rem;border-top:1px solid var(--hub-line);margin-top:.7rem;color:var(--hub-quiet);font-size:.72rem}
 .daily-fallback-label{font-size:.9rem;color:var(--hub-text)}[data-ready=true] .daily-fallback-label{display:none}
