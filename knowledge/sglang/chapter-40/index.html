@@ -14,7 +14,7 @@
 <p>先读全景，再选择请求、缓存、执行、并行、扩展或工程路线。每次都带着一个具体问题进入代码，读到对象、状态变化和失败边界能够闭环为止。</p>
 
 <details>
-<summary>展开源码细节 · 从问题选择路线，不必从头顺读</summary>
+<summary id="handbook-chapter-detail-1">展开源码细节 · 从问题选择路线，不必从头顺读</summary>
 
 <p>从 <span>1 · 项目全景、版本边界与阅读地图</span> 区分语言程序、LLM runtime、图像/视频 runtime、网关与工程工具，再选择下表。图中的箭头只规定教学顺序，不声称这些子系统在一次请求中全部串行执行。</p>
 <div><table>
@@ -60,7 +60,7 @@
 <p>把 rid、请求状态、batch 和结果对象连起来。遇到 IPC、异步等待或不同 worker 时，单独记录所有权与完成条件，不把它们画成同一个同步调用栈。</p>
 
 <details>
-<summary>展开源码细节 · 沿一次请求追对象交接</summary>
+<summary id="handbook-chapter-detail-2">展开源码细节 · 沿一次请求追对象交接</summary>
 
 <p>原生 HTTP generate_request 对 stream 和非 stream 分开处理，但都进入 TokenizerManager.generate_request。后者归一化参数、创建请求状态，等待 pause 条件并持有权重更新读锁，再分词、发送和等待输出。输入校验失败和已经派发后的失败走不同清理策略；因此“前端协程退出”不是“Scheduler 已回收资源”的充分证据。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/entrypoints/http_server.py#L922-L967" target="_blank" rel="noopener noreferrer">generate_request</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/tokenizer_manager.py#L848-L917" target="_blank" rel="noopener noreferrer">TokenizerManager.generate_request</a>。</p>
 <p>进入调度进程后，沿 Req 的等待/运行状态读排序和接纳预算，再进入 ScheduleBatch。get_next_batch_to_run 与 run_batch 是本版本的查证入口，但实际分支受 PD、overlap、投机、PP 和 forward mode 影响；不能把图示基线外推成唯一循环。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/scheduler.py#L3637-L3783" target="_blank" rel="noopener noreferrer">Scheduler.get_next_batch_to_run</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/scheduler.py#L4326-L4629" target="_blank" rel="noopener noreferrer">Scheduler.run_batch</a>，配合 <span>6 · 调度器的数据结构和迭代状态机</span>、<span>7 · 排序、准入预算、优先级与抢占</span>、<span>8 · 分块 Prefill 与 CPU/GPU 交叠</span>。</p>
@@ -75,7 +75,7 @@
 <p>请求行保存逻辑位置到物理槽位的映射；分页分配决定新增哪些槽位。复用尾页、分配新页和 KV 内容已经有效，分别需要自己的条件。</p>
 
 <details>
-<summary>展开源码细节 · 把逻辑位置、物理 slot 和页数分开</summary>
+<summary id="handbook-chapter-detail-3">展开源码细节 · 把逻辑位置、物理 slot 和页数分开</summary>
 
 <p>图中用 page_size=4、prefix_len=5、seq_len=9。假设已有映射 [4,5,6,7,20]，最后物理位置为 20，新空闲页编号为 7。前三个新 token 续写尾页到 21、22、23，最后一个 token 写入新页首位置 28；返回新索引是 [21,22,23,28]，不是逻辑 token 序号 [5,6,7,8]。本轮执行固定源码 alloc_extend_naive 的 CPU 张量分支得到该结果。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/mem_cache/allocator/paged.py#L40-L113" target="_blank" rel="noopener noreferrer">alloc_extend_naive</a>。</p>
 <p>get_num_new_pages 的 extend 分支计算 Σ(ceil(seq/page_size)−ceil(prefix/page_size))，本例 ceil(9/4)−ceil(5/4)=1。decode 分支又用新 seq_len 是否满足 seq_len % page_size == 1 计算新页需求。图里的一个算例不能替代所有 prefix、空 batch、释放或 GPU allocator 路径验证。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/utils/common.py#L4613-L4636" target="_blank" rel="noopener noreferrer">get_num_new_pages</a>。</p>
@@ -90,7 +90,7 @@
 <p>先按本 rank 的层数、槽数、KV heads、K/V 维度和存储元素大小计算。然后把 dummy 页、量化元数据和其他显存对象分别加回来。</p>
 
 <details>
-<summary>展开源码细节 · 用实际形状建立 KV 字节账本</summary>
+<summary id="handbook-chapter-detail-4">展开源码细节 · 用实际形状建立 KV 字节账本</summary>
 
 <p>此例只针对普通未量化 MHA 数据缓冲：use_hnd=False、size=8、page_size=4、head_num=2、head_dim=v_head_dim=4、layer_num=2、每元素 2 bytes。_kv_buffer_shapes 返回 K、V 都为 (size+page_size,head_num,head_dim)=(12,2,4)，每层分别创建 K/V；额外页用于承接 dummy padded-token 写入。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/mem_cache/memory_pool.py#L2274-L2285" target="_blank" rel="noopener noreferrer">MHATokenToKVPool._kv_buffer_shapes</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/mem_cache/memory_pool.py#L2287-L2338" target="_blank" rel="noopener noreferrer">MHATokenToKVPool._create_buffers_normal</a>。</p>
 <p>一般写法为 L×(capacity+page)×Hkv×(Dk+Dv)×bytes_per_element；K/V 维度相同时才简化成前面的 2 倍。本例总数据 2×12×2×8×2=768 B；容量槽部分 512 B、dummy 页部分 256 B。CPU 检查只执行了原始形状方法并核对 dtype 元素大小，没有创建真实 KV 池或测量显存。</p>
@@ -105,7 +105,7 @@
 <p>先核对实际执行的分支，再研究算子。graph、eager、split prefill 和专用 worker 的调用边界不同；同一高层名字可能落到不同实现。</p>
 
 <details>
-<summary>展开源码细节 · 从执行分派下钻到 backend 与 kernel</summary>
+<summary id="handbook-chapter-detail-5">展开源码细节 · 从执行分派下钻到 backend 与 kernel</summary>
 
 <p>初始化路线从模型类、配置、loader、权重映射和量化后处理开始，见 <span>15 · 模型注册、配置、加载与权重映射</span>、<span>17 · 模型架构变体与专用实现目录</span>、<span>20 · 量化方法、权重格式与数值边界</span>。每轮执行再从 ForwardBatch 和 ModelRunner.forward 进入 _forward_raw：前者有 canary、profile span、专家记录和捕获器等上下文，不只是一次 model()。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/model_executor/forward_batch_info.py#L843-L1094" target="_blank" rel="noopener noreferrer">ForwardBatch.init_new</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/model_executor/model_runner.py#L1697-L1793" target="_blank" rel="noopener noreferrer">ModelRunner.forward</a>。</p>
 <p>_raw 先判断 decode graph 的模式与 runner.can_run_graph，满足则 execute 后提前返回。其余路径先准备 live batch 的 DP/MLP padding 等状态，并执行相关延迟 Mamba COW/clear，再按 split prefill、符合条件的 prefill graph、eager 顺序选择。eager 是条件分流的结果，不代表这里捕获任意 graph 异常后自动重试。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/model_executor/model_runner.py#L1843-L1941" target="_blank" rel="noopener noreferrer">ModelRunner._forward_raw</a>。</p>
@@ -121,7 +121,7 @@
 <p>长通信 span 可能包含等待另一个 rank 的时间。保留所有 rank 的上游工作和到达时刻，才能区分负载不均、同步依赖与传输本身。</p>
 
 <details>
-<summary>展开源码细节 · 跨 rank 等待先找最晚到达者</summary>
+<summary id="handbook-chapter-detail-6">展开源码细节 · 跨 rank 等待先找最晚到达者</summary>
 
 <p>图是刻意简化的教学模型：rank 0 在 t=20 准备好，rank 1 在 t=70 准备好，假设两方就绪后还需 20 个时间单位完成通信，结束为 t=90。rank 0 的可见区间为 70，其中等待 50、通信 20；rank 1 只看到最后 20。它说明一种可能的因果关系，不断言真实 NCCL 算法必须等全部数据就绪才开始传输。</p>
 <p>源码首先要核对 initialize_model_parallel 生成的 group/rank，再看 GroupCoordinator.all_reduce 的 backend 选择；TP、attention TP、DP attention、PP、EP、CP/DCP 的参与集合不必相同。collective API 相同也可能走自定义或不同通信实现，不能一律以 NCCL 参数解释。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/distributed/parallel_state.py#L2515-L2932" target="_blank" rel="noopener noreferrer">initialize_model_parallel</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/distributed/parallel_state.py#L655-L765" target="_blank" rel="noopener noreferrer">GroupCoordinator.all_reduce</a>，配合 <span>22 · TP、PP、DP、CP 与集合通信</span>。</p>
@@ -136,7 +136,7 @@
 <p>总 kernel 时间和请求墙钟回答不同问题。只有明确哪些时间互斥、哪些工作位于关键路径上，才能估计一个局部优化的端到端收益。</p>
 
 <details>
-<summary>展开源码细节 · 时间交集、关键路径与局部收益上界</summary>
+<summary id="handbook-chapter-detail-7">展开源码细节 · 时间交集、关键路径与局部收益上界</summary>
 
 <p>构造区间 A=[0,100]、B=[40,120]，长度分别 100 和 80，交集 60，合并墙钟 120。180 是两个区间的累计长度，不是墙钟；若同时再加上包住它们的 CPU span，还会继续重复计数。SchedulerStageMetricsRecorder 的互斥阶段墙钟与 profiler 的嵌套/重叠事件应分开看，见 <span>37 · 指标、Trace、Profiler 与调试工具</span> 与 <span>8 · 分块 Prefill 与 CPU/GPU 交叠</span>。</p>
 <p>在纯串行、互斥份额的简化模型下，比例 p 的部分加速 s 倍，理想整体加速为 1/((1−p)+p/s)。p=0.4、s=2 得到 1.25，而非 2。p 必须属于相同基线的时间份额；不能拿多个重叠 kernel 的总时长除以 E2E，得到大于 1 的“占比”后继续代入。</p>
@@ -151,7 +151,7 @@
 <p>先判断慢在等待、执行、传输还是输出，再选择阅读入口。候选优化应写成能被反证的假设，并给出正确性、尾延迟和成功工作量的验收条件。</p>
 
 <details>
-<summary>展开源码细节 · 从症状选择需要补齐的证据</summary>
+<summary id="handbook-chapter-detail-8">展开源码细节 · 从症状选择需要补齐的证据</summary>
 
 <p>Unified 请求可以按输入处理、等待、首次执行、逐轮生成、输出返回定位；PD 则需要 bootstrap、decode 预分配、transfer queue、数据搬运、进入 decode 等不同边界。一条统一 queue_time 不足以解释全部部署。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/observability/req_time_stats.py#L599-L645" target="_blank" rel="noopener noreferrer">不同部署的调度时刻</a>，参见 <span>25 · PD 分离、PDMux 与状态交接</span>、<span>37 · 指标、Trace、Profiler 与调试工具</span>。</p>
 <div><table>
@@ -213,7 +213,7 @@
 <p>固定版本、模型、设备、输入分布、到达率和缓存状态，再改变一个因素。把失败请求和正确性也放入结果，避免只展示更好看的吞吐。</p>
 
 <details>
-<summary>展开源码细节 · 建立可重复比较的实验合同</summary>
+<summary id="handbook-chapter-detail-9">展开源码细节 · 建立可重复比较的实验合同</summary>
 
 <p>一份实验合同至少包含：代码/镜像与权重身份，GPU/CPU/拓扑，最终 server 配置，输入输出长度与媒体分布，共享前缀、session/adapter 情形，实际到达率与并发上限，seed，预热及冷/热缓存状态，成功与失败定义，测量窗口和延迟 SLO。不能只留下两个启动命令。</p>
 <p>先跑基线，再修改一个能解释机制的因素，使用同一合同重测。保持原始请求结果、日志、server_info 和 profiler 文件；将准备、配置接受、采集完成、文件导出分开核对。完整采样命令模板在 <span>37 · 指标、Trace、Profiler 与调试工具</span>；本轮没有发压、部署或修改服务配置。</p>
@@ -228,7 +228,7 @@
 <p>机制图用于建立关系，源码图谱用于定位原文，配置索引用于追声明。回到调用方和最终配置后，才能判断某个机制是否真的作用于当前请求。</p>
 
 <details>
-<summary>展开源码细节 · 用离线图谱把问题追到定义和验证</summary>
+<summary id="handbook-chapter-detail-10">展开源码细节 · 用离线图谱把问题追到定义和验证</summary>
 
 <p>例如从“预算还剩一点，为什么 PrefillAdder 不继续加人”出发，先打开 <span>7 · 排序、准入预算、优先级与抢占</span>，再用 <span>PrefillAdder 符号检索</span> 定位原定义。阅读返回值时同时检查此前是否已经修改 token/page/state 账本；“停止继续添加”和“这条请求没加入”不是同一个命题。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/schedule_policy.py#L620-L1524" target="_blank" rel="noopener noreferrer">PrefillAdder</a>。</p>
 <p>三个离线入口各司其职：<span>全部文件与符号</span>、<span>模型与配置声明</span>、<span>按图阅读</span>。也可以直接检查 <span>chunked_prefill_size 字段</span>、<span>Qwen3 模型入口</span>、<span>SGLANG_PROFILE_V2 声明</span>。这些查询只证明静态条目存在；继续追 resolver、override、进程发布和实际读取位置。</p>
@@ -236,4 +236,4 @@
 <p>本章的查证记录包括 20 个定义定位、7 个函数体中的指定调用表达式、CPU naive 分配与页数函数、MHA 形状方法，以及合成时间算例。静态调用出现不等于完整可达性；全 40 章可导航不等于每个实现家族已经完成语义审阅。全书仍保留未完成清单，完整源码索引、漂亮图稿和通过局部检查都不能替代那些缺失证据。</p>
 </details>
 
-<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-39/">← 39 测试、基准、CI、发布与部署工程</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：前缀树、KV 页表"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.Y9kCsvk7.js"></script></body></html>
+<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-39/">← 39 测试、基准、CI、发布与部署工程</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" data-symbol-index="/LLMOpsGuide/api/chapter-symbol-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：RadixCache 或前缀树"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.CHFewRXX.js"></script></body></html><script type="module">function e(){let e=``;try{e=decodeURIComponent(location.hash.slice(1))}catch{return}let t=document.getElementById(e);if(!t?.closest(`#chapter-text`))return;let n=!1;for(let e=t.closest(`details`);e;e=e.parentElement?.closest(`details`)||null)e.open||(e.open=!0,n=!0);n&&requestAnimationFrame(()=>t.scrollIntoView({block:`start`}))}e(),window.addEventListener(`hashchange`,e);</script>

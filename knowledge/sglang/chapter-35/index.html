@@ -15,7 +15,7 @@
 <p>Rust HTTP、gRPC bridge、多模态 CPU 扩展和跨实例路由器处于不同边界。先定位入口，才能判断哪些组件被替换、哪些下游保持不变。</p>
 
 <details>
-<summary>展开源码细节 · 四条边界，各自替换什么</summary>
+<summary id="handbook-chapter-detail-1">展开源码细节 · 四条边界，各自替换什么</summary>
 
 <div><table>
 <thead>
@@ -62,7 +62,7 @@
 <p>标量 header、raw token IDs 与 lengths 列一起过边界；Python 按长度恢复每条请求。idle wait 的 stash 与非阻塞 drain 分开设计，出站又有独立背压。</p>
 
 <details>
-<summary>展开源码细节 · 嵌入式 HTTP：列式跨边界，调度器仍在 Python</summary>
+<summary id="handbook-chapter-detail-2">展开源码细节 · 嵌入式 HTTP：列式跨边界，调度器仍在 Python</summary>
 
 <p><code>RustServer.launch()</code> 计算当前 DP leader 的本地端口偏移，加载扩展，启动 server threads，再收窄 scheduler 线程的 CPU affinity。MM threads 使用划出的 server cores，目的是避免预处理占用 scheduler 保留的核心；是否有效仍需运行时 affinity 与负载证据。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_server/server.py#L98-L190" target="_blank" rel="noopener noreferrer">启动与 CPU 分区</a>。</p>
 <p>入站不是把整条 Python 请求 pickle 后塞回 ZMQ。嵌入模式下，两端共享同一进程，用 flume channel 传递：标量字段组成 MessagePack header，<code>input_ids</code> 单独组成 int64 buffer，长度列指出各请求的切片。Python <code>drain()</code> 解码 header、附回 IDs，再交给原有 scheduler。空队列 <code>try_recv</code> 立即返回；idle parking 单独调用 <code>wait_request</code>。这减少了 token 列表的序列化处理，但不意味着全链路零拷贝。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/channel.rs#L1-L153" target="_blank" rel="noopener noreferrer">边界 channel</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_server/server.py#L196-L256" target="_blank" rel="noopener noreferrer">Python drain</a>。</p>
@@ -78,7 +78,7 @@
 <p>wire 槽位、请求终态与服务 readiness 分别有约束。客户端断开时只中止未自然结束的请求；监听已启动并不能证明 warmup 或认证能力就绪。</p>
 
 <details>
-<summary>展开源码细节 · 类型镜像不是无条件 API 等价</summary>
+<summary id="handbook-chapter-detail-3">展开源码细节 · 类型镜像不是无条件 API 等价</summary>
 
 <p>Rust <code>TokenizedGenerateReqInput</code> 镜像 Python <code>msgspec array_like</code> 消息，<strong>字段顺序就是 wire 顺序</strong>。一些尚未暴露的能力用 nil／默认值占位，以保证后面的 PD 字段位于正确槽位；Python 具有默认值的尾部字段可以省略。这要求修改双方 schema 时核对位置与默认值；仅仅同名字段齐全不够。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/io_struct.rs#L1-L145" target="_blank" rel="noopener noreferrer">wire struct 与序列化测试</a>。</p>
 <p>HTTP handler 为已提交请求挂 <code>AbortGuard</code>：自然结束时 disarm，handler 或 SSE stream 被丢弃时，对仍 armed 的 rid 发 abort。多请求 batch 只中止尚未结束的成员。这里的终态所有权解释了为何“客户端不再读”必须反馈到 scheduler，而不只是释放 HTTP 对象。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/guard.rs" target="_blank" rel="noopener noreferrer">断连 guard 与测试</a>。</p>
@@ -92,7 +92,7 @@
 <p>hash 决定哪个 shard 处理请求，完整 rid 决定状态表中的身份。每个请求保留自己的增量 decoder；慢客户端满队列会终止该请求。</p>
 
 <details>
-<summary>展开源码细节 · Detokenizer：分片键不等于请求身份</summary>
+<summary id="handbook-chapter-detail-4">展开源码细节 · Detokenizer：分片键不等于请求身份</summary>
 
 <p>Rid 包含字符串 id 与缓存的 hash，但 Eq / Hash 使用完整 id；hash 只用于分片。from_client 给用户 rid 追加固定宽度的进程随机 base 与计数后缀，内部调度和日志使用这个身份，client_facing 再剥离后缀。两个请求即使落在同一 detokenizer shard，也不会只因为分片 hash 相同而覆盖彼此 sink。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/ids.rs#L31-L115" target="_blank" rel="noopener noreferrer">Rid 身份与客户端视图</a>。</p>
 <p>DetokenizerWorker 是每 shard 一个 CPU 线程，独占 rid→DetokState 本地表；Register 与 Chunk 根据同一个 rid 路由。Dynamo DecodeStream 每请求一份，逐 token 生成增量 text；部分 UTF-8／byte fallback 序列尚未完整时可先返回空 delta。Skip backend 不解码，仍返回 output_ids。当前 new_decoder 用空 prompt context 初始化，skip_special_tokens 取固定默认 true，不能由流式输出成功推导所有 tokenizer 选项都与 Python 等价。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/detokenizer.rs#L1-L155" target="_blank" rel="noopener noreferrer">decoder 与每请求状态</a>。</p>
@@ -107,7 +107,7 @@
 <p>二进制缓存身份由源码和运行环境共同决定。源码树中的 auto、never、force 有不同信任与构建规则；发布 artifact 还要防止读到半写文件。</p>
 
 <details>
-<summary>展开源码细节 · 扩展加载：源码、ABI 与 feature 共同决定缓存身份</summary>
+<summary id="handbook-chapter-detail-5">展开源码细节 · 扩展加载：源码、ABI 与 feature 共同决定缓存身份</summary>
 
 <p><code>load_rust_extension()</code> 有 <code>auto</code>、<code>never</code>、<code>force</code> 三种模式。在源码树里 auto 不直接信任来源不明的包内 artifact，而使用指纹缓存或 Cargo；never 可使用 bundled／cached 模块但不构建；force 在模块已经导入后拒绝重建，要求新进程。缓存 fingerprint 包含源码、features、Python ABI、工具链与相关构建环境。文件锁串行化构建，<code>cargo build --locked</code> 完成后再次核对源码 digest，最后原子写入 artifact。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_extensions/loader.py" target="_blank" rel="noopener noreferrer">加载与构建协议</a>。</p>
 <p>因此“本机存在一个同名 <code>.so</code>”不足以证明其对应当前源码；排查二进制与源码不一致时，应核对加载模式、cache fingerprint、feature 变体与进程启动时间。本书只读源码，未调用这些构建或加载路径。</p>
@@ -122,7 +122,7 @@
 <p>Python batch processor 与 Rust 服务 pipeline 是两套注册表。服务启动先解析受支持 spec，MM buffers 暂存后按 rid 交回 Python。</p>
 
 <details>
-<summary>展开源码细节 · 多模态扩展：批处理注册表与服务 pipeline 注册表不同</summary>
+<summary id="handbook-chapter-detail-6">展开源码细节 · 多模态扩展：批处理注册表与服务 pipeline 注册表不同</summary>
 
 <p><code>sglang-mm</code> 有两类注册：Python-facing <code>ImageProcessorSpec</code> 的默认 registry 注册 Inkling；服务侧 <code>PipelineSpec</code> 当前有 QwenVL variant，由 spec 构造 pure-Rust family processor。目录里存在 DSv4.1 等代码并不等于它已注册为 Rust server 的通用 MM pipeline。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/registry.rs" target="_blank" rel="noopener noreferrer">两类 registry</a>。</p>
 <p>Python 的 <code>RUST_MM_FAMILIES</code> 还匹配处理器类、model_type 和 image processor resize 实现，限定可构造的 spec。Rust server 的 MM 模型若无法得到受支持 pipeline，会报错，当前 launch 不回退 Python processor。编码结果先暂存 Rust result store，再在 drain 阶段由 rid 取出并包装为 tensor。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_server/multimodal.py#L59-L114" target="_blank" rel="noopener noreferrer">Python 家族选择</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_server/server.py#L71-L96" target="_blank" rel="noopener noreferrer">服务端接入</a>。</p>
@@ -136,7 +136,7 @@
 <p>每个 rid 的有界 reply channel 接受一条待排空 chunk，并通过 on_ready 恢复生产。终态、消费者关闭、逐 chunk timeout 都有独立清理语义。</p>
 
 <details>
-<summary>展开源码细节 · gRPC：有界回复通道与显式终态</summary>
+<summary id="handbook-chapter-detail-7">展开源码细节 · gRPC：有界回复通道与显式终态</summary>
 
 <p><code>PyBridge</code> 为每个 active rid 建立有界 mpsc channel，拒绝重复 active rid。Python callback 返回 <code>Ready</code>、<code>Pending</code> 或 <code>Closed</code>：channel 满时可以停放一条 chunk 等待排空，然后触发 on-ready；若生产者在停放的 chunk 尚未排出前又提交下一条，且此次 try_send 仍返回 Full，桥接层终止该流并记录 ChannelFull。这个合同是背压，而不是允许任意丢掉中间 token。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-grpc/src/bridge.rs#L98-L171" target="_blank" rel="noopener noreferrer">通道建立</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-grpc/src/bridge.rs#L556-L644" target="_blank" rel="noopener noreferrer">背压与回调</a>。</p>
 <p>service 对等待下一 chunk 设置 timeout；因此流式路径的超时约束是一次等 chunk 的等待，而不是整个生成总时长。收到 Finished／Error 才按终态处理；channel 提前关闭会检查 terminal error，不能自动当成成功。流被 drop、超时等路径通过 <code>RequestAbortGuard</code> 传播中止。Python ValueError／TypeError 映射 InvalidArgument，其余错误映射 Internal。默认每消息上限为 64 MiB，可通过 <code>SGLANG_TONIC_PAYLOAD</code> 调整。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-grpc/src/server.rs#L110-L278" target="_blank" rel="noopener noreferrer">RPC 超时、错误分类与 guard</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-grpc/src/server.rs#L305-L437" target="_blank" rel="noopener noreferrer">流式 generate</a>。</p>
@@ -150,7 +150,7 @@
 <p>CacheAware 先解析全局缓存候选，未选中才回到有序域；Decode 要求负载快照，并将常规准入和容量 fallback 分成两轮。</p>
 
 <details>
-<summary>展开源码细节 · 实验路由器：候选建议、准入与最终选中分层</summary>
+<summary id="handbook-chapter-detail-8">展开源码细节 · 实验路由器：候选建议、准入与最终选中分层</summary>
 
 <p>discovery 通过有界事件通道把静态地址或 Kubernetes watch 的变化送到 worker registry。policy factory 支持 RoundRobin、Random、PowerOfTwo、LoadBased、SessionAware、CacheAware、Sticky、FusedScore、ScorePolicy。eligibility filter 是额外层；例如 router-local in-flight cap 达到上限就过滤，全集为空时 Hold，不改选一个已超限 worker。Sticky 与 eligibility 的不支持组合在构建时拒绝。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/discovery/mod.rs" target="_blank" rel="noopener noreferrer">discovery</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/policies/factory.rs#L47-L181" target="_blank" rel="noopener noreferrer">policy factory</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/policies/scoring/admission.rs#L1-L105" target="_blank" rel="noopener noreferrer">hard admission</a>。</p>
 <p>Prefill 与 Decode 各有 selection ladder：将缓存候选、session affinity、bucket domain、负载快照、队列门槛和容量条件组织成最终选择。router-local active load 与 worker 上报的 engine load 是不同观测；旧／缺失 engine sample 不等于真实零负载。完整分支应沿 <code>select_prefill_worker</code>／<code>select_decode_peer</code> 和对应 tests 阅读，不能把 policy 的一个分数公式当成整个路由算法。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/policies/selection.rs#L1-L132" target="_blank" rel="noopener noreferrer">选择输入与分层结构</a>。</p>
@@ -166,7 +166,7 @@
 <p>把查询成功无信号、可降级错误和协议拒绝区分开。placement 只是候选线索，还要与注册地址、组件可用性和最终容量判断结合。</p>
 
 <details>
-<summary>展开源码细节 · 缓存信号：位置索引不是 KV 数据传输</summary>
+<summary id="handbook-chapter-detail-9">展开源码细节 · 缓存信号：位置索引不是 KV 数据传输</summary>
 
 <p>本地 radix provider 从请求 token 计算 block hashes，查询每个 worker 持有的连续前缀长度，再按地址归并。它依赖正确的 block size／bigram 规则。独立 <code>sgl-kv-indexer</code> 提供同类 prefix query RPC；客户端默认每查询 deadline 100 ms、同时最多 32 个查询，但这些是本提交默认配置，不是延迟目标或能力测量。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/policies/prefix_provider.rs" target="_blank" rel="noopener noreferrer">本地 provider</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/client.rs#L1-L172" target="_blank" rel="noopener noreferrer">独立查询客户端</a>。</p>
 <div><table>
@@ -212,7 +212,7 @@
 <p>索引要计算可服务的前缀边界，而不只是累计已持有 block 数。FULL 要连续，SWA 看尾部窗口，MAMBA 看候选边界的状态。</p>
 
 <details>
-<summary>展开源码细节 · 索引的组件规则：FULL、SWA 与 MAMBA</summary>
+<summary id="handbook-chapter-detail-10">展开源码细节 · 索引的组件规则：FULL、SWA 与 MAMBA</summary>
 
 <p>WorkerPrefixScanner 用 O(1) 状态逐 block 扫描。legacy 模式保存首个缺口前的长度，但仍扫描后续块；只要任何块出现非零 component mask、又没有 spec，最终返回 0，避免把组件化部分持有误当整块可用。components=0、超出支持版本，或要求 SWA 却配置零窗口的 spec 都进入 Invalid。空 worker address 不参与可路由结果。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/service.rs#L433-L538" target="_blank" rel="noopener noreferrer">worker 输入与 scanner 初始化</a>。</p>
 <p>ComponentAware 规则始终要求 FULL：任一块缺少可服务 FULL 就关闭 active 并冻结此前 best。SWA 要求当前边界块本身带 SWA；若连续链仍抵达序列头，可接受短于窗口的历史，否则要累计连续 swa_run &gt;= swa_window_tokens。SWA 缺口不会永久停止扫描，后续足够窗口可恢复有效边界。要求 MAMBA 时，只检查本边界末块是否带 MAMBA；不要求每个历史块都保存一个 MAMBA 状态。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/service.rs#L539-L620" target="_blank" rel="noopener noreferrer">增量 FULL/SWA/MAMBA 判定</a>。</p>
@@ -227,7 +227,7 @@
 <p>桥接保留事件动作顺序并可重连，但没有缺失事件回放协议。单个 apply 的本地原子性，也不能扩展成跨 RPC 或跨进程一致性。</p>
 
 <details>
-<summary>展开源码细节 · 事件桥接：重连、分段更新与历史缺口</summary>
+<summary id="handbook-chapter-detail-11">展开源码细节 · 事件桥接：重连、分段更新与历史缺口</summary>
 
 <p>Bridge 收 ZMQ 的两帧或三帧格式；sequence frame 必须为 8 字节 big-endian。每个 run_session 只保存 last_seq 来记录不连续日志，随后继续 forward_raw_batch；新 session 重置 last_seq。没有按 sequence 去重或重放、incarnation token 或 liveness heartbeat。重连成功只恢复连接，断开期间的事件仍丢失，索引可能继续带着旧 placement。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/bridge.rs#L316-L372" target="_blank" rel="noopener noreferrer">session 连续性与序号解码</a>。</p>
 <p>supervise 对非永久错误重连：退避从 500 ms 到最多 10 s，连接成功会重置；InvalidArgument、FailedPrecondition 等错误被 classify_rpc 标成永久错误，返回退出。ResourceExhausted 属可重试错误，但当前失败 batch 没有持久队列和 ack 重放。run_bridge_until 在 shutdown ready 时丢弃在途 supervise future；这同样不是对未确认 apply 的交付保证。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/bridge.rs#L125-L143" target="_blank" rel="noopener noreferrer">错误分类</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/bridge.rs#L233-L314" target="_blank" rel="noopener noreferrer">退出与重连 supervisor</a>。</p>
@@ -242,7 +242,7 @@
 <p>HTTP status、transport_ok、SSE error event 与 client_disconnect 是不同维度。负载 guard 要覆盖流的完整生命周期，响应头到达不能提前算完成。</p>
 
 <details>
-<summary>展开源码细节 · 代理错误与业务成功分开统计</summary>
+<summary id="handbook-chapter-detail-12">展开源码细节 · 代理错误与业务成功分开统计</summary>
 
 <p>proxy 将 429／503 视为背压：不因此打开 breaker，half-open probe 也必须得到处理，避免已恢复但繁忙的 worker 永远卡在半开状态。其他 5xx、transport fault 和上游流错误按失败处理；客户端主动断开另行标记。2xx response head 不足以证明 SSE 完成，streaming success 由 pump 的结束状态判断。长期只返回 503 的坏 worker 无法仅凭这个分类被识别，需要额外观测。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/proxy/mod.rs#L35-L85" target="_blank" rel="noopener noreferrer">breaker 分类</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/proxy/mod.rs#L259-L371" target="_blank" rel="noopener noreferrer">流式代理与 guard</a>。</p>
 <p>sampling contract 也发生在 router 层：配置字段逐项判断，缺失值可注入，冲突是否允许由规则决定；即使先发现一处冲突，仍统计其他字段的违反次数，再返回一个客户端错误。不能把它误解成无条件覆盖客户端参数。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/src/server/routes/chat.rs#L1616-L1658" target="_blank" rel="noopener noreferrer">采样规则应用</a>。</p>
@@ -257,7 +257,7 @@
 <p>按 wire、生命周期、路由索引和端到端 parity 分层找验证入口。源码测试断言、局部 fixture 与实际服务结果需要分别记录。</p>
 
 <details>
-<summary>展开源码细节 · 如何验证这些边界</summary>
+<summary id="handbook-chapter-detail-13">展开源码细节 · 如何验证这些边界</summary>
 
 <p>先看各 crate 的局部测试：wire field-order、AbortGuard、gRPC bridge channel、prefix-query 错误分类、selection ladder 和 SSE lifecycle。它们对应不同合同，不应只用一次 chat 请求成功覆盖全部。然后核对 Python／Rust 端到端 parity、MM resize／token-layout parity、断连与慢消费者。此书列出测试入口和源码结论，未宣称已编译这些 crate 或执行 GPU／跨实例测试。</p>
 <p>本轮实际执行四组 Python 检查：原 drain 的坏 header 偏移与 MM 取回、空 batch／limit、source digest 输入集合与 symlink 边界、atomic stage 两版字节替换。没有运行全项目导入或加载 Rust 扩展。环境中 Cargo／rustc 不可用，未安装工具链，因此下列 Rust 用例仅作静态导航，不能记为已执行：channel 的 wait/stash 与满出站阻塞、guard 的 still-armed 集合、detokenizer 的 sink full 和 stop 裁剪、bridge 的状态回调、indexer 有序 mutation 与 scanner 规则。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/channel.rs#L191-L247" target="_blank" rel="noopener noreferrer">boundary channel tests</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/guard.rs#L75-L130" target="_blank" rel="noopener noreferrer">AbortGuard tests</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/detokenizer.rs" target="_blank" rel="noopener noreferrer">detokenizer tests</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/bridge.rs" target="_blank" rel="noopener noreferrer">indexer bridge tests</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/experimental/sgl-router/sgl-kv-indexer/src/service.rs" target="_blank" rel="noopener noreferrer">component scanner tests</a>。</p>
@@ -270,7 +270,7 @@
 <p>先完成请求拆分和媒体预取，再交给Intake处理；这些步骤各自具有失败边界。</p>
 
 <details>
-<summary>展开源码细节 · Rust原生generate的处理边界</summary>
+<summary id="handbook-chapter-detail-14">展开源码细节 · Rust原生generate的处理边界</summary>
 
 <p>generate接收Result&lt;Json&lt;GenerateBody&gt;, JsonRejection&gt;，解析失败统一返回400及字段错误，不能读取stream标志，因此这一路是非流式JSON错误。可解析请求先应用preferred_sampling_params，再into_requests拆列；前者失败返回500，后者沿用Error的状态码。RequestTiming在拆列之后、prefetch_all之前创建；媒体预取任何失败均返回400，在此之前没有submit任何子请求。最后按输入形状选择generate_single或generate_batch。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L208-L270" target="_blank" rel="noopener noreferrer">native API入口</a>。</p>
 <p>submit为每项创建容量为response_buf的Tokio mpsc响应通道，构造Received状态的Request，通过flume send_async等待TM inbox容量。等待会让出异步执行，不是try_send；只有inbox关闭才返回503。Generate沿用已完成唯一化的RID，Control从其控制对象取RID，内部Detokenize另生成RID。submit成功只表示进入Intake队列，最终词表、长度和Scheduler通道容量尚未全部通过。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/submit.rs#L20-L67" target="_blank" rel="noopener noreferrer">提交与响应通道</a>。</p>
@@ -284,7 +284,7 @@
 <p>标量与列表决定响应形状；广播预算限制单个字段的复制放大。</p>
 
 <details>
-<summary>展开源码细节 · 请求形状、批量上限与广播预算</summary>
+<summary id="handbook-chapter-detail-15">展开源码细节 · 请求形状、批量上限与广播预算</summary>
 
 <p>text和input_ids必须恰有其一。text标量与平坦TokenIds是单条；text列表和嵌套IDs是batch，即使长度只有1。空batch和任意空IDs拒绝；空字符串尚可进入请求列，随后由tokenizer拒绝。MAX_BATCH_REQS_PER_HTTP_REQ经LazyLock读取环境变量，默认4096；负值不限制，0也会拒绝单条。声明长度在列分配之前检查，但HTTP JSON解析已经发生，不能把它理解成原始body内存上限。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L15-L39" target="_blank" rel="noopener noreferrer">batch配置与比较</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L168-L267" target="_blank" rel="noopener noreferrer">输入形状与先行上限</a>。</p>
 <p>sampling_params缺省逐项构造默认值；列表必须长度N，对象则广播。N大于1时按序列化字节数乘JSON_TO_HEAP_FACTOR=8估算每份成本，再乘N，与64MiB比较；N=1不做这次序列化估算。其他HeapBytes实现分别估算字符串字节、IDs长度乘4等，bool/i64视为0。预算逐字段生效、按N份计而非N−1份；不限制所有字段相加后的总堆，也不是实际allocator测量。通用fan_out将缺省展开为None，scalar复制，Many按N校验。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L268-L298" target="_blank" rel="noopener noreferrer">采样列广播</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L774-L852" target="_blank" rel="noopener noreferrer">堆估算与通用列拆分</a>。</p>
@@ -297,7 +297,7 @@
 <p>客户端可见身份保留原意，内部键通过唯一后缀隔离并发请求。</p>
 
 <details>
-<summary>展开源码细节 · 客户端RID、PD空值列与room递增</summary>
+<summary id="handbook-chapter-detail-16">展开源码细节 · 客户端RID、PD空值列与room递增</summary>
 
 <p>RID缺省每项生成；单条字符串经Rid::from_client；batch标量先形成rid_i，再逐项唯一化。RID列表只允许batch，长度必须N且原始值不可重复。Intake限制的是client_facing()的UTF-8字节数128：内部后缀不收费，但batch生成的_i属于可见值，因此会计入。不能把128解释为中文字符数。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L299-L340" target="_blank" rel="noopener noreferrer">RID拆分与去重</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler_validation.rs#L15-L40" target="_blank" rel="noopener noreferrer">RID准入长度</a>。</p>
 <p>bootstrap_host/port/room/pair_key与decode_tp_size支持可空列，flatten_column消去双层Option；scalar room是起点，以wrapping_add(i as i64)逐项增加，其余普通scalar按列广播。routed_dp_rank、disagg_prefill_dp_rank及return_text_in_logprobs则由同一标量供所有子请求使用。return_logprob默认false、logprob_start_len默认−1、top_logprobs_num默认0；空token_ids_logprob被转None。这里描述输入投影，不证明PD bootstrap已注册或跨节点转移已完成。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L341-L483" target="_blank" rel="noopener noreferrer">输出选项与PD列投影</a>。</p>
@@ -310,7 +310,7 @@
 <p>输入JSON只表达媒体来源和扩展信息，处理器能力需要在后续MM阶段确认。</p>
 
 <details>
-<summary>展开源码细节 · 媒体JSON与processor扩展的拆列</summary>
+<summary id="handbook-chapter-detail-17">展开源码细节 · 媒体JSON与processor扩展的拆列</summary>
 
 <p>MmItem接受字符串或对象；对象有format时优先成为Preprocessed，即使同时有url；否则只保留url。detail、preprocess_kwargs等其他提示字段不由ItemObject保留。Preprocessed仅携带格式名，不能据此推断支持预计算embedding。MmDataInput扫描list时，任何元素为list就按Nested解析，裸item与list混合拒绝；null可出现在flat或nested中。单条接受One/Many，拒绝Nested；batch的One广播、Many逐项、Nested每项一个列表，空Many特例表示所有请求无媒体，非空列表仍须长度N。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/multimodal.rs#L17-L108" target="_blank" rel="noopener noreferrer">媒体item解析</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/multimodal.rs#L111-L231" target="_blank" rel="noopener noreferrer">列表形状识别</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/multimodal.rs#L233-L298" target="_blank" rel="noopener noreferrer">媒体拆分</a>。</p>
 <p>mm_hashes缺省或空列表允许；任何非空hashes与batch组合均拒绝，包括长度1的batch，单条只接收flat。hashes只写入已存在的MmData，不单独创建MM请求。顶层未知字段进入ProcessorExtensions后，只保留以multimodal_开头且非Nil者；单条保留值本身，batch要求数组，空数组复制到每项，非空数组必须N长。extension_value_present对Nil为假、数组递归any，其他值一律为真，因此false、0、空字符串仍可表示扩展存在。空数组可保存在Some(MmData)中而has_multimodal仍为假。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L393-L550" target="_blank" rel="noopener noreferrer">hashes、pack_mm与扩展列</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L716-L752" target="_blank" rel="noopener noreferrer">多模态判定与工作项转移</a>。</p>
@@ -323,7 +323,7 @@
 <p>全部来源先规划，再并发预取；每项生成请求拥有独立字节预算。</p>
 
 <details>
-<summary>展开源码细节 · 媒体预取预算与提交屏障</summary>
+<summary id="handbook-chapter-detail-18">展开源码细节 · 媒体预取预算与提交屏障</summary>
 
 <p>prefetch_all先遍历全部子请求，统计image/video/audio项数，检查MAX_ITEMS_PER_REQUEST和逐modality限制，再从io_sources取得需要I/O的来源。全部plan成功才创建fetch future。每请求fetch_ordered使用自己的Arc&lt;ByteBudget&gt;，全部来源按序try_join_all，全batch再try_join_all；只有全成功，prefetched才写回各MmData。来源过滤、具体fetch cap/代理/超时与最终payload消费属于sglang-mm及payload模块，不能仅凭本调用点宣称完整安全或格式兼容性。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/prefetch.rs#L15-L86" target="_blank" rel="noopener noreferrer">规划、预算与写回</a>。</p>
 <p>全局Semaphore常量32，获取permit后spawn_blocking读取；绝对路径或file scheme走fetch_local_file_budgeted，其他走fetch_bytes_budgeted。本地读取跳过remote每来源cap但仍使用请求总预算。try_join_all失败会丢弃其他future；本地代码没有等待已开始的blocking任务全部退出的确认，因此本轮不把取消future等同于同步I/O已经停止，也不把32提升成所有取消场景下的存活线程硬上限。未做网络、文件系统、代理或取消实验。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/prefetch.rs#L89-L118" target="_blank" rel="noopener noreferrer">全局permit与blocking读取</a>。</p>
@@ -336,7 +336,7 @@
 <p>null的意义按字段定义，不能统一解释成“没有提供”。</p>
 
 <details>
-<summary>展开源码细节 · 采样默认值与preferred显式覆盖</summary>
+<summary id="handbook-chapter-detail-19">展开源码细节 · 采样默认值与preferred显式覆盖</summary>
 
 <p>SamplingParams的defaulted宏使若干数值/布尔字段在缺省或null时恢复字段默认；max_new_tokens不同：缺省Some(128)，显式null为None。SamplingParamsInput手写visitor区分object/list并保留字段错误；sampling_params_from_value额外记录客户端实际出现的key。preferred合并从服务端object开始，仅将explicit_fields对应的序列化客户端字段覆盖，再反序列化。因此temperature:null先变成1，仍覆盖服务端temperature；max_new_tokens:null则覆盖为无上限。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L63-L100" target="_blank" rel="noopener noreferrer">defaulted与长度默认</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L260-L349" target="_blank" rel="noopener noreferrer">显式key与合并实现</a>。</p>
 <p>deny_unknown_fields使未知采样key报错；内部stop_strs、max_len、is_normalized等skip_deserializing，不是允许客户端改写的字段。custom_params仅允许scalar、scalar列表或scalar值对象，不是无限层JSON。Python RustServer配置转换实际将preferred JSON序列化后传入原生ServerArgs；原生validate检查其可反序列化，generate确实调用合并。因此common.model_info关于“RustServer.launch拒绝preferred、只能回显null”的注释已过时，正文以可执行路径为准。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L34-L62" target="_blank" rel="noopener noreferrer">custom_params类型</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L100-L258" target="_blank" rel="noopener noreferrer">采样字段定义</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/rust_server/config.py#L71-L92" target="_blank" rel="noopener noreferrer">Python配置投影</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/config.rs#L548-L558" target="_blank" rel="noopener noreferrer">原生启动检查</a>。</p>
@@ -349,7 +349,7 @@
 <p>规范化改变表示，verify约束接受范围，两者都在最终context检查之前。</p>
 
 <details>
-<summary>展开源码细节 · 采样规范化、stop窗口与验证顺序</summary>
+<summary id="handbook-chapter-detail-20">展开源码细节 · 采样规范化、stop窗口与验证顺序</summary>
 
 <p>normalize依次执行post_init、normalize_stops、verify。post_init遇已规范化标记就返回，但后两步仍执行；把stop/stop_regex OneOrMany取出，空stop_token_ids变None，0≤temperature&lt;1e−6改temperature=1与top_k=1，top_k=−1改2^30，空grammar字符串改None。stop字符串窗口先按UTF-8字节最大值计算，最多32条；stop_regex最多32条、每条最多256字节，经RegexPattern取得bound。skip_tokenizer_init拒绝stop字符串/正则与min_new_tokens&gt;0。is_normalized在verify之前写true，但验证失败的请求不会正常继续转发。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L395-L513" target="_blank" rel="noopener noreferrer">规范化与stop处理</a>。</p>
 <p>verify接受beam_width为None/1，n必须1；temperature有限且非负，top_p在(0,1]，min_p在[0,1]，top_k至少1，frequency/presence在[−2,2]，repetition在(0,2]。min非负，max有值时非负且不小于min。logit_bias检查key可解析为u64且小于vocab；特殊reasoning-end token列表需1–32个、整数且在词表内。json_schema/regex/ebnf/structural_tag最多一项；生成grammar的regex没有在这里做stop_regex编译。stream_interval与stop_token_ids的所有范围并未由本函数统一验证，不据此推断其他层也没有约束。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/sampling.rs#L514-L678" target="_blank" rel="noopener noreferrer">数值、词表与grammar约束</a>。</p>
@@ -362,7 +362,7 @@
 <p>先保留必要的保守拒绝，再从同一AST计算窗口；源码注释的基准数字不是本轮测量。</p>
 
 <details>
-<summary>展开源码细节 · 停止正则的方言、复杂度与有限窗口</summary>
+<summary id="handbook-chapter-detail-21">展开源码细节 · 停止正则的方言、复杂度与有限窗口</summary>
 
 <p>reject_python_incompatible采用escape/flag白名单，拒绝若干Rust可解析而Python不兼容或宽度语义不同的构造，包括braced x、b带花括号、GNU词边界、Rust命名组、嵌套字符类和类差集。global flags只允许开头连续出现且不能用单独clearing形式，scoped flags也检查交集。此检查的目标是单向保守准入，不能提升为两种引擎所有Unicode、flag与匹配语义等价。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/utils/regex.rs#L18-L218" target="_blank" rel="noopener noreferrer">方言筛选</a>。</p>
 <p>validate用nest_limit=64解析AST。repetition_cost_too_large沿路径饱和相乘，total≥512拒绝；代码将星号、加号和问号都归入is_unbounded=true分支，因此nested optional也会被该保守规则影响。重复assertion或直接重复quantifier、重复体内alternation拒绝。ambiguity_degree串联相加、alternation取max；有界repeat付hi×body及可选次数自由度，无界repeat要求固定长度且body自由度为0。结果None或大于1拒绝。ast_len用于结构长度，不用会折叠结构的HIR代替风险检查。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/utils/regex.rs#L325-L522" target="_blank" rel="noopener noreferrer">AST拒绝与自由度</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/utils/regex.rs#L549-L608" target="_blank" rel="noopener noreferrer">AST长度计算</a>。</p>
@@ -376,7 +376,7 @@
 <p>文本路径更新stop窗口；已有IDs路径不会自动获得相同的编码行为。</p>
 
 <details>
-<summary>展开源码细节 · Tokenizer加载与特殊token剥离</summary>
+<summary id="handbook-chapter-detail-22">展开源码细节 · Tokenizer加载与特殊token剥离</summary>
 
 <p>skip_tokenizer_init直接不加载。其他情况需要路径，定位tokenizer.json：目录下该文件、传入文件的同级该文件，或HF本地缓存仓库及revision；并非读取任意指定文件本身。缓存优先HF_HUB_CACHE、HUGGINGFACE_HUB_CACHE，最后Cache::from_env，缺省revision main；本函数不下载远端。dynamo后端add_special_tokens=true。DynamoTokenizer.encode拒绝空字符串，后端错误映射Tokenize；探测auto_specials则直接调底层encode空串，失败回退空向量。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/tokenizer.rs#L1-L160" target="_blank" rel="noopener noreferrer">加载与后端编码</a>。</p>
 <p>worker共享Arc后端，每个worker构造时缓存auto_specials。请求先逐个编码stop字符串，成功取token数、失败取UTF-8字节数，最大值覆盖stop_str_max_len；再编码文本。GenerateRequest.skip_special_tokens为真时，只去掉一次与auto_specials精确相等的leading run，之后的重复run保留；不能泛化为任意chat template都与add_special_tokens=false等价。这个输入flag不同于sampling.skip_special_tokens输出解码flag。worker应用TokenizeDone或Error后通过同步send回TM；不合契约的非Generate只记错并继续。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/tokenizer.rs#L161-L229" target="_blank" rel="noopener noreferrer">tokenizer worker</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L624-L698" target="_blank" rel="noopener noreferrer">输入与输出字段边界</a>。</p>
@@ -389,7 +389,7 @@
 <p>tokenizer或MM会改变IDs，最终词表与长度检查必须在它们之后。</p>
 
 <details>
-<summary>展开源码细节 · Intake状态机与两轮验证</summary>
+<summary id="handbook-chapter-detail-23">展开源码细节 · Intake状态机与两轮验证</summary>
 
 <p>Received接受Validated事件进入Validating。Generate进入Normalizing后，MM启用且has_multimodal优先进入Encoding；否则已有非空IDs走PreSendValidating，其余Tokenizing。Control/Detokenize跳过采样规范化。EncodeDone和TokenizeDone均汇合PreSendValidating，只有PreSendValidated进入Queued；不能沿用某些调用点“AlreadyTokenized直接Queued”的旧注释。Error和Disconnect只改变非终态，已终态接受但不覆盖；非法普通边返回Illegal。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/utils/fsm.rs#L17-L147" target="_blank" rel="noopener noreferrer">完整FSM</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L145-L323" target="_blank" rel="noopener noreferrer">Intake驱动与分派</a>。</p>
 <p>第一轮检查RID、skip_tokenizer输入、词表、token_ids_logprob与hidden-state启动开关。含媒体的初始IDs可能有placeholder sentinel，因此推迟到MM之后；token_ids_logprob仍立即检查。Detokenize只要求可转换u32，不做vocab上限检查，它原本是i32列，负数失败。PreSend对最终Generate IDs重验范围，随后context检查。MM未启用时媒体不走Encoding，但最终IDs检查仍存在。若一些state.apply的结果被调用点忽略，不能仅凭FSM枚举证明任意非法状态都被即时拒绝。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler_validation.rs#L15-L106" target="_blank" rel="noopener noreferrer">身份与输入校验</a>。</p>
@@ -402,7 +402,7 @@
 <p>严格模式拒绝输入占满窗口；自动截断模式需要逐分支理解。</p>
 
 <details>
-<summary>展开源码细节 · Context、reserved和自动截断的实际边界</summary>
+<summary id="handbook-chapter-detail-24">展开源码细节 · Context、reserved和自动截断的实际边界</summary>
 
 <p>allow_auto_truncate控制自动路径。input_len=IDs长度+num_reserved_tokens。input_len≥context时，strict返回Validation，即使max_new_tokens=null也不例外；auto仅调用ids.truncate(context)，保留前缀，没有把reserved从截断目标扣除。之后重新计算input_len，若max=None立刻Ok；有限max用饱和加法计算input_len+max.max(0)。总长度超出时strict拒绝，auto把max设为context.saturating_sub(input_len)，但先复核min_new_tokens不超过新max。此复核是为了补偿Normalizing中已经执行的verify。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler_validation.rs#L109-L169" target="_blank" rel="noopener noreferrer">完整context检查</a>。</p>
 <p>局部反例：context=8、IDs长度10、reserved=2、auto=true。IDs被截到8，input_len仍为10；max=null走Ok分支。max=4时则被缩为0，min=0可通过、min=1拒绝。另一个边界是strict输入长度恰好8且reserved=0，即使max=0也先按≥拒绝。这里是固定函数的分支演算，不是Rust测试或真实Scheduler结果；后续层是否进一步截断不改变本地函数没有统一证明input_len≤context这一事实。</p>
@@ -415,7 +415,7 @@
 <p>不同出口使用不同背压方式；注册、排队和Scheduler接收不能混为一步。</p>
 
 <details>
-<summary>展开源码细节 · Intake队列与失败时的所有权</summary>
+<summary id="handbook-chapter-detail-25">展开源码细节 · Intake队列与失败时的所有权</summary>
 
 <p>run使用select接收普通TM事件、独立abort lane和shutdown，不声明严格优先级；退出前drain abort lane，但此函数没有逐一drain并失败所有pending_mm/普通请求的通用逻辑。drive初次校验后注册detok sink；已有状态被视为registered。fail清MM结果、尝试state.Error和sink.try_send，仅当registered时注销，避免校验失败误删另一个sink。try_send本身也可失败，不能保证每个错误都有HTTP消费者收到。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L76-L143" target="_blank" rel="noopener noreferrer">事件循环与fail</a>。</p>
 <p>MM工作项用try_send，满为QueueFull(503)、断开为Internal(500)，成功后请求停在pending_mm。Tokenizer用同步send，满时会阻塞唯一Intake线程，独立abort lane不会抢占正在等待的send。MM成功按RID取回parked请求并填最终IDs；未知RID清结果；MM失败用Error::Encode，尽管邻近注释称400，error.rs实际将Encode映射500。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L145-L323" target="_blank" rel="noopener noreferrer">各队列准入</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L401-L435" target="_blank" rel="noopener noreferrer">MM结果处理</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/utils/error.rs#L1-L52" target="_blank" rel="noopener noreferrer">错误到HTTP映射</a>。</p>
@@ -429,7 +429,7 @@
 <p>本地注销与发给Scheduler的abort分别执行，未形成终止确认协议。</p>
 
 <details>
-<summary>展开源码细节 · 取消通知的可靠性与在途tokenizer</summary>
+<summary id="handbook-chapter-detail-26">展开源码细节 · 取消通知的可靠性与在途tokenizer</summary>
 
 <p>on_abort先删pending_mm，再发送DetokMsg::Deregister，然后编码AbortReq(rid,false)并try_push到有界Scheduler通道。失败只记录日志，没有重试、排队保证或确认回包；源码日志明确说明Scheduler可能继续生成到自行结束。因此handler退出、AbortGuard触发与GPU工作停止不是同一事实。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L437-L465" target="_blank" rel="noopener noreferrer">取消完整实现</a>。</p>
 <p>对parked MM，删除pending项会使后来结果进入unknown-RID清理路径。Tokenizer路径则把整个Request交给worker，on_abort没有保存一个供返回Tokenized事件查询的取消墓碑；若取消与编码完成交错，返回Request仍可进入drive。是否随后被关闭sink、detok或Scheduler机制终止需要连读其他阶段并做运行验证，不能从独立abort lane推导无竞态的全链路取消。这一结论仅是本地所有权和分支审阅，不是已复现的端到端故障。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/to_scheduler.rs#L76-L109" target="_blank" rel="noopener noreferrer">返回事件调度</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/tokenizer_manager/tokenizer.rs#L161-L229" target="_blank" rel="noopener noreferrer">worker返回路径</a>。</p>
@@ -442,7 +442,7 @@
 <p>batch输出保持输入顺序，但某项错误不改变整体HTTP200。</p>
 
 <details>
-<summary>展开源码细节 · 单条与batch非流式的终态语义</summary>
+<summary id="handbook-chapter-detail-27">展开源码细节 · 单条与batch非流式的终态语义</summary>
 
 <p>drain_unary累积Frame；Done先折叠最终输出，finish_reason.abort_status有值时按其code生成error，否则返回完整frame并加e2e_latency。Error沿用自身状态，二者均标为terminal=true；Control/Data在生成路径忽略。channel EOF且无终态返回500 truncated、terminal=false，保留guard。single据此解除已终态RID。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L271-L365" target="_blank" rel="noopener noreferrer">单条与drain</a>。</p>
 <p>batch逐项await submit，成功一项arm一个RID；若中途submit失败，直接返回该错误，先前guard随作用域退出取消，不返回部分成功数组。全部提交后join_all并发drain，保留输入顺序；忽略各项HTTP status，只保留value，因此最终200数组里可含error对象。每项用相同创建时刻的timing副本，完成时各自记录终点；这些时长包含预取与提交等待，不含此前JSON解析和拆列。TTFT内部观察首Frame/Done，没有作为native结果字段输出；这里只增加成功终态e2e。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L367-L421" target="_blank" rel="noopener noreferrer">batch提交与聚合</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L48-L80" target="_blank" rel="noopener noreferrer">计时结构</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L544-L567" target="_blank" rel="noopener noreferrer">终态延迟输出</a>。</p>
@@ -455,7 +455,7 @@
 <p>累计帧可以被新累计帧替代；增量帧必须逐个保留。</p>
 
 <details>
-<summary>展开源码细节 · SSE积压合并与终态优先级</summary>
+<summary id="handbook-chapter-detail-28">展开源码细节 · SSE积压合并与终态优先级</summary>
 
 <p>recv_indexed先await一个事件，再try_recv取尽已排队事件，交回receiver。FuturesUnordered跨请求并发轮询；batch附index，single省略。每个RID独立accumulator。incremental时每个Frame折叠后立即yield delta，cumulative时全部折叠后仅发一次最新累计值。当前积压内所有事件处理完才看failed、terminal、coalesced，优先级Error高于Done高于普通累计帧；不能把这理解成已经发出的增量帧会被撤回。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L423-L542" target="_blank" rel="noopener noreferrer">完整SSE多路复用</a>。</p>
 <p>Done和Error发出后解除RID guard且不再入队；注意解除发生在yield之后，consumer在该yield处断开仍可能令guard执行清理。没有终态的EOF发500 error并保留armed状态。所有receiver退出之后发送一个[DONE]，即使其中部分失败；SSE外层依然200。终态成功帧走Value路径加e2e_latency，累积或增量内容遵循配置；并非注释所说在所有配置下终帧一定携带完整累计文本。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L544-L567" target="_blank" rel="noopener noreferrer">终帧生成</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L320-L364" target="_blank" rel="noopener noreferrer">delta与snapshot选择</a>。</p>
@@ -468,7 +468,7 @@
 <p>输出列的容错规则决定可见形状，不能替代生产者的一致性约束。</p>
 
 <details>
-<summary>展开源码细节 · 输出JSON、logprob与ragged缺失值</summary>
+<summary id="handbook-chapter-detail-29">展开源码细节 · 输出JSON、logprob与ragged缺失值</summary>
 
 <p>frame_value输出text与meta_info：id、prompt_tokens、completion_tokens、finish_reason，只有output_ids非空才附加。flat logprob按vals和idxs zip，长度取较短者；text不足为null，NaN哨兵为null。只要input/output任一侧logprob有数据，就同时保留两个key，其中一侧可为空，供PD合并。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L11-L46" target="_blank" rel="noopener noreferrer">flat tuple与NaN</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L165-L239" target="_blank" rel="noopener noreferrer">基础与extras字段</a>。</p>
 <p>ragged用lens推进offset，零长度行输出null；非零行内缺失val/idx会被filter_map跳过，offset仍按声明lens前进。hidden_states采用完整slice范围get，越界整行返回[]，不会保留部分行。JSON memo有另一套追加字符串的序列化实现，应按其前提使用，不能仅因Value路径有容错就认为所有不一致列在两条路径都等价。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L48-L163" target="_blank" rel="noopener noreferrer">ragged与hidden rows</a>。</p>
@@ -481,7 +481,7 @@
 <p>增量缓存减少重复构造，累计输出仍需要复制并发送已生成内容。</p>
 
 <details>
-<summary>展开源码细节 · 输出累加器与累计传输成本</summary>
+<summary id="handbook-chapter-detail-30">展开源码细节 · 输出累加器与累计传输成本</summary>
 
 <p>fold追加text和output_ids，completion_tokens累加，prompt_tokens与rid用最新值，finish_reason仅Some时覆盖。output logprob及相关列追加；input logprob只在非空vals时覆盖，input top/token-id列只在非空lens时覆盖，hidden_states类似只接收非空lens。因此后续空列不会清除已有输入信息。增量stream_frame_value保留本帧text/IDs/extras，但completion_tokens改成累计计数；累计模式取snapshot。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L320-L364" target="_blank" rel="noopener noreferrer">两种帧值</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L413-L544" target="_blank" rel="noopener noreferrer">fold与snapshot</a>。</p>
 <p>accumulator维护转义text、IDs及extras的JSON片段，增量追加，避免每次重新escape整段文本或构建完整Value树。output文本列累计数量非0且不等于值数量时，extras_memo_broken进入粘性的fallback；该判断不验证所有列长度/lens和。cumulative_frame_json仍把完整已缓存字符串push到新帧，随着累计内容增长仍有复制与传输成本；每token发送累计结果的总字节可以呈二次增长。因此不复述其“O(1)”注释为整个序列化或网络复杂度，也不把源码注释耗时当作本轮实测。终帧走Value加延迟。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L241-L310" target="_blank" rel="noopener noreferrer">累计JSON实际拼接</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/frame.rs#L365-L412" target="_blank" rel="noopener noreferrer">memo字段</a>。</p>
@@ -494,7 +494,7 @@
 <p>readiness、全局输出活动和某条探针成功是三种不同证据。</p>
 
 <details>
-<summary>展开源码细节 · 健康探针的全局活动与超时起点</summary>
+<summary id="handbook-chapter-detail-31">展开源码细节 · 健康探针的全局活动与超时起点</summary>
 
 <p>路由构造时读取health-generation开关和timeout，默认启用生成探针、20秒，负超时钳到0；/health_generate始终深探测，/health可只检查startup_readiness。深探针先要求ready，再记录全局response_activity baseline，生成HEALTH_CHECK RID、IDs=[0]、max_new_tokens=1、temperature=0请求。PD时带fake bootstrap host 2.2.2.2与room0。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L82-L137" target="_blank" rel="noopener noreferrer">健康路由配置</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L139-L178" target="_blank" rel="noopener noreferrer">探针构造</a>。</p>
 <p>await submit成功后才创建deadline；TM inbox背压时间不受该deadline覆盖。循环先比较全局activity，再检查超时，最后sleep50ms；任何请求让计数变化都可返回200，timeout=0也可能先观察到活动而成功。probe响应receiver只保持存活不被读取，AbortGuard从不disarm，以便清理繁忙Scheduler跳过而无终帧的探针。因此200不能证明这条probe成功，更不能当作模型质量或全部worker健康证据。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/native_api.rs#L174-L201" target="_blank" rel="noopener noreferrer">观察循环与清理</a>。</p>
@@ -507,7 +507,7 @@
 <p>静态配置用typed accessor，运行时指标从允许列表提取。</p>
 
 <details>
-<summary>展开源码细节 · 控制响应与模型元信息的投影</summary>
+<summary id="handbook-chapter-detail-32">展开源码细节 · 控制响应与模型元信息的投影</summary>
 
 <p>await_control_result提交Control并建guard，只await一个response；只要收到Some就先disarm，包括错误类型。Control返回bytes，Error按code生成普通错误响应，Frame/Done/Data返回500，EOF返回499且保留guard。本函数没有局部timeout。server_info再解析GetInternalStateReqOutput的internal_state，只复制非null的last_gen_throughput、memory_usage、effective_max_running_requests_per_dp、avg_spec_accept_length、step_time_dict；top-level配置来自typed ServerArgs，不回传混有api_key/admin_api_key的原始dump。internal_states固定为单元素数组，kv_events仍是TODO。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/common.rs#L27-L74" target="_blank" rel="noopener noreferrer">Control等待</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/common.rs#L107-L179" target="_blank" rel="noopener noreferrer">server_info白名单</a>。</p>
 <p>model_info不请求Scheduler，is_generation固定true，weight_version为启动时快照，parser取已解析配置。preferred原样回显；关于只能为null的旧注释与本轮确认的Python投影、native合并路径不一致，应以执行代码为准。shape_server_info错误返回通用500，不把原始dump作为错误正文泄漏；这不构成对整个服务所有日志与接口的安全审计。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/api_server/common.rs#L76-L105" target="_blank" rel="noopener noreferrer">静态模型元信息</a>。</p>
@@ -520,7 +520,7 @@
 <p>原生API的本地入口和出口已展开，外部依赖与其他端点仍需继续审阅。</p>
 
 <details>
-<summary>展开源码细节 · Wire字段顺序与本增量证据边界</summary>
+<summary id="handbook-chapter-detail-33">展开源码细节 · Wire字段顺序与本增量证据边界</summary>
 
 <p>OneOrMany为untagged且先尝试One；sealed item类型限制避免任意serde Value吞掉整个列表。wire_struct宏从同一字段声明生成owned/borrowed形式，编码固定tag、rid、nil及后续字段的positional序列；共享声明减少顺序漂移，但接收方布局仍须联合验证。GenerateRequest.encode_data_buf把i32 IDs符号扩展为i64再写little-endian，每token8字节，header单独编码。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/types.rs#L1-L239" target="_blank" rel="noopener noreferrer">输入类型与wire宏</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-server/src/message/request.rs#L754-L773" target="_blank" rel="noopener noreferrer">header与IDs编码</a>。</p>
 <p>本增量固定20份快照：完整审阅17个非测试生产区域，选读原生config与Python配置投影，to_scheduler_tests仅保存并索引。原有tokenizer三项测试、媒体batch拆列测试和错误响应形状测试已选读，未执行Rust测试套件。rust-native-checks.json将源码锚点、人工分支推演和Python数学/JSON演算分别记录；Python演算不是Rust执行，也没有真实tokenizer、serde、Tokio、HTTP、媒体处理或GPU测量。</p>
@@ -534,7 +534,7 @@
 <p>Chat 与 Completions 共用 Scheduler 输出，入口转换各自实现。</p>
 
 <details>
-<summary>展开源码细节 · Rust OpenAI：协议适配到原生请求</summary>
+<summary id="handbook-chapter-detail-34">展开源码细节 · Rust OpenAI：协议适配到原生请求</summary>
 
 <p>路由合并 models、completions 与 chat。两个生成 handler 直接构造 GenerateRequest，没有经过 /generate 的 GenerateBody 拆列、广播预算和 preferred 参数合并；仍会进入后续 Intake 校验。Chat 的模板渲染在 API 侧完成，真正文本编码由 tokenizer worker 完成。</p>
 <p>标准请求/响应结构、HF renderer、reasoning/parser 注册表和 tool-calling jail 委托 Dynamo。这里完整展开本仓库适配层的分支，但不能据此推断外部库全部协议字段、默认验证或模型适配行为。</p>
@@ -548,7 +548,7 @@
 <p>提交前的本地错误统一按非流式 OpenAI error 返回。</p>
 
 <details>
-<summary>展开源码细节 · 入口拒绝：stream=true 也可能返回普通 JSON</summary>
+<summary id="handbook-chapter-detail-35">展开源码细节 · 入口拒绝：stream=true 也可能返回普通 JSON</summary>
 
 <p>Chat 在 messages 序列化成功时递归查找 image_url、video_url、input_audio、audio_url、file 这些对象 key；判断的是 key 存在，不是值是否有效。audio modality、audio、prediction、web_search_options、mm_processor_kwargs，以及弃用的 functions/function_call 在 handler 中拒绝。tools 非空且 tool_choice 不为 none 才启用工具 parser；启用但未配置 parser 则拒绝。</p>
 <p>Completions 接收单字符串、字符串数组、单 IDs、IDs 数组；拒绝空数组和空项，IDs 必须能转成 i32。prompt_specs 先复制输入，再做 choice 总数检查，因此后者不是反序列化/复制前的总内存限额。以上 handler 错误明确调用 stream=false；提交失败才按已经读取的请求 stream 选择 JSON 或 SSE。</p>
@@ -562,7 +562,7 @@
 <p>请求值、模型默认值与原生默认值分别生效。</p>
 
 <details>
-<summary>展开源码细节 · 默认采样：三个入口不能混用一套直觉</summary>
+<summary id="handbook-chapter-detail-36">展开源码细节 · 默认采样：三个入口不能混用一套直觉</summary>
 
 <p>Chat 优先 max_completion_tokens，其次弃用的 max_tokens；两者都缺省时显式写入 None，覆盖 SamplingParams 自身的 128 默认值。只有 temperature 和 top_p 从模型 default_sampling_params 继承；Completions 本地转换以 16、1、1 为默认值。两个 OpenAI handler 均不在此合并 preferred_sampling_params。</p>
 <p>legacy stop 字符串先复制，再追加请求字符串 stop，不去重；token-ID stop 无法转 strings，直接返回，模板 stops 因此不会写回请求。HF formatter 自身不提供 stop_strs。response_format 的 schema 字符串送入采样字段，name/strict 元信息不在此作为独立采样字段保留。工具约束修改后，再调用 normalize 完成 grammar 互斥和数值校验。</p>
@@ -576,7 +576,7 @@
 <p>Completion 按 prompt × sample 展平；Chat 复制同一模板结果。</p>
 
 <details>
-<summary>展开源码细节 · Choice 拆分：同一响应 ID，多条原生请求</summary>
+<summary id="handbook-chapter-detail-37">展开源码细节 · Choice 拆分：同一响应 ID，多条原生请求</summary>
 
 <p>Completions 计算 checked_mul(prompt_count,n)，溢出或大于 MAX_OPENAI_CHOICES=4096 则拒绝；index=prompt_index*n+sample_index。原生采样 n 固定为 1，HTTP 层承担 fan-out。Chat 只在本地显式拒绝 n=0，随后按 n 循环；未调用这条 4096 上限检查。请求类型、HTTP body 或下游资源限制不能由这个局部观察排除。</p>
 <p>response_id 分别以 cmpl-/chatcmpl- 开头，每 choice 用 response_id-index 创建 Rid 并加内部唯一尾缀。全部提交完才创建 unary/stream 的输出处理。Chat 前 n−1 项 clone prompt，最后一项取走所有权；input skip_special_tokens=true。Completion clone text/IDs，沿用该字段默认值。Chat 的 return_logprob 由 logprobs 布尔开关决定，但 top_logprobs_num 仍独立取请求值，start_len 固定 −1；只有需要 logprobs 才要求回传 token 文本。Completion 的 logprobs 只要是 Some（包括 0）就开启 selected logprobs，top 数量取其数值。</p>
@@ -590,7 +590,7 @@
 <p>等待顺序和后端生成顺序不能画成一回事。</p>
 
 <details>
-<summary>展开源码细节 · 非流式收取：先提交，再按 choice 收齐</summary>
+<summary id="handbook-chapter-detail-38">展开源码细节 · 非流式收取：先提交，再按 choice 收齐</summary>
 
 <p>collect_output 在 Done 后解除 guard，再检查 finish_reason.abort_status；Error 解除 guard 并映射状态；EOF 返回 response truncated before completion，保留 guard 以便 drop 时请求取消。没有在本函数设置整体超时。submit_generation 丢弃原 submit error 的响应体，统一生成 service unavailable/503；stream 请求包装成 SSE 200 错误帧和 [DONE]。</p>
 <p>Chat 与 Completions 都用普通 for 循环按提交顺序收取。任何一项错误会立即返回整个响应错误，不保留其他已完成 choices；这不同于 native batch 把项内错误放入 HTTP 200 数组的行为。Chat 在对整段输出提取 logprobs 后再拆 reasoning 和工具；空 content/reasoning 变为 None，audio、refusal 和弃用 function_call 保持 None。取消只是向 abort lane 发事件，不证明下游 GPU 已立即停止。</p>
@@ -604,7 +604,7 @@
 <p>token prompt 每个 prompt 只解码一次，复用于 n 个 choice。</p>
 
 <details>
-<summary>展开源码细节 · Completion echo：文本复制与 IDs 解码分叉</summary>
+<summary id="handbook-chapter-detail-39">展开源码细节 · Completion echo：文本复制与 IDs 解码分叉</summary>
 
 <p>decode_prompt_echo 通过 submit(RequestKind::Detokenize,false) 得到 RID 和接收器，但返回 RID 被忽略，本函数未建立 AbortGuard。它只等待一个响应：Data 必须能解成 UTF-8；Validation 返回 400；其他 Error 用其 http_status；不匹配的响应或 EOF 返回通用失败。整个调用发生在相应 prompt 的首个生成 choice 之前，可能影响后续 fan-out。</p>
 <p>logprobs=Some(0) 仍表示请求 logprobs；0 只控制 top 数量。echo 与 logprobs 同时开启时 start_len=0，否则 −1。流式首帧标记在有效生成输出路径推进，错误帧不消耗 echo；输入 logprobs 仅在 echo 的首个有效输出携带。本地未发送独立的 echo-only 开头帧。</p>
@@ -618,7 +618,7 @@
 <p>最终统计与连续统计的作用域不同。</p>
 
 <details>
-<summary>展开源码细节 · Usage：重复 prompt 只计一次，生成逐 choice 累加</summary>
+<summary id="handbook-chapter-detail-40">展开源码细节 · Usage：重复 prompt 只计一次，生成逐 choice 累加</summary>
 
 <p>Chat 从已接受输出取得第一个非零 prompt_tokens，completion_tokens 跨 choice 饱和累加；Completions 用 prompt_index 建 BTreeMap，同一 prompt 的多个 samples 只记一份 prompt_tokens。整数累计使用饱和运算或转换夹到 u32::MAX；total_tokens 也饱和相加。</p>
 <p>两个接口的 include_usage 都是请求标志 OR 服务端默认，显式 false 不能覆盖服务端 true。只有 Completions 在本地消费 continuous_usage_stats：每个 chunk 携带当前输出的 prompt_tokens 与当前 choice 的累计 completion_tokens，并非全请求累计。最终 usage 的 choices 为空，汇总已接收的有效输出；Error/abort 分支跳过该事件的计数后继续其他 streams。</p>
@@ -632,7 +632,7 @@
 <p>serde Value 阶段补齐 matched_stop 与负数 offset。</p>
 
 <details>
-<summary>展开源码细节 · Completion 输出：类型之外的兼容整形</summary>
+<summary id="handbook-chapter-detail-41">展开源码细节 · Completion 输出：类型之外的兼容整形</summary>
 
 <p>completion_choice 对 stop、length、content_filter 使用标准 finish_reason；其他 kind 暂存为扩展字符串，在 completion_response_value 中覆盖。matched_stop 支持 MatchedToken、MatchedStr、MatchedTokens 三种本地类型，随后按 choice 下标写入，包括 null。序列化后删除 system_fingerprint，且把类型中不能表达负数的 text_offset 改成每 token 一个 −1。</p>
 <p>indexed_decode_stream 在 Done 或 Error 后停止；EOF 产生一次 (index,None)。Completions 用 select_all 交错收取，不执行 native SSE 的 try_recv 积压合并。Done/Error 解除 guard；EOF 保留 armed 并发出 truncated error。遇到 abort_status 发错误后 continue，不把此终帧当普通输出继续累计。</p>
@@ -646,7 +646,7 @@
 <p>所有 choice 的 role 帧先发出，再开始轮询后端。</p>
 
 <details>
-<summary>展开源码细节 · Chat 流：role → reasoning/content → tool jail</summary>
+<summary id="handbook-chapter-detail-42">展开源码细节 · Chat 流：role → reasoning/content → tool jail</summary>
 
 <p>原始流先为每个 choice 产生 role-only 帧。正常输出可拆成 reasoning/content 两帧；本事件的 logprobs 优先挂 reasoning 非空帧，否则挂 content。若解析器缓存文本、两列均为空，会生成空 delta；这条回退路径不带本事件 logprobs。finish_reason 存在才 flush 两列尾部，然后把终止原因挂到最后一个已生成 choice；若无内容则生成 finish-only choice。</p>
 <p>因此 Done 但 finish_reason 缺失时，indexed stream 会结束，而本地 reasoning finish 分支不执行。Error 与 abort 分支也跳过解析尾部 flush。工具 jail 是后续流转换；本地 serializer 仅补 /choices/0/delta/reasoning_content=null。原始帧一次一个 choice，不据此外推外部 jail 永远只产生单 choice。service_tier 在此回显，不证明调度资源级别已生效。</p>
@@ -660,7 +660,7 @@
 <p>流式与非流式都委托 parser，但初始化条件不同。</p>
 
 <details>
-<summary>展开源码细节 · Reasoning：别名、预填充与尾部缓存</summary>
+<summary id="handbook-chapter-detail-43">展开源码细节 · Reasoning：别名、预填充与尾部缓存</summary>
 
 <p>build_reasoning_parser 将 CLI 名称映射到 Dynamo 名称；其余名称原样交给注册表。注释描述 unknown parser 的 fallback，但该外部实现没有在本增量展开，不能将注释直接视为已验证运行行为。本地请求结构不带 separate_reasoning，配置了 reasoning_parser 后不会在此按每请求该开关关闭拆分。split_reasoning_unary 在无 parser 时返回空 reasoning 和原文本，有 parser 时过滤 token IDs 后调用一次性解析。</p>
 <p>流式 splitter 延迟创建 parser，保存每个 choice 独立状态。Chat handler 仅在配置是 deepseek-v4/deepseek_v4/deepseekv4 且模板 prompt 精确 ends_with("<code>&lt;think&gt;</code>") 时设置初始 reasoning 状态。unary 调用没有传该标志；不能仅据此断言输出错误，因为 parser 自身默认行为仍由外部库决定。</p>
@@ -674,7 +674,7 @@
 <p>先验证 tool_choice，再选择 parser 的 grammar builder。</p>
 
 <details>
-<summary>展开源码细节 · 工具约束：结构标签与 JSON schema 分支</summary>
+<summary id="handbook-chapter-detail-44">展开源码细节 · 工具约束：结构标签与 JSON schema 分支</summary>
 
 <p>tool_choice=none 立即返回；required 但空 tools、named 但不在工具列表中均失败，这两个检查在 parser=None 之前。parser 别名 llama3→llama3_json、qwen→qwen25、glm/glm45→glm47；未知 registry 名称返回错误。本地 ToolDefinition 只投影 name、parameters、strict；description 未写入该约束对象，但 renderer 仍接收原始 request.tools。优先用 registry 的 structural_tag_builder；否则 llama3_json 的 auto 且任一 strict 工具可创建 TriggeredTags fallback，使用 <code>&lt;|python_tag|&gt;</code> 标记。</p>
 <p>builder 返回 tag 时写 sampling.structural_tag 并立即返回，未清除 response_format 已写入的 json_schema，之后 normalize 会拒绝多 grammar。builder 不产出 tag 时，required/named 创建 array schema，minItems=1，parallel=false 才加 maxItems=1；named 只保留指定工具。此路径直接覆盖原 json_schema。单工具 items 使用 properties/required 结构，未额外写 type=object；多工具外层 items 才有 object+anyOf。auto 无 builder 则不添加约束。</p>
@@ -688,7 +688,7 @@
 <p>约束生成、识别调用和执行工具是不同步骤。</p>
 
 <details>
-<summary>展开源码细节 · 工具解析：整体解析与流式过滤各有边界</summary>
+<summary id="handbook-chapter-detail-45">展开源码细节 · 工具解析：整体解析与流式过滤各有边界</summary>
 
 <p>parse_chat_tool_calls 对整个 normal 文本调用外部聚合器并 finalize，成功且非空时返回 normal 文本（缺省为空）与调用列表；失败或空列表退回原文。parallel_tool_calls=false 在这里截断完整列表。Chat 普通 finish 映射只保留 length/content_filter，其他 Some kind 统一 Stop；若识别出工具调用则覆盖为 ToolCalls。带 abort_status 的错误在上游已处理。</p>
 <p>流式路径的本地过滤器以 choice.index 查询 tool_calls_seen；首次非空列表仅保留第一项，之后把所有列表清空，再把空列表设为 None。它没有检验 call ID 或 delta 是否属于同一调用的 arguments 续片。因此只能确定这一条件行为，不能在未读/运行 jail 的情况下声称真实工具调用必然被截断。适配层也不负责真正执行工具。</p>
@@ -702,7 +702,7 @@
 <p>输出文本回退、ragged 行推进和字节含义必须分别看。</p>
 
 <details>
-<summary>展开源码细节 · Logprobs：两条 adapter 的容错程度不同</summary>
+<summary id="handbook-chapter-detail-46">展开源码细节 · Logprobs：两条 adapter 的容错程度不同</summary>
 
 <p>Chat 对 out_top_val[top_offset..] 和 out_top_idx[top_offset..] 直接切片，take(top_len) 只限制后续迭代。若第一行 lens 声称 3 而列实际长 1，第一行最多取 1 项后 offset 仍加 3；存在第二个 selected token 时，第二次切片可越界。即使下一行 top_len=0，也不能保护起始切片。此处是可检查的本地先后顺序，尚无真实 Rust/后端输入复现。</p>
 <p>Completion 逐候选 get 并跳过缺失项，按声明 lens 饱和推进 offset。selected logprobs 中 NaN 显式转 None；top 列保持原值，JSON 转换由对应类型负责。echo 请求会先追加 input logprobs 再 output；Chat 本地只投影 output 列。</p>
@@ -716,7 +716,7 @@
 <p>无 tokenizer 配置不一定禁用 Chat。</p>
 
 <details>
-<summary>展开源码细节 · 模板选择：优先级与提前返回</summary>
+<summary id="handbook-chapter-detail-47">展开源码细节 · 模板选择：优先级与提前返回</summary>
 
 <p>load_chat_support 在 skip_tokenizer_init 或 tokenizer_path 为空时返回 None。其他情况先定位 tokenizer_config.json，然后调用 loader；loader 的内置名称分支和无显式参数时的模型路径推断先于配置读取，因此无需该文件也可能成功。</p>
 <p>余下路径先读/解析 tokenizer config。无显式参数时，从 HF 配置构造 formatter；只有 Missing 才尝试 native_formatter_for，配置解析/renderer 错误不会一律回退。没有 config 时也仅在无显式参数时尝试 native formatter。有显式文件参数但无 config，会先 MissingConfig，甚至尚未打开模板文件。加载失败不在此杀死服务，而是返回 None；Chat prepare 阶段报错。</p>
@@ -730,7 +730,7 @@
 <p>参数命中内置名称后，不再按同名文件解析。</p>
 
 <details>
-<summary>展开源码细节 · 模板文件：Jinja、HF JSON 与 legacy JSON</summary>
+<summary id="handbook-chapter-detail-48">展开源码细节 · 模板文件：Jinja、HF JSON 与 legacy JSON</summary>
 
 <p>显式文件先检查存在且为文件；扩展名精确等于 jinja 才按模板文本处理，只 trim 换行字符并把字面量反斜杠 n 替换为真实换行。其他文件按 JSON 解析，只要含 chat_template key 就进入 HF 注入路径，具体类型再由 ChatTemplate 反序列化检查。</p>
 <p>legacy parser 要求 name、system、user、assistant、sep_style 为字符串，system_template=system+换行+{system_message}。stop_str 缺 key 或非法数组元素会失败，null 则 None。sep2 明确设为 None，image_token/audio_token 用默认值，JSON 中这些同名项不会被读取。ADD_COLON_TWO 等风格可以通过 style 白名单，但 render 中 sep2() 随后报 MissingSep2。HF kwargs 通过 TemplateRequest 传入；Legacy render 忽略 chat_template_kwargs。</p>
@@ -744,7 +744,7 @@
 <p>用户与助手顺序保留；结尾无条件补助手开头。</p>
 
 <details>
-<summary>展开源码细节 · Legacy 对话折叠：最后一个 system 生效</summary>
+<summary id="handbook-chapter-detail-49">展开源码细节 · Legacy 对话折叠：最后一个 system 生效</summary>
 
 <p>每个 system 覆盖此前值，因此最后一条 system 决定 system_prompt；system 数组必须恰好一个 text。user 数组按原顺序连接所有 text，其他 part 报 MediaContent。assistant None 变空串；其数组使用 filter_map 丢弃 refusal 后，要求恰好一个 text，所以“一个 text+任意 refusal”通过，而纯 refusal/两个 text 失败。不要把注释“refusal parts are rejected”当成实际逐项拒绝。</p>
 <p>只有 system/user/assistant 被支持；developer/tool/function 直接返回 UnsupportedRole。assistant.tool_calls 不在这一文本抽取中展开。最后无条件追加空 assistant，不检查历史是否已经以 assistant 结尾；多数风格把任意空内容视为只输出角色开头。system_template 使用字面 replace({system_message})，不是通用 Python format 解释器。</p>
@@ -758,7 +758,7 @@
 <p>R=角色，T=内容，s=sep；空内容通常只保留开头。</p>
 
 <details>
-<summary>展开源码细节 · 分隔符族一：标点、换行与空内容</summary>
+<summary id="handbook-chapter-detail-50">展开源码细节 · 分隔符族一：标点、换行与空内容</summary>
 
 <p>ADD_COLON_SINGLE 与 SPACE 变体都先放 system_prompt+sep；后者在空内容角色冒号后保留空格。ADD_NEW_LINE_SINGLE 仅在 system_message 与 system_prompt 均非空时放系统段；ROBIN 总是放 system_prompt+sep，而且角色后有冒号。NO_COLON_SINGLE 直接放系统段；MPT 无条件再加 sep。</p>
 <p>FALCON_CHAT 依据 system_message 是否为空决定系统前缀。RWKV 对每个非空消息执行 CRLF→LF，再用一次 replace 把双换行替换为单换行，不能描述为任意长度换行 run 的完全归一化。PHOENIX 为每个非空消息包装 <code>&lt;s&gt;</code> 与 <code>&lt;/s&gt;</code>。所有字符串中的可见标记均只是模板文本，不证明对应 tokenizer 一定将其作为 special token。</p>
@@ -772,7 +772,7 @@
 <p>偶/奇取 sep/sep2；不验证 user/assistant 严格交替。</p>
 
 <details>
-<summary>展开源码细节 · 分隔符族二：按消息序号交替</summary>
+<summary id="handbook-chapter-detail-51">展开源码细节 · 分隔符族二：按消息序号交替</summary>
 
 <p>sep_even_odd 只检查 index.is_multiple_of(2)。重复 user、缺失 assistant 或末尾追加的 assistant 不会在此重新配对；分隔符由 messages 的位置决定。CHATINTERN 在每个偶数位置（包括空的生成开头）放 <code>&lt;s&gt;</code>。DOLLY 仅对奇数且非空内容附加两个换行。</p>
 <p>METAMATH 的 sep2 是奇数消息内容的前缀；空奇数消息也输出 R: sep2。DEEPSEEK_CHAT 与 DeepSeekVL2 的差异在系统段是否补 sep。UNLIMITED_OCR 对非空内容直接拼接角色，无冒号；它的内置 spec 把 sep2 设为空字符串，仍属于有值而非 None。</p>
@@ -786,7 +786,7 @@
 <p>模板选择后，风格还会改变消息边界的具体拼装。</p>
 
 <details>
-<summary>展开源码细节 · 模型风格：头标记、轮次与首条消息</summary>
+<summary id="handbook-chapter-detail-52">展开源码细节 · 模型风格：头标记、轮次与首条消息</summary>
 
 <p>LLAMA2 忽略保存的 role，根据消息序号交替 user_role/assistant_role；系统为空时硬编码 [INST] 开头。第 0 条非空内容后仅补空格；空内容直接放当前奇偶标签。LLAMA3/4 trim 非空消息内容并包装各自 header/eot，二者标记不同。</p>
 <p>CHATGLM 的 name==chatglm2 决定 round 起点偏移，不能只看 style。CHATGLM3 不自动给每条消息追加 sep。CHATML 与 MPT 虽常共享 im_start/im_end 标记，但前者主动在 role 与 content 间放换行，后者依赖 spec.roles 自带换行。GEMMA3 第一条不重复 role，其默认系统模板已经带 user 开头。原有 all_separator_styles_render_like_python 测试给出 27 个 golden case；本增量阅读了测试，未执行它们。</p>
@@ -800,7 +800,7 @@
 <p>这些是已成文本的占位符处理，不是媒体解码器。</p>
 
 <details>
-<summary>展开源码细节 · 特殊文本风格：音频编号与 OCR 标记</summary>
+<summary id="handbook-chapter-detail-53">展开源码细节 · 特殊文本风格：音频编号与 OCR 标记</summary>
 
 <p>QWEN2_AUDIO 对非空内容 repeatedly replacen 第一处完整 audio_token，编号从 1 持续到后续消息；若替换后 token 与原值一样，就 break，避免没有 {idx} 时无限循环。PADDLE_OCR 只对 user role 删除 image_token 后紧邻的换行，非 user 内容沿用 sep；它不下载或处理图像。</p>
 <p>QWEN2_VL_EMBED 的最后一步要求 stop_str 为 One；Many 或 None 都报 InvalidStopString。内置 gme-qwen2-vl 为此配置单字符串。原测试分别给出音频编号、OCR 换行和 stop 类型行为；它们的预期已阅读，未运行 Rust 测试，也未做模型质量或多模态验证。</p>
@@ -814,7 +814,7 @@
 <p>registry 名称大小写精确匹配；别名可共享同一 spec 分支。</p>
 
 <details>
-<summary>展开源码细节 · 内置名称：同名不代表同一种消息风格</summary>
+<summary id="handbook-chapter-detail-54">展开源码细节 · 内置名称：同名不代表同一种消息风格</summary>
 
 <p>builtin_template 精确匹配传入名称，没有先 lower-case。llama-2 与 mistral/devstral 都走 LLAMA2 style，但后者系统包裹为 SYSTEM_PROMPT。chatml/chatml-llava 共用分支；llama_3_vision/llava_llama_3 共用 LLAMA3 分支。vicuna_v1.1 与 janus-pro 都交替分隔，sep、sep2、system 和 stop 不同。</p>
 <p>内置 spec 的默认 name/role/system/sep/stop 可能为空；缺 stop 并不意味着永不停止，因为 EOS、生成长度和 Scheduler 还有独立机制。注册表全文及下图覆盖剩余分支，不能把名称存在推断成相应模型已通过真实生成验证。</p>
@@ -828,7 +828,7 @@
 <p>多模态命名在此只对应文本模板定义。</p>
 
 <details>
-<summary>展开源码细节 · 其余内置模板：换行族、OCR 与音频</summary>
+<summary id="handbook-chapter-detail-55">展开源码细节 · 其余内置模板：换行族、OCR 与音频</summary>
 
 <p>换行族的 minicpmv 默认系统模板在 system_message 后补句点，minicpmo 使用 Qwen 系统文字，moss-vl 默认 system_message 为空，points-v15-chat 大部分字段沿用空默认。internvl-2-5 使用 MPT，role 字符串含换行，和 CHATML 主动插入换行的机制不同。</p>
 <p>phi-4-mm 用 endoftext10/11 图像/音频标记；kimi-vl 用 im_system/im_user/im_assistant 中间标记。deepseek-ocr 和 whisper 的 role/system 可为空，主要靠输入本身和 stop。gme-qwen2-vl 的 stop 是单值 endoftext；gemma-it 的 stop 是列表。UNLIMITED_OCR 的 sep2=Some(空字符串) 满足渲染所需的有值条件。所有具体字段可直接跳转固定源码查看。</p>
@@ -842,7 +842,7 @@
 <p>路径转小写；显式 --chat-template 会绕过这条推断。</p>
 
 <details>
-<summary>展开源码细节 · 模型路径推断：先匹配的分支决定模板</summary>
+<summary id="handbook-chapter-detail-56">展开源码细节 · 模型路径推断：先匹配的分支决定模板</summary>
 
 <p>points 用非字母数字分词后精确判断词；moss…vl、deepseek…vl2 用 find(prefix) 后剩余串 contains(suffix) 实现先后关系；其他多数为子串匹配。路径中重叠命中由代码顺序决定。MiniCPM v/o 4.6 与 4_6 变体直接 None，避免随后进入旧 minicpmv/minicpmo 模板；但它不是位于所有匹配之前的全局屏蔽。</p>
 <p>路径规则未命中时才尝试本地 config.json，读取 model_type 字符串，映射 moss_vl、internvl_chat、multi_modality、deepseek_vl_v2、minicpmv、minicpmo、phi4mm、deepseek-ocr、unlimited-ocr、paddleocr_vl。读取失败被 .ok()? 消化为 None；本函数不会从远程仓库下载配置。返回 None 后如何回退由上层 loader 决定，不能把 None 直接解释为 Chat 必定不可用。</p>
@@ -856,7 +856,7 @@
 <p>/v1/models 从配置构造一张卡，不等待 Scheduler。</p>
 
 <details>
-<summary>展开源码细节 · 模型发现与错误：静态信息不等于健康检查</summary>
+<summary id="handbook-chapter-detail-57">展开源码细节 · 模型发现与错误：静态信息不等于健康检查</summary>
 
 <p>models endpoint 只读 AppState.server_args 构造 ModelCard，不向 Scheduler 发请求，created 使用当前 unix seconds；因此可以在其他模型运行状态未知时仍形成卡片。model_card 的 root 与 id 相同，max_model_len 投影 model_config.context_len，owned_by 固定 sglang。</p>
 <p>error_payload 包含 object=error、message、type、param=null 与数字 code。401、5xx、其他状态分三类，404 也落到 BadRequestError。时间早于 Unix epoch 时返回 0；响应的 u32 时间转换超出范围夹到 MAX。SSE HTTP 200 与 error.code 并存是具体序列化规则，不能把 HTTP 200 单独当作业务成功。</p>
@@ -870,7 +870,7 @@
 <p>证据层次：源码阅读 → 文档检查 → 真实运行。</p>
 
 <details>
-<summary>展开源码细节 · 本地适配层已展开，外部契约仍需追踪</summary>
+<summary id="handbook-chapter-detail-58">展开源码细节 · 本地适配层已展开，外部契约仍需追踪</summary>
 
 <p>本增量审阅 openai.rs、chat.rs、completions.rs、models.rs、reasoning.rs、template.rs 的生产部分，以及 template_builtins.rs、template_loader.rs、template_legacy.rs、tools.rs；固定源快照还包含 guard、配置/请求/响应等支持文件，不把“保存文件”记作全文阅读。</p>
 <p>边界发现包含：Chat 缺省长度 None、局部 choice 上限差异、两种 usage 作用域、结构标签/JSON schema 冲突、流式单工具过滤的条件风险、Chat ragged top 切片的越界条件、legacy sep2 不读取、refusal 过滤与注释不一致。源码推演和原测试预期均不是本轮 Rust 执行结果。后续小节展开原生 MM payload、Qwen 处理与 typed buffer 交接；Dynamo 的具体 grammar/parser、其他 MM 家族以及未审源码族仍需继续，整项目标保持进行中。</p>
@@ -884,7 +884,7 @@
 <p>内置 Qwen 服务链路与外部处理器扩展各有边界。</p>
 
 <details>
-<summary>展开源码细节 · 原生多模态：三个接口层，两个注册表</summary>
+<summary id="handbook-chapter-detail-59">展开源码细节 · 原生多模态：三个接口层，两个注册表</summary>
 
 <p><code>ImageProcessorSpec</code> 面向 Python 批量图像处理；默认注册表仅加入 Inkling。服务的 <code>PipelineSpec</code> 是另一套枚举，本版本只有 QwenVl。<code>MmFamilyProcessor</code> 描述单项预处理、TokenLayout 与位置，而 driver 拥有控制流。<code>DecodedMedia</code> 当前只有 Image，Capabilities 的 video/audio 默认为 false。</p>
 <p>外层 <code>MmProcessor</code> 可由 <code>start_mm_workers_with_processor</code> 注入自定义实现，返回 Qwen 或 External 结果。它比 family 接口更外层，不能把 External 的 Image/Video/Audio 枚举当作内置 Qwen 的能力。内置 <code>QwenMmProcessor</code> 即使通过 trait 驱动 family，最终仍显式调用 <code>qwen_vl::pack_output</code>；扩展 family 还需要处理 drain 形状。</p>
@@ -898,7 +898,7 @@
 <p>image → video → audio 的顺序必须与预取规划一致。</p>
 
 <details>
-<summary>展开源码细节 · 媒体 payload：同一预取结果，两种消费方式</summary>
+<summary id="handbook-chapter-detail-60">展开源码细节 · 媒体 payload：同一预取结果，两种消费方式</summary>
 
 <p><code>resolve_media_work</code> 依次 collect image、video、audio，保留 processor_extensions；I/O 分支直接转移 Bytes，不复制该分配，统一计入新的 1280 MiB 请求预算。非 I/O 字符串调用 fetch_bytes_budgeted。消费完还检查有无多余 prefetched。</p>
 <p><code>to_mm_input</code> 是内置 Qwen 的另一条转换：先拒绝音视频和非空 processor_extensions，再把每个 I/O 对应的 Bytes 用 to_vec 复制成 ImageSource::Bytes；inline 字符串保留为 ImageSource::String。它拒绝零图像、缺失预取和 Preprocessed，但没有通用 resolver 的余项检查。两者都使用大小写敏感的 http://、https://、file:// 或绝对路径开头作为 I/O 判据；相对路径不会自动按文件读取。</p>
@@ -913,7 +913,7 @@
 <p>数量、远程单源与整请求预算不是同一个限制。</p>
 
 <details>
-<summary>展开源码细节 · 媒体预算：上限取决于入口和数据形态</summary>
+<summary id="handbook-chapter-detail-61">展开源码细节 · 媒体预算：上限取决于入口和数据形态</summary>
 
 <p>prefetch_all 先对所有子请求建立 plan，统计全部模态与配置上限；所有 plan 成功才启动 fetch。每请求有独立 ByteBudget，源之间并发且保持输出顺序，batch 全成功才写回 prefetched。全局 32 个 permit 包围 spawn_blocking 的等待；这些是等待 fetch 的 future 所持许可，不能仅据此推导已启动阻塞任务在 future 被丢弃后立即停止。</p>
 <p>可信本地路径调用 fetch_local_file_budgeted：要求 regular file，按 stat 长度预先 charge，最多读取 expected+1；文件增大时报错，短读退回差额。普通 fetch_bytes_budgeted 的 file 分支却走 read_capped，仍受 64 MiB 单源限制。driver 的 ImageSource::String 使用 fetch_bytes，单独创建 64 MiB 预算；Bytes 只在聚合 1280 MiB 检查中计数。因此一个超过 64 MiB 的本地文件，经过 API 预取成 Bytes，与直接作为 String 交给 parity driver 的限制不同。</p>
@@ -928,7 +928,7 @@
 <p>请求剩余额度也必须容纳本轮申请量。</p>
 
 <details>
-<summary>展开源码细节 · 按块预算：先申请，再读取，最后退回差额</summary>
+<summary id="handbook-chapter-detail-62">展开源码细节 · 按块预算：先申请，再读取，最后退回差额</summary>
 
 <p>ByteBudget 使用 AtomicU64 的 fetch_update + checked_sub，claim 成功才分配/读取；release 归还未填满的预留量。read_capped 不按实际下一块大小动态缩小 want，因此“剩余预算足够放实际文件”不总是充分条件：例如剩余 1 byte、一个 1 byte 的普通流，首轮仍申请 262144 bytes，先失败。这是源代码分支推演，不是本轮 Rust 运行结果；可信本地 reader 按 metadata 长度申请，行为不同。</p>
 <p>base64 分支 trim 两端空白，估算 ceil(encoded_len/4)×3 减去最多两个尾部 '='，先申请再使用 STANDARD decoder。解码成功退回估算差额，失败退回整笔。data URL 仅 split_once(',') 后取载荷，不验证 MIME 或 ;base64 标签。read_capped 的读异常直接返回，未填满的申请在该错误分支没有执行 release；整请求失败后预算随拥有者释放，不能据此宣称为可复用精确计量器。</p>
@@ -942,7 +942,7 @@
 <p>NO_PROXY 匹配的是解析后的 host 与显式端口。</p>
 
 <details>
-<summary>展开源码细节 · 远程获取：代理选择与超时属于 fetch 层</summary>
+<summary id="handbook-chapter-detail-63">展开源码细节 · 远程获取：代理选择与超时属于 fetch 层</summary>
 
 <p>两个 ureq Agent 分别通过 OnceLock 缓存；代理 Agent 在初始化时 try_proxy_from_env(true)，direct Agent 忽略环境代理。每次 http_get 从当前环境解析 REQUEST_TIMEOUT，host/port 命中 bypass 才选 direct。超时字符串解析为 u64，失败回到 3，而非把错误向上传播。</p>
 <p>NO_PROXY 按逗号分隔、trim、去前导点、转小写；主机可精确匹配或按 '.' 后缀匹配子域；IPv4 CIDR 仅对 IP 字面量做掩码比较。带端口项只有解析出有效端口时施加端口相等条件，未显式写端口的 URL 不等同于默认端口 Some(80/443)。这些是本地匹配规则，真实 TLS、重定向、代理与 DNS 行为仍由 ureq/运行环境决定，尚未执行集成验证。</p>
@@ -956,7 +956,7 @@
 <p>相同 par 接口按 Cargo feature 选择执行方式。</p>
 
 <details>
-<summary>展开源码细节 · 并发在哪里：服务请求池与扩展内部池</summary>
+<summary id="handbook-chapter-detail-64">展开源码细节 · 并发在哪里：服务请求池与扩展内部池</summary>
 
 <p>sglang-mm 的 default features 为空；python 与 parallel 独立。wheel 元数据显式开启二者，server 依赖 default-features=false。parallel 关闭时 try_map 使用普通 iter，for_chunks_mut 使用 chunks_mut，in_pool 直接调用闭包；这不是一个所有请求共享的单线程池。开启后调用同一个 Rayon 池，线程数来自有效正整数 SGL_MM_RS_THREADS，否则 available_parallelism 最多 8。</p>
 <p>服务 Runtime 在 Python 解析好 spec 后才启动 MM OS worker，数量至少 1；Python 自动值为 8。spawn_pool 没有给每个 MM worker 指定单独 core，线程继承 launch thread 已收窄的 affinity，与固定绑一个核不同。每个 worker 串行 recv/process/send，多个 worker 并发处理请求；发送 TmEvent 采用阻塞 send。不能从内置 API 的异步性质推导预处理无限并行。</p>
@@ -971,7 +971,7 @@
 <p>类身份、模型类型与 resample 共同决定能否走 Rust。</p>
 
 <details>
-<summary>展开源码细节 · 启动 spec：每一关都要与 Python 处理器对应</summary>
+<summary id="handbook-chapter-detail-65">展开源码细节 · 启动 spec：每一关都要与 Python 处理器对应</summary>
 
 <p>每关不匹配都会 return None；image_processor 的 do_* 属性缺省按 True，rescale_factor 缺省 None，因此缺失后者不能通过。支持的 model_type 为 qwen2_vl、qwen2_5_vl、qwen3_vl、qwen3_vl_moe、qwen3_5、qwen3_5_moe。pixel limits 优先取 image overrides，再取处理器属性或 size 的 shortest_edge/longest_edge。</p>
 <p>Python 构造 spec 的 try 只捕获 AttributeError 与 TypeError，不能把 int/float 的所有坏值都说成返回 None。Rust QwenVlProcessor::new 明确检查 patch_size、merge_size、temporal_patch_size 非零；没有在这一构造函数全面验证像素上限顺序、std 非零或所有乘法溢出。图表示正常配置的匹配链，而非任意恶意 spec 的完备验证证明。</p>
@@ -986,7 +986,7 @@
 <p>任何阶段返回 Err 都拒绝该请求；没有 Python fallback。</p>
 
 <details>
-<summary>展开源码细节 · driver：先处理媒体，再决定文本编码</summary>
+<summary id="handbook-chapter-detail-66">展开源码细节 · driver：先处理媒体，再决定文本编码</summary>
 
 <p>resolve 对 Bytes 借用切片，对 String 调用 fetch_bytes 并拥有新分配。driver 本身仍允许同步 URL/file 字符串；服务调用约定要求上层先预取 I/O，避免固定 MM worker 被网络或挂载点占住。CPU map 阶段先对原始编码字节算 BLAKE3，再 decode 与家族处理。</p>
 <p>prompt 决策发生在全部媒体处理之后，故没有 text/input_ids 的错误也可能在昂贵图像工作后才出现。非空 IDs 无需 tokenizer；空 IDs 与 None 均尝试 text。skip_tokenizer_init 下，worker 提供的闭包无法编码文本，会报“multimodal text prompts require input_ids”。</p>
@@ -1001,7 +1001,7 @@
 <p>解码、重采样和浮点运算顺序共同决定特征。</p>
 
 <details>
-<summary>展开源码细节 · RGB 与归一化：形状相同不代表逐位一致</summary>
+<summary id="handbook-chapter-detail-67">展开源码细节 · RGB 与归一化：形状相同不代表逐位一致</summary>
 
 <p>decode_rgb 使用 image::load_from_memory，随后仅允许四种 8bit ColorType；16bit 等输入被拒绝，避免 to_rgb8 重缩放与 PIL 截断行为混淆。Cargo 声明启用 jpeg/png/webp/gif/bmp 解码器；本轮没有逐格式实际解码或对比 HF。</p>
 <p>Qwen 在构造时按 resample 建立三通道 LUT。AtenU8 把 255 合入 mean/std，Pil 保留分步 rescale→normalize；数学上等价的实数表达式在 f32 舍入后不能互换。原始 normalize_lut_differs_per_resampler 测试的 128 项差异是已阅读的测试预期，不是本轮执行结果。Alpha、EXIF、特殊格式和外部 processor 兼容性不能由四个 ColorType 推导为全面一致。</p>
@@ -1015,7 +1015,7 @@
 <p>factor = patch_size × merge_size。</p>
 
 <details>
-<summary>展开源码细节 · smart_resize：先对齐，再按像素预算调整</summary>
+<summary id="handbook-chapter-detail-68">展开源码细节 · smart_resize：先对齐，再按像素预算调整</summary>
 
 <p>高度或宽度为零返回 empty image；长宽比严格大于 200 才拒绝，所以恰等于 200 通过此关。初始尺寸使用 Python 式 round-half-to-even 后乘 factor，并至少为 factor。若初始面积大于 max_pixels，用原始面积计算 beta=sqrt(HW/max)，两边 floor 到 factor 倍数；否则若低于 min_pixels，用 sqrt(min/HW) 放大并 ceil 对齐。</p>
 <p>上下限分支互斥，最后只再次检查尺寸是否为零，并没有循环重新平衡面积，也没有在这里验证 min≤max。下采样可能把极薄一边 floor 到零，显式 Err 防止继续进入 resize/patchify。随后 process_item 再检查 patch grid 非空且能被 merge_size 整除。</p>
@@ -1030,7 +1030,7 @@
 <p>两次一维 pass 之间保存为 u8，不能随意融合。</p>
 
 <details>
-<summary>展开源码细节 · 重采样：共享几何，不同定点权重精度</summary>
+<summary id="handbook-chapter-detail-69">展开源码细节 · 重采样：共享几何，不同定点权重精度</summary>
 
 <p>precompute_coeffs 使用 center=(x+0.5)×scale，filter scale=max(1,scale)，边界裁到输入范围；每个输出点权重和非零时归一化。Lanczos support=3、核 sinc(x)×sinc(x/3)；Bicubic support=2、a=-0.5。</p>
 <p>PIL 使用22 bit定点精度；AtenU8 在每个轴的归一化权重集合中找最大绝对权重，选择满足 i16 范围条件的最大精度（候选1..22，不包含22）。权重按正负分别加减0.5再转i32。每通道累加从 1&lt;&lt;(prec−1) 开始，clip8 将结果夹到0..255并右移。</p>
@@ -1045,7 +1045,7 @@
 <p>示例 H=4，W=8，patch=2，merge=2，temporal=2。</p>
 
 <details>
-<summary>展开源码细节 · patchify：先按合并块排列 patch，再排通道与时间</summary>
+<summary id="handbook-chapter-detail-70">展开源码细节 · patchify：先按合并块排列 patch，再排通道与时间</summary>
 
 <p>gh=H/ps、gw=W/ps，输出 [gh×gw, 3×tps×ps²]。patch 顺序为 (gh/m, gw/m, m, m)，不是简单跨整行逐 patch 扫描。示例 gh=2、gw=4：顶行 patch 编号 0,1,4,5，底行 2,3,6,7。</p>
 <p>每个 patch 内按 (C,tps,py,px) 展平；先写该通道 t=0 的 ps² 值，再复制到该通道剩余时间切片。静态图片的 temporal 维是重复帧，grid_t 仍为1，不应据 temporal_patch_size=2 宣称支持视频。</p>
@@ -1060,7 +1060,7 @@
 <p>每项 offset 是展开后闭区间；普通 token 不重新编码。</p>
 
 <details>
-<summary>展开源码细节 · TokenLayout：替换占位符，保留原文本 token</summary>
+<summary id="handbook-chapter-detail-71">展开源码细节 · TokenLayout：替换占位符，保留原文本 token</summary>
 
 <p>Qwen 对每个 Grid 计算 t×h×w/merge²，交 layout_by_placeholder。它先数占位符是否与媒体项数完全相等，再用 Text(range) 和 Media(item,Repeat) 描述扩展；普通 token 原样复制，不把拼接后的文本重新 tokenize。</p>
 <p>示例 [7,I,8,I,9]，counts=[2,3] → [7,I,I,8,I,I,I,9]，offsets=[(1,2),(4,6)]。结构化 family 可用 Explicit([90,5,5,91])，同样只消耗一个原占位 token，所得 offset 包含显式序列里的包装标记。</p>
@@ -1075,7 +1075,7 @@
 <p>示例3个文本 + 2×3媒体网格 + 2个文本。</p>
 
 <details>
-<summary>展开源码细节 · M-RoPE：媒体 token 数与位置推进量不同</summary>
+<summary id="handbook-chapter-detail-72">展开源码细节 · M-RoPE：媒体 token 数与位置推进量不同</summary>
 
 <p>输入len=11，媒体offset=(3,8)，grid=[1,4,6]，merge=2，因此媒体坐标尺寸为1×2×3、共有6个token。前3个文本在三条轴均为0,1,2；媒体加base=3后，t轴全3，h轴为3,3,3,4,4,4，w轴为3,4,5,3,4,5。媒体后的位置基准只前进max(1,2,3)=3，尾部文本位置为6,7。</p>
 <p>三行最大值7，delta=max+1−input_len=−3。positions按row-major [3,input_len]展平；不是每个token的三元组连续交错。Qwen packing与Python reshape(3,-1)采用同一布局。</p>
@@ -1090,7 +1090,7 @@
 <p>不是任意 family 的通用命名张量传输。</p>
 
 <details>
-<summary>展开源码细节 · Qwen pack：泛型 Output 收束成专用 drain 形状</summary>
+<summary id="handbook-chapter-detail-73">展开源码细节 · Qwen pack：泛型 Output 收束成专用 drain 形状</summary>
 
 <p>pack_output 明确只接受 MRope 和 F32，并在每项 aux 中查找第一个匹配的 image_grid_thw/I64。feature数据按项extend到新总缓冲，不保留每项原Vec分配。grid直接读 [0],[1],[2] 并 as u32，未在pack里重新验证长度、正值、feature.shape或所有offset关系。</p>
 <p>这些约束在当前内置Qwen producer中由固定生成逻辑保证；替换family时不能只实现trait就认为自动获得任意张量兼容。源码TODO也指向第二个形状不同的family加入时需要通用named-tensor handoff。ExternalMmEncodedEntry则走另一条已验证的结构，不能把它的shape检查错误归给Qwen pack。</p>
@@ -1104,7 +1104,7 @@
 <p>同一图像的不同编码字节可产生不同身份。</p>
 
 <details>
-<summary>展开源码细节 · 内容身份：计算哈希与调用者覆盖分开</summary>
+<summary id="handbook-chapter-detail-74">展开源码细节 · 内容身份：计算哈希与调用者覆盖分开</summary>
 
 <p>parse_caller_hash 仅剥离小写前缀0x，要求剩余非空且每个byte为ASCII十六进制，再截最后16个hex字符。大写hex数字允许，但0X前缀、空白、正负号不在这个解析器接受集合；不能把注释“as Python int(hex,16)”理解为语法完全相同。</p>
 <p>["ff","not-hex","0x10"] 对三个计算值逐项得到255、保留第二值、16；完整64位hex串取低64bit，最终_compute_pad_value只取低30bit再加shift。整个调用者列表数量不匹配则不做部分zip覆盖。</p>
@@ -1119,7 +1119,7 @@
 <p>feature 缓冲与请求控制消息走两条通道。</p>
 
 <details>
-<summary>展开源码细节 · 结果先 park，再发事件；取消靠迟到结果清理</summary>
+<summary id="handbook-chapter-detail-75">展开源码细节 · 结果先 park，再发事件；取消靠迟到结果清理</summary>
 
 <p>worker先拿走caller hashes，再调用processor；External结果先validate，之后才应用hash覆盖。成功时以rid.as_str()插入Arc&lt;Mutex<code>&lt;HashMap&gt;</code>&gt;，然后返回expanded IDs；run据此发送MmEncoded，失败发MmFailed。大feature缓冲不放进TmEvent。</p>
 <p>Intake收到MmEncoded先从pending_mm移除请求，存在则更新IDs并进入PreSendValidating；后续失败统一fail并purge。若请求早已取消，pending不存在，迟到事件分支purge已park的结果。on_abort移除pending，并继续发送scheduler abort，不会在这里中断正在运行的图像处理。</p>
@@ -1134,7 +1134,7 @@
 <p>feature_dim 由总数据量与总 patch 行数推得。</p>
 
 <details>
-<summary>展开源码细节 · SHM 切分：每项一段，失败整批退回 inline</summary>
+<summary id="handbook-chapter-detail-76">展开源码细节 · SHM 切分：每项一段，失败整批退回 inline</summary>
 
 <p>park_features_in_shm先求Σ(t×h×w)，若为0或features.len不能整除总行数，直接复制成Inline。否则dim=总元素数/总行数，按每项rows×dim连续切片；示例grid=[1,2,2]和[1,1,2]，总6行，18元素得dim=3，两段分别12与6元素。</p>
 <p>任意ShmSegment::create返回Err时，函数返回整个features的Inline副本；已有segments局部Vec被drop，因此先前创建的段会unlink。该fallback处理可返回的Rust错误，不包括所有进程级故障。Rust create使用shm_open、ftruncate、mmap、copy、munmap，没有Python创建路径中Linux的posix_fallocate预留；不能把注释“/dev/shm full会回退”外推为耗尽场景已经全覆盖，未做故障注入。</p>
@@ -1149,7 +1149,7 @@
 <p>Linux materialize 使用私有写时复制映射。</p>
 
 <details>
-<summary>展开源码细节 · 共享内存所有权：Rust unlink 责任何时转给 Python</summary>
+<summary id="handbook-chapter-detail-77">展开源码细节 · 共享内存所有权：Rust unlink 责任何时转给 Python</summary>
 
 <p>ShmSegment::create使用O_CREAT|O_EXCL|O_RDWR、权限0600；fd创建成功即建立持有name的对象，后续ftruncate/mmap失败依靠Drop清理name。成功复制后munmap，段名保留。命名包含pid、AtomicU64计数器和item；源码指出进程崩溃仍可能留下旧pid段，并非恢复扫描机制。</p>
 <p>take_mm_result把ShmSegment通过into_name交给Python，ManuallyDrop解除Rust unlink职责。Python wrap_encoded通过__new__ + __setstate__直接建stub，以便未经过pickle的rank0也获得映射。__setstate__捕获打开/reshape异常，记录_materialization_error，尽量让所有TP rank完成广播。</p>
@@ -1164,7 +1164,7 @@
 <p>零拷贝只描述指定缓冲区，不是整个请求。</p>
 
 <details>
-<summary>展开源码细节 · 调度器 drain：共享特征，仍有小对象与元数据分配</summary>
+<summary id="handbook-chapter-detail-78">展开源码细节 · 调度器 drain：共享特征，仍有小对象与元数据分配</summary>
 
 <p>lib.rs把inline Vec和mrope Vec通过IntoPyArray交给NumPy拥有。Python以feature_dim reshape为二维视图，再按grid行数切片。zip(grids,hashes,offsets)自身会按最短序列结束，没有在wrap_encoded中统一长度检查；内置producer的关系不应替代外部任意输入验证。</p>
 <p>每项构造MultimodalDataItem，带Image模态、预计算hash、单个inclusive offset、image_grid_thw tensor。SGLANG_MM_PRECOMPUTE_HASH开启时立即set_pad_value；否则保留hash供后续使用。mrope_position_delta由新torch.tensor([[delta]])建立，故“wrapper全部copy-free”应理解为避免大feature重复工作。</p>
@@ -1179,7 +1179,7 @@
 <p>外部处理器复用 worker，但自行定义媒体语义。</p>
 
 <details>
-<summary>展开源码细节 · External 结果：检查形状乘积与 token 范围</summary>
+<summary id="handbook-chapter-detail-79">展开源码细节 · External 结果：检查形状乘积与 token 范围</summary>
 
 <p>ExternalMmEncodedEntry::validate逐item执行checked_mul与数据长度比较，随后校验每个offset的start/end。空offset列表可以通过；0维导致乘积0时零长度数据可以通过；空shape的乘法初值1意味着单元素标量可通过。它不要求所有token被媒体覆盖、不禁止不同item span重叠，也不验证model_specific_data或各token ID的模型语义。</p>
 <p>worker先验证再覆盖hash和park。from_entry把对应Vec移入NumPy，保留shape和feature_is_bf16标志；u16是BF16原始位，Python消费者需要reinterpret而非数值cast。External返回的顶层Qwen字段为空、mrope为空，items/token_ids置于external_*字段，普通Qwen wrap_encoded不能自动成为通用适配器。</p>
@@ -1194,7 +1194,7 @@
 <p>preprocess、process_mm 与独立位置函数不是同一验收。</p>
 
 <details>
-<summary>展开源码细节 · parity 入口：可驱动原生函数，但覆盖范围不同</summary>
+<summary id="handbook-chapter-detail-80">展开源码细节 · parity 入口：可驱动原生函数，但覆盖范围不同</summary>
 
 <p>Qwen Python绑定在py.detach里运行preprocess与process_mm，之后将结果Vec交给NumPy。process_mm设置text=None；tokenizer闭包恒返回“native parity API requires input_ids”，因此空IDs与缺省IDs不能靠这个入口编码文本。String来源仍走driver的同步fetch，不经过server API prefetch。</p>
 <p>本轮已审阅内置Qwen、driver、token_layout、fetch、并发开关、worker、result store、SHM与Python包装相关生产实现。算例来自可追溯的源码推演及原测试断言；运行环境的rustc命令不可用，未安装新工具链，也未执行Rust、真实HF处理器、HTTP/MM/GPU或多rank故障测试。</p>
@@ -1209,7 +1209,7 @@
 <p>Python 扩展子模块存在，不代表服务 pipeline 已接入。</p>
 
 <details>
-<summary>展开源码细节 · 两种家族扩展，三种不同入口</summary>
+<summary id="handbook-chapter-detail-81">展开源码细节 · 两种家族扩展，三种不同入口</summary>
 
 <p>第35章前面的 Qwen 服务链路不能直接套用到另两种家族。<code>lib.rs</code> 导出 common、inkling、dsv41、qwen_vl 四个 Python 子模块；<code>default_registry</code> 只注册 InklingProcessor；<code>PipelineSpec</code> 则只有 QwenVl。这是三个不同的可达性集合。</p>
 <p>Inkling 的实际 Python 适配器调用 <code>rescale_patchify_hash</code>，先由 PIL 解码；trait 的 <code>preprocess_batch</code> 和 Python 另一个入口 <code>preprocess_images</code> 才在 Rust 内从编码字节解码。DeepSeek V4.1 的 Python 包装调用 dsv41.resize_patchify，尺寸与 padding 计划在 Python 中生成，Rust 接收已解码 RGB。不能因 crate 中有某 family 目录，就宣称原生 Rust HTTP 服务已支持该 family。</p>
@@ -1223,7 +1223,7 @@
 <p>跨图解码并发与单图 patch 分片属于不同层次。</p>
 
 <details>
-<summary>展开源码细节 · Inkling：PIL 并发解码，逐图调用 Rust</summary>
+<summary id="handbook-chapter-detail-82">展开源码细节 · Inkling：PIL 并发解码，逐图调用 Rust</summary>
 
 <p><code>preprocess</code> 先串行 <code>_load_image_bytes</code> 得到 raw_list，然后全局 ThreadPoolExecutor(max_workers=8) 用 map 解码 RGB；map 结果与原输入顺序一致。它先把所有 arrays 收集为 list，再按 zip(arrays,raw_list) 逐图同步调用 Rust，代码没有在这一 for 循环内并发提交多张图。</p>
 <p>Rust 对每图校验 patch_size、HWC 三通道和 C-contiguous；对 raw_bytes 算 BLAKE3，再把 RGB slice 复制到 Vec。两步都位于 <code>py.detach</code> 之前；detach 内才做 scaled_dims、可选 Lanczos resize 与 patchify。NumPy 输出通过 IntoPyArray 接管 Vec。故“释放 GIL”不能扩展为原始字节哈希和 RGB 复制全在 detach 内。</p>
@@ -1238,7 +1238,7 @@
 <p>默认 frac=2；已大于 cap 的图像保持原尺寸。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 缩放：2048 只限制增长</summary>
+<summary id="handbook-chapter-detail-83">展开源码细节 · Inkling 缩放：2048 只限制增长</summary>
 
 <p>Python <code>_validate_image_rescale</code> 要求 frac 为 None 或正有限数；cap 为 None 或正数，非空 cap 还要求 frac&gt;1。原 Python 构造器与 <code>_encode_image_bytes</code> 都校验；Rust 适配器的构造器只是保存参数，没有调用这段校验。Rust scaled_dims 本身也没有同等配置验证，因此不能把 Python 构造器的错误行为自动归给 Rust adapter。</p>
 <p>计算 target=long_edge×frac，cap 有值则 target=min(target,max(cap,long_edge))。这样 3000×1000 在默认 2/2048 下仍为3000×1000，1200×600 则变成2048×1024。缩放每一维用 floor(value×ratio+0.5)，正尺寸采用半数向上取整；5×3、frac=1.5、无 cap 得到8×5，而非 Python round 的8×4。frac=None 或 long_edge=0 直接返回原尺寸。</p>
@@ -1253,7 +1253,7 @@
 <p>例：H=W=4，patch=2 → 2×3，共6个 patch。</p>
 
 <details>
-<summary>展开源码细节 · Inkling patch 网格：宽度总多留一列</summary>
+<summary id="handbook-chapter-detail-84">展开源码细节 · Inkling patch 网格：宽度总多留一列</summary>
 
 <p>高度 nph=ceil(H/ps)，宽度 npw=floor(W/ps)+1。只有宽度恰能整除 ps 时，最后一列才全部为 padding；不能把它写成“所有图像额外一个全空 patch”。高度没有对应的无条件额外行。例4×4、ps=2，patch编号按空间行优先为上行0/1/2、下行3/4/5，2和5全padding；若W=3，右列则包含一列真实像素与一列padding。</p>
 <p>每 patch 内 HWC 顺序，RGB通道相邻；越过底部或右侧就填每通道 pad_bits。并行切分单位为 npw×ps²×3，整行片段互不重叠。分配为 nph×npw×ps²×3 个u16。</p>
@@ -1268,7 +1268,7 @@
 <p>时间维 expand 为两份视图；不等于数据立刻翻倍。</p>
 
 <details>
-<summary>展开源码细节 · Inkling：u16 是 BF16 位模式</summary>
+<summary id="handbook-chapter-detail-85">展开源码细节 · Inkling：u16 是 BF16 位模式</summary>
 
 <p>Rust LUT 通过 OnceLock 建立3×256个 BF16 位模式：先 f32(pixel)×f32(1/255)，再减 mean、除 std、舍入 BF16。pad_raw 为−1/255，使用同样的通道 mean/std，既不是原像素0归一化，也不是归一化后的0。</p>
 <p>Python <code>torch.from_numpy(bits).view(torch.bfloat16)</code> 是位重解释，随后 view(N,1,p,p,3).expand(N,2,p,p,3)。本轮真实 NumPy/Torch CPU 算例验证：与 NumPy 共享底层地址，时间维 stride=0，修改一个底层位模式两个时间切片同时变化；torch.cat([view,view]) 后获得新存储和非零时间步长。</p>
@@ -1283,7 +1283,7 @@
 <p>解码器、批处理和 hash 返回值要分别核对。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 的五个 Python 入口并不等价</summary>
+<summary id="handbook-chapter-detail-86">展开源码细节 · Inkling 的五个 Python 入口并不等价</summary>
 
 <p>五个入口均经 check_ps 拒绝 patch_size=0；NumPy入口要求三维u8，另检查3通道和连续切片。decode入口使用 common::decode_rescale，在 Rust decoder 里受8bit颜色类型限制；rescale_patchify_hash接受已经由PIL转RGB的数组，不再经过该decoder。</p>
 <p>Python binding 的 usize 参数转换、Rust decode 颜色支持和调用者图像类型约束不是同一个检查层。batch try_map 发生在 detach 内，内部 parallel feature 决定是否走 Rayon；整个API的返回顺序与输入对应。原测试对不同入口分开检查，也不能由一个入口通过推导全部入口逐位等价。</p>
@@ -1297,7 +1297,7 @@
 <p>prompt 按出现顺序展开，mm_items 按模态分组。</p>
 
 <details>
-<summary>展开源码细节 · Inkling：输入字节决定图像 hash</summary>
+<summary id="handbook-chapter-detail-87">展开源码细节 · Inkling：输入字节决定图像 hash</summary>
 
 <p><code>_load_image_bytes</code> 对 bytes/bytearray/memoryview 保留编码内容；路径读取文件。PIL、NumPy与Tensor输入会转换RGB并编码PNG，此时Rust hash的“原始字节”就是这份新PNG，而非某个不可追溯的原始文件。HTTP/data URL在此层明确拒绝，交由上游resolver处理；resolver已在第30章展开。</p>
 <p>Rust content_hash_u64 是BLAKE3摘要前8bytes、big-endian。Python原image processor不返回content_hashes；Rust适配器会返回，assemble把其逐项写进图像MultimodalDataItem.hash。音频在此处不设hash。这个值不能直接与Python SHA-256路径哈希比较。</p>
@@ -1312,7 +1312,7 @@
 <p>先选实际后端，再交父类计算预处理指纹。</p>
 
 <details>
-<summary>展开源码细节 · DeepSeek V4.1：后端优先级有先后</summary>
+<summary id="handbook-chapter-detail-88">展开源码细节 · DeepSeek V4.1：后端优先级有先后</summary>
 
 <p>初始化默认cpu。backend=pil或disable_fast为真先确定CPU，即使GPU环境开关开启也不走GPU；否则GPU环境开关优先；否则仅auto尝试加载Rust dsv41.resize_patchify，其余配置保持CPU。</p>
 <p>auto加载捕获ImportError、OSError、RuntimeError、AttributeError，记录warning并回到PIL。ValueError不在此捕获集合；加载器对无效RustBuildMode会抛ValueError。成功则保存partial(patchify_image_rust,resize_patchify=...)。这整个解析在super().__init__之前，父类取指纹时能看到真实选择。后来某张图预处理报错没有逐请求PIL重试分支。</p>
@@ -1327,7 +1327,7 @@
 <p>LLM 网格每一行还要计入换行，加首尾2个位置。</p>
 
 <details>
-<summary>展开源码细节 · 图像预算：ViT patch 数不是 LLM token 数</summary>
+<summary id="handbook-chapter-detail-89">展开源码细节 · 图像预算：ViT patch 数不是 LLM token 数</summary>
 
 <p>plan_image_grid先将过宽图的规划宽度限制为height×vision_max_wh_ratio（严格大于才改宽度），再按min_pixels放大，int截断尺寸，然后ceil到patch倍数。llm_grid对ViT网格除downsample_ratio后分别ceil；token预算为lh×(lw+1)+2。</p>
 <p>超出max_n_token时safe_resize调用一次solve_resize_ratio并assert结果不超预算，不是循环迭代。令aspect=H/W，w*=sqrt((max−2)/aspect+0.25)−0.5，h*=w*×aspect；一般分支用两方向可容纳的floor网格计算beta，再floor回patch倍数。极高分支只保留一列，输出((max−2)//2×cell,cell)；极宽分支一行，输出(cell,(max−3)×cell)，cell=patch×downsample。</p>
@@ -1342,7 +1342,7 @@
 <p>例：原图17×7 → 目标20×8，右侧留1列。</p>
 
 <details>
-<summary>展开源码细节 · DeepSeek V4.1：先规划，再居中填充</summary>
+<summary id="handbook-chapter-detail-90">展开源码细节 · DeepSeek V4.1：先规划，再居中填充</summary>
 
 <p>prepare_image将原图convert RGB，取得目标大小和LLM网格。原宽度&gt;=ratio×高度时stretch到目标；此处比较为&gt;=，规划宽度裁剪却是&gt;。不stretch时比较原图/目标宽高比，保留一边目标长度，另一边用Python round计算，top/left再round((目标−缩放)/2)。这是ties-to-even，不是Inkling缩放的floor(x+0.5)。</p>
 <p>本轮17×7、patch4、downsample3、min_pixels64、max_tokens32、max_wh_ratio4得到目标H8/W20，resize H8/W19，top=left=0。水平方向只剩1列，round(0.5)=0把它放到右侧。RGB像素保持原始7×17×3，plan是单独字典，不预先把padding写进原数组。</p>
@@ -1357,7 +1357,7 @@
 <p>每个 patch 是完整通道平面；不同于 Inkling HWC。</p>
 
 <details>
-<summary>展开源码细节 · Rust V4.1：验证几何后按 CHW 打包</summary>
+<summary id="handbook-chapter-detail-91">展开源码细节 · Rust V4.1：验证几何后按 CHW 打包</summary>
 
 <p>Rust resize_patchify拒绝零输入/目标/resize/patch、目标不能整除patch、resize越界、top/left放不下resize矩形、RGB输入长度与checked h×w×3不符。再对输出h×w×3做checked乘法，之后PIL Bicubic resize；这组显式检查不等于所有内存资源/极端算术问题均已证明安全。</p>
 <p>每调用创建256项BF16 LUT：((u8/255)−0.5)/0.5。输出按整patch分片并行，patch编号空间行优先，内部循环c→y→x。矩形外像素填127，归一化约−1/255，而非0。Python wrapper输入HWC RGB并to_vec复制，detach内计算；输出u16经IntoPyArray交出，Pythonview BF16并reshape[N,3,p,p]。</p>
@@ -1372,7 +1372,7 @@
 <p>名称为 GPU 的函数实际在输入 tensor 的 device 上执行。</p>
 
 <details>
-<summary>展开源码细节 · GPU 后端：先传 RGB 与计划，模型端再加工</summary>
+<summary id="handbook-chapter-detail-92">展开源码细节 · GPU 后端：先传 RGB 与计划，模型端再加工</summary>
 
 <p>process_mm_data_async对每张图await asyncio.to_thread，当前for循环逐项等待，并非对所有图gather。gpu后端的feature仍为原始[3,H,W]uint8；n_vit_h/w来自plan，另附dsv41_gpu_plan。cpu/rust后端则已是[N,3,p,p]的BF16 patches。keep_mm_features_on_device单独由feature transport决定，两者不能混为“GPU后端开关”。</p>
 <p>materialize_image_gpu先float并加batch维，对两个目标尺寸依次F.interpolate(bicubic,align_corners=False,antialias=True)，每次round/clamp到0..255，再padding、normalize、BF16与patch重排。两次pass之间的整数化属于输出语义，不能随意合成单次float插值。</p>
@@ -1387,7 +1387,7 @@
 <p>例：LLM 图像网格2×3 → 10个位置。</p>
 
 <details>
-<summary>展开源码细节 · 同一个 image_token_id，四种位置角色</summary>
+<summary id="handbook-chapter-detail-93">展开源码细节 · 同一个 image_token_id，四种位置角色</summary>
 
 <p>image_token_types返回[START]+([IMAGE]×lw+[NEW_LINE])×lh+[END]，类型编号0/1/2/3。2×3网格的types为[0,1,1,1,2,1,1,1,2,3]，总长10；input_ids中的10个位置却全部是同一个image_token_id，不直接存四种特殊ID。</p>
 <p>processor先要求image占位符数量与已加载图像数完全相同，依次扩展并记录闭区间(start,start+count−1)。普通token保持原值。preserve_processor_input_ids和prefer_tokenized_input均为True；传入list则直接作为ids，字符串才processor.encode。</p>
@@ -1402,7 +1402,7 @@
 <p>patch 几何、LLM 网格与输入 offset 必须闭合。</p>
 
 <details>
-<summary>展开源码细节 · 模型入口：完整图像 span 交给共享嵌入器</summary>
+<summary id="handbook-chapter-detail-94">展开源码细节 · 模型入口：完整图像 span 交给共享嵌入器</summary>
 
 <p>get_image_feature逐项重建features并读取n_vit_h/w。plan存在才调用延迟materialize；否则pixels已是patch。vision与aligner的具体算子、权重及并行机制属于模型章节，不能由这里的调用关系推导性能或质量。</p>
 <p>span分配在image_start所在device/dtype，长度为types长度；图像feature行只填types==1的槽位。返回list保留items顺序。_prepare_mm_embeddings把各请求的mm_inputs、prefix/extend长度、克隆后的input_ids交给共享embedder，结果写forward_batch.mm_input_embeds。</p>
@@ -1417,7 +1417,7 @@
 <p>后端字段进入 fingerprint，不自动证明所有缓存调用闭合。</p>
 
 <details>
-<summary>展开源码细节 · 内容身份与处理配置身份分开核对</summary>
+<summary id="handbook-chapter-detail-95">展开源码细节 · 内容身份与处理配置身份分开核对</summary>
 
 <p>BaseMultimodalProcessor在preprocess cache启用或uses_media_artifacts_without_cache时才build_processor_fingerprint。基础payload包括wrapped processor类、gpu_image_decode、image_processor_backend、feature_transport和image/video/audio配置；支持typed fingerprint provider的wrapped processor还可贡献payload。</p>
 <p>build_processor_fingerprint另纳入transformers版本、processor类、model_type/architectures、model revision、disable_fast和mm_process_config等，再canonical JSON摘要。V4.1显式加实际后端，避免auto在不同环境解析为不同实现时仅凭“auto”字符串认定同类。</p>
@@ -1432,7 +1432,7 @@
 <p>声明存在、调用可达与输出语义是三件事。</p>
 
 <details>
-<summary>展开源码细节 · 通用图像原语不能替代家族布局</summary>
+<summary id="handbook-chapter-detail-96">展开源码细节 · 通用图像原语不能替代家族布局</summary>
 
 <p>common/transforms.rs保留allow(dead_code)，注释明确有原语尚未接入已编译processor。固定commit的符号检索中，normalize_rgb_f32、pad_to_grid、extract_patches_hwc仅出现在定义与README列表，没有生产调用点；此结论限定当前跟踪源码与这些符号。</p>
 <p>patch_grid对两边均ceil，Inkling grid却是高ceil、宽floor+1；DeepSeek V4.1需要CHW patch，并以127原像素填充；Qwen又有merge块与temporal内部重排。即使几者都归一化和patchify，也不可以机械共用输出布局。</p>
@@ -1447,7 +1447,7 @@
 <p>本轮执行 Python CPU 函数；原 Rust 集成测试只阅读。</p>
 
 <details>
-<summary>展开源码细节 · 家族 parity：测试入口与证据强度分开</summary>
+<summary id="handbook-chapter-detail-97">展开源码细节 · 家族 parity：测试入口与证据强度分开</summary>
 
 <p>test_golden读取npz并检查Rust patchify、PNG decode与batch，另要求至少4个fixtures。generate_golden通过bench_parity.ref_patchify生成，其内部仍调用原Python _fill_patches_numba，因此黄金值不是独立实现。原integration对PNG/PIL等要求exact，对JPEG容许max_abs&lt;0.25；这是测试断言，不是本轮实测结果，也不能据历史“decoder difference”提示认定当前PIL先解码的Rust adapter一定存在解码差异。</p>
 <p>test_resize_parity把不同resampler分别对照PIL/torchvision，含固定样例、随机样例、scaled_dims和decode-resize；其中decode_patchify的参考也复用Rust patchify，主要隔离resize。test_hash_fetch核对raw hash透传与lazy feature hash，其打印“concurrent resolve”不改变实际inline resolver调用；计时段也不是Rust/GPU吞吐测量。</p>
@@ -1455,4 +1455,4 @@
 <p>源码依据：<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/tests/test_golden.py#L1-L45" target="_blank" rel="noopener noreferrer">test_golden.py:1–45</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/tests/generate_golden.py#L1-L40" target="_blank" rel="noopener noreferrer">generate_golden.py:1–40</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/bench/bench_parity.py#L19-L47" target="_blank" rel="noopener noreferrer">bench_parity.py:19–47</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/tests/test_integration.py#L29-L86" target="_blank" rel="noopener noreferrer">test_integration.py:29–86</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/tests/test_resize_parity.py#L1-L160" target="_blank" rel="noopener noreferrer">test_resize_parity.py:1–160</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/tests/test_hash_fetch.py#L59-L108" target="_blank" rel="noopener noreferrer">test_hash_fetch.py:59–108</a>。</p>
 </details>
 
-<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-34/">← 34 模型网关：协议、路由与可靠性</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a><a href="/LLMOpsGuide/knowledge/sglang/chapter-36/">36 会话、插件、Connector 与 Ray 部署 →</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：前缀树、KV 页表"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.Y9kCsvk7.js"></script></body></html>
+<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-34/">← 34 模型网关：协议、路由与可靠性</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a><a href="/LLMOpsGuide/knowledge/sglang/chapter-36/">36 会话、插件、Connector 与 Ray 部署 →</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" data-symbol-index="/LLMOpsGuide/api/chapter-symbol-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：RadixCache 或前缀树"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.CHFewRXX.js"></script></body></html><script type="module">function e(){let e=``;try{e=decodeURIComponent(location.hash.slice(1))}catch{return}let t=document.getElementById(e);if(!t?.closest(`#chapter-text`))return;let n=!1;for(let e=t.closest(`details`);e;e=e.parentElement?.closest(`details`)||null)e.open||(e.open=!0,n=!0);n&&requestAnimationFrame(()=>t.scrollIntoView({block:`start`}))}e(),window.addEventListener(`hashchange`,e);</script>

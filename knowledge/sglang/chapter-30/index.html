@@ -14,7 +14,7 @@
 <p>先确定媒体由谁处理、编码在哪里执行，再看特征如何进入 LLM。解码、编码、传输与语言模型计算是不同阶段，排查 TTFT 时需要分别观察。</p>
 
 <details>
-<summary>展开源码细节 · 从媒体入口到语言模型执行</summary>
+<summary id="handbook-chapter-detail-1">展开源码细节 · 从媒体入口到语言模型执行</summary>
 
 <p>处理器发现不是只按文件名查表。import_processors 遍历 package 中的非 package 模块，导入失败记录 warning 并继续；只登记在本模块定义、继承 BaseMultimodalProcessor、声明 models 的类。get_mm_processor_cls 根据 hf_config.architectures 及解析后的 model_impl 选择；Transformers 路径要求 supports_transformers_backend，否则继续找，最终可落到 TransformersAutoMultimodalProcessor。原生路径找不到时返回 None，get_mm_processor 抛出包含已注册架构的 ValueError。源码有实现文件，并不证明运行环境已成功导入它。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/multimodal_processor.py#L1-L89" target="_blank" rel="noopener noreferrer">发现、注册与后端选择</a>。</p>
 <p>TokenizerManager 先规范化 image/video/audio 列表、校验媒体限制及 mm_content_hashes，然后选择文本或已 token 化的输入交给 processor。language_only 和 encoder_transfer_backend 决定是否先 recv_mm_data；zmq_to_tokenizer 在 tokenizer 侧接收。接收结果空缺时还存在本地 processor 路径，但已分派却缺失 embedding 的情况有单独拒绝检查，不能概括为“所有接收失败都自动本地重算”。zmq_to_scheduler / mooncake 配合自适应分派时，未派到 encoder 的请求仍可能在 tokenizer 做本地处理。processor 输出可替换 input_ids 与 token_type_ids。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/tokenizer_manager.py#L1110-L1221" target="_blank" rel="noopener noreferrer">tokenizer 的多模态分支</a>。</p>
@@ -29,7 +29,7 @@
 <p>一个媒体标记可以展开成很多位置。input_ids、每项媒体的 offsets 和 modality 顺序一起决定后续的特征对齐。</p>
 
 <details>
-<summary>展开源码细节 · 媒体 token 展开与闭区间 offsets</summary>
+<summary id="handbook-chapter-detail-2">展开源码细节 · 媒体 token 展开与闭区间 offsets</summary>
 
 <p>build_input_ids 先把非 list prompt 交给 tokenizer.encode，再识别图像、视频和音频标记。图片与视频展开长度为相应 grid_thw 的乘积除以 spatial_merge_size²；音频取 audio_seq_lens 中的实际整数长度。每个区间保存起点与 len(input_ids)−1，因此结束位置是包含在内的。媒体顺序保存在 modality_list，并没有按类型重新排序输出 prompt。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/base_processor.py#L549-L614" target="_blank" rel="noopener noreferrer">完整展开算法</a>。</p>
 <p>图中原始 [10,101,11,202,12]，图片 grid=(1,4,4)、merge=2，音频长度 3。原函数输出 [10,101,101,101,101,11,202,202,202,12]，offsets=[(1,4),(6,8)]，顺序为 IMAGE、AUDIO。CPU 检查直接执行这些原始方法体。扫描实际看 prompt[i+1]，所以独立放在 index 0 的媒体标记不会由这段循环识别；这只是局部输入语法边界，不能在未核对上游模板前称作所有请求都会触发的缺陷。该方法也不替代所有模型的专用 processor。</p>
@@ -44,7 +44,7 @@
 <p>预处理缓存省解码与处理，embedding 缓存省媒体编码，KV 缓存省语言模型前缀计算。容量、键与命中边界需要分别理解。</p>
 
 <details>
-<summary>展开源码细节 · 三层缓存与预处理身份</summary>
+<summary id="handbook-chapter-detail-3">展开源码细节 · 三层缓存与预处理身份</summary>
 
 <p>预处理键 build_artifact_key 组合 content_digest、modality、processor_fingerprint、preprocess_kwargs，经过带类型的规范化后计算 SHA-256。公开 content hash 格式要求 sha256: 前缀与 64 位十六进制，并规范为小写。_canonicalize 区分 bool/int、list/tuple、set/frozenset、tensor dtype/shape/content；mapping 按规范化 key 排序。未知类型不能悄悄降成字符串，会抛出 ValueError。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/cache/identity.py#L37-L59" target="_blank" rel="noopener noreferrer">摘要格式</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/cache/identity.py#L212-L327" target="_blank" rel="noopener noreferrer">规范化与 artifact key</a>。</p>
 <p>snapshot_media 对 URL / 路径读取所解析的字节，再建立摘要；它不会把资源地址本身当作内容身份。PIL、tensor、ndarray 有各自的快照和类型信息。media_preprocess_kwargs 去掉媒体 envelope 字段，把其余处理参数放入键，包含未知处理选项，省略明确默认等价的值。身份策略的目的，是把媒体与这次处理配置绑定；声明content hash能否跳过读取，取决于信任开关与可用热命中；本章后续共享Artifact协议与Qwen/Kimi入口小节给出调用边界。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/cache/identity.py#L147-L208" target="_blank" rel="noopener noreferrer">媒体快照与处理参数</a>。</p>
@@ -60,7 +60,7 @@
 <p>同一个 key 的并发 miss 可以共用计算。取消等待者只影响这个调用者；clear 使旧计算失去写缓存的资格，原等待者仍可收到结果。</p>
 
 <details>
-<summary>展开源码细节 · 预处理 LRU、single-flight 与 clear 交错</summary>
+<summary id="handbook-chapter-detail-4">展开源码细节 · 预处理 LRU、single-flight 与 clear 交错</summary>
 
 <p>MultimodalPreprocessCache 用锁保护 LRU 与 in-flight 表，max_size_bytes 和 max_entries 约束已留存值。0 bytes 关闭缓存；负 byte 数或非正 entry 上限被拒绝。估算函数按 CPU tensor storage、ndarray、图片像素、容器子项等计量，看到非 CPU tensor 返回 None；这是一种 cache value 预算，不包括编解码器工作区、网络缓冲或尚未完成计算。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/cache/preprocess_cache.py#L68-L151" target="_blank" rel="noopener noreferrer">大小估算与状态初始化</a>。</p>
 <p>put 在插入前拒绝超预算/非法 size，持锁后检查 _generation。更新同 key 要扣旧账，超过 bytes 或 entry 数则逐个淘汰 LRU。get_if_present 的 predicate 在同一把锁中评估，可以选择在兼容性检查失败时删除值，避免检查期间被其他线程替换。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/cache/preprocess_cache.py#L173-L235" target="_blank" rel="noopener noreferrer">兼容读取、插入与淘汰</a>。</p>
@@ -76,7 +76,7 @@
 <p>文本位置不占媒体 embedding 行。本轮先求媒体区间与 extend 的交集，再按顺序写入对应行；媒体 mask 必须在 token ID 被 clamp 前得到。</p>
 
 <details>
-<summary>展开源码细节 · 跨 chunk 切片、mask 与特征写入</summary>
+<summary id="handbook-chapter-detail-5">展开源码细节 · 跨 chunk 切片、mask 与特征写入</summary>
 
 <p>get_embedding_chunk 将 item 的闭区间 offsets 与 [extend_prefix_len, extend_prefix_len+extend_seq_len−1] 对齐，累加此前已经跳过的媒体行，再把 embedding reshape 为二维后切片。图中媒体区间 [1,4]、[6,8]，本轮 [3,7) 包含媒体位置 3、4、6，而位置 5 是文本，所以图像独立取 [2:4] 两行、音频独立取 [0:1] 一行，再分别写回同一输入 embedding。embed_mm_inputs 实际逐 modality 调用这套逻辑；图中两类特征并排展示，不表示实现先把不同模态合成一个 encoder 输出。_count_mm_tokens_in_extend 在 host 用相同闭/开区间换算求重叠数，不需要先读回 GPU mask。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_schedule.py#L29-L72" target="_blank" rel="noopener noreferrer">切片算法</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_schedule.py#L645-L661" target="_blank" rel="noopener noreferrer">host 计数</a>。</p>
 <p>_get_chunked_prefill_embedding 先区分每 item 一个 offset 的 per-image 路径和 full/EVS 路径，跳过已完全 prefill 的 item 及非正 extend 长度。适用 CUDA 路径会把多个请求的 per-image miss 合批到一次 ViT；HIP/NPU/XPU 在该分支维持逐请求路径。最后按原 req_idx 排序各 chunk，而不是按计算完成顺序直接拼接。full/EVS 路径可改变 input_ids；因此 get_embedding_and_mask 在检测到 input_ids 对象改变时，回到实际 mask.sum 的计数。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_schedule.py#L532-L637" target="_blank" rel="noopener noreferrer">请求分类、合批与还原顺序</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_schedule.py#L695-L762" target="_blank" rel="noopener noreferrer">precomputed 优先、mask 和计数</a>。</p>
@@ -93,7 +93,7 @@
 <p>主视觉特征替换输入层的媒体位置，DeepStack 特征继续注入选定 decoder 层。MRoPE 通过位置参数传递，需要与 token/grid 对齐。</p>
 
 <details>
-<summary>展开源码细节 · Qwen3-VL 的 DeepStack 与位置输入</summary>
+<summary id="handbook-chapter-detail-6">展开源码细节 · Qwen3-VL 的 DeepStack 与位置输入</summary>
 
 <p>Qwen3VLMoeVisionModel 的 block 循环在指定 deepstack_visual_indexes 处调用相应 merger，末端调用主 merger，再沿 dim=1 拼接 [main]+deepstack，形状是 seq_len × H(1+depth)。它不是在 token 维把视觉序列重复几遍。separate_deepstack_embeds 检查宽度可被 1+num_deepstack_embeddings 整除，再以 config.hidden_size 分出主特征和剩余辅助特征。该断言本身没有再次验证 H 与前述商严格相等，上游模型形状契约仍然重要。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/models/qwen3_vl.py#L980-L1033" target="_blank" rel="noopener noreferrer">vision 输出拼接</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/models/qwen3_vl.py#L1400-L1409" target="_blank" rel="noopener noreferrer">主辅特征切分</a>。</p>
 <p>示例用 6 个位置、H=4、2 路 DeepStack，得到 [6,12] → [6,4] 主特征 + [6,8] 辅助特征。get_deepstack_embeds 对未映射层或 None 返回 None，否则按 hidden_size×layer_idx 取一段。CPU 测试只验证切片与整除 guard，没有运行 vision transformer。实际 deepstack 层数、映射、vision 与语言 hidden 参数要从模型配置读取。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/models/qwen3_vl.py#L1179-L1189" target="_blank" rel="noopener noreferrer">decoder 层切片</a>。</p>
@@ -108,7 +108,7 @@
 <p>媒体文件先经过模型适配的处理过程，才产生网格和特征长度。采样参数变了，缓存身份与位置元数据也应随之变化。</p>
 
 <details>
-<summary>展开源码细节 · 视频采样、音频长度与处理配置</summary>
+<summary id="handbook-chapter-detail-7">展开源码细节 · 视频采样、音频长度与处理配置</summary>
 
 <p>基础处理器的 _load_single_item 对预处理后的输入直接透传；IMAGE 走 load_image，可能得到 GPU 解码 tensor，PIL 则按策略 smart RGB / convert，并在 IO worker 内完成惰性加载。VIDEO 走带 frame_count_limit 的 load_video，AUDIO 走带 audio_sample_rate 的 load_audio。已识别的客户端媒体异常转为 ValueError，其他异常转为 RuntimeError；最终 HTTP 状态仍要看外层异常处理，不能仅据这两种异常类断言用户收到哪个状态码。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/base_processor.py#L957-L1006" target="_blank" rel="noopener noreferrer">媒体读取分支与异常</a>。</p>
 <p>QwenVL 的 preprocess_video 对 VideoDecoderWrapper 执行采样，其余输入先返回原值与空 metadata。smart_nframes 根据配置、总帧数和平均 fps 给目标数，linspace 的整数索引再 unique，读取对应帧并由 NHWC 变换为 TCHW。尺寸由显式 resized_height/resized_width 或像素预算计算，随后使用双线性 resize；非 CPU 环境还会 pin_memory。metadata 保留 fps、duration、total_num_frames、frames_indices、video_backend。不要把早期 estimated_frames 当成最终采样数，也不要丢掉帧索引再声称位置对齐不受影响。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/qwen_vl.py#L248-L330" target="_blank" rel="noopener noreferrer">视频采样与 resize</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/base_processor.py#L936-L954" target="_blank" rel="noopener noreferrer">早期帧数估计</a>。</p>
@@ -123,7 +123,7 @@
 <p>计算结果 metadata 可以先被使用，embedding 仍需保留到发送完成。接收端按 part_idx 聚合，重复分片或身份不一致必须先被拒绝。</p>
 
 <details>
-<summary>展开源码细节 · 编码器 metadata、分片身份与释放顺序</summary>
+<summary id="handbook-chapter-detail-8">展开源码细节 · 编码器 metadata、分片身份与释放顺序</summary>
 
 <p>validate_encode_request 在派发前验证 request 是 dict、非空 req_id、可识别 modality、非空 mm_items、正整数 num_parts、合法 part_idx。bool 虽是 Python int 的子类，也被显式拒绝作为分片编号/数量。hashes 只做这里列出的类型检查，不能把此局部验证当作每项媒体语义与 tensor 大小都已校验。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/disaggregation/encoder/runtime.py#L85-L122" target="_blank" rel="noopener noreferrer">请求入口校验</a>。</p>
 <p>execute_encode_pipeline 通过共享入口执行 HTTP/DP 与 Mooncake/ZMQ 生命周期。可批量的 modality 使用 EncoderScheduler；非合批的多 rank dispatch 用 encode_dispatch_lock 约束 socket 分发与 rank0 encode 的顺序，目的是保持 collective 顺序一致。调用 encode 得到 nbytes、embedding_len、embedding_dim 与 error 信息，再为每个后端发布实际结果 metadata。Mooncake 返回这些 metadata 并保留结果等待后续 /send；ZMQ 成功路径 await 推送，之后返回 None。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/disaggregation/encoder/runtime.py#L1239-L1291" target="_blank" rel="noopener noreferrer">共享执行与 dispatch</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/disaggregation/encoder/runtime.py#L1324-L1377" target="_blank" rel="noopener noreferrer">结果发布与后端分支</a>。</p>
@@ -140,7 +140,7 @@
 <p>传指针减少拷贝之前，要先保证地址可访问；接收后还要明确谁拥有可写存储。普通 tensor transport 与 processor 的 feature transport 是两个配置层。</p>
 
 <details>
-<summary>展开源码细节 · 同节点传输、SHM 物化与可写存储</summary>
+<summary id="handbook-chapter-detail-9">展开源码细节 · 同节点传输、SHM 物化与可写存储</summary>
 
 <p>determine_tensor_transport_mode 读取 get_parallel().nnodes，单节点返回 cuda_ipc，多节点返回 default，因为 CUDA IPC 与 POSIX SHM 是节点本地机制。它不是根据 rendezvous 地址是否形似 localhost 来推断拓扑。这个选择也不等于每个 CPU tensor 都变成 CUDA IPC：CPU feature / precomputed embedding 的 SHM 包装由 wrap_shm_features 另外决定。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/transport/__init__.py#L1-L20" target="_blank" rel="noopener noreferrer">tensor transport 模式</a>。</p>
 <p>ShmPointerMMData 先把 tensor 化为连续 CPU 数据，记录 shape、dtype、hash，分配共享段再复制字节。Linux 上通过 posix_fallocate 提前为段保留空间，使 ENOSPC 能在写入前作为异常出现，减少惰性分配在后续写时触发 SIGBUS 的风险；这不是对整个进程其他内存故障的保证。_wrap_shm_or_inline 捕获 OSError 时警告并退回原 tensor。list/tuple 包装对各 CPU tensor 分别处理，item 的整体 hash 只转发给单 tensor，不冒充每个子 tensor 的独立 hash。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_utils.py#L1237-L1290" target="_blank" rel="noopener noreferrer">共享段分配与序列化</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/managers/mm_utils.py#L1388-L1418" target="_blank" rel="noopener noreferrer">inline fallback 与容器处理</a>。</p>
@@ -156,7 +156,7 @@
 <p>renderer 只处理顺序和协议帧，每件媒体保留一个占位符；processor 根据实际特征长度展开。两个流必须在同一请求里对应起来。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 输入全链：聊天帧与媒体载荷分开流动</summary>
+<summary id="handbook-chapter-detail-10">展开源码细节 · Inkling 输入全链：聊天帧与媒体载荷分开流动</summary>
 
 <p>serving_chat 的 Inkling 分支使用 InklingTokenizer 包装基础 tokenizer，然后调用 render_inkling_messages，明确 add_generation_prompt=False；在自定义编码返回 input_ids 后，server 仍遍历原请求 messages，通过 process_content_for_template_format 收集 image_data、audio_data 等媒体。renderer 不读取媒体 bytes，processor 才处理媒体特征。processor 顶部把 chat renderer 称为“独立工作流”的注释不能用来断言当前版本未接入 renderer。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/entrypoints/openai/serving_chat.py#L572-L610" target="_blank" rel="noopener noreferrer">server 编码入口</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/entrypoints/openai/serving_chat.py#L1444-L1486" target="_blank" rel="noopener noreferrer">自定义编码后的媒体收集</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L38-L174" target="_blank" rel="noopener noreferrer">纯 renderer</a>。</p>
 <p>_resolve_media_item 接受字符串、带 url 的 Mapping 或有 url 属性的对象；data: 且 header 包含 ;base64 时执行 b64decode，否则直接 payload.encode。后者没有 percent-decoding，例如 %41 仍是三个字符的 bytes。http/https 调用 download_remote_media(timeout=30)，普通 path/file:// 留给下层 loader，原 bytes/PIL 等对象原样传下去。CPU 确認 base64 PNG 字节不变，网络调用只用记录器，没有真实请求。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L64-L86" target="_blank" rel="noopener noreferrer">媒体来源解析</a>。</p>
@@ -170,7 +170,7 @@
 <p>内容类型决定帧头，消息和模型回合有不同终止标记。历史 assistant 回合关闭；只有明确的纯文本续写路径会留下开放帧。</p>
 
 <details>
-<summary>展开源码细节 · Inkling Chat Framing：前缀、消息边界与续写</summary>
+<summary id="handbook-chapter-detail-11">展开源码细节 · Inkling Chat Framing：前缀、消息边界与续写</summary>
 
 <p>工具声明先以 system / author=tool_declare / content_xml 的块写入 canonical JSON。developer 消息浅复制为 system，再找连续的 leading system 前缀；这些前缀后插入一次 Thinking effort level，纯 renderer 默认0.9。后续每个 content part 各自写 role header → 可选 author → content header → payload → end_message。空字符串消息不产生普通 text block，但空 tool result 会补一个空 text block，避免已回答工具调用没有结果帧。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L38-L174" target="_blank" rel="noopener noreferrer">前缀排序与空 tool result</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L177-L212" target="_blank" rel="noopener noreferrer">一块的精确边界</a>。</p>
 <p>image part 放 CONTENT_IMAGE 与 −101；audio 放 CONTENT_AUDIO_INPUT、−102、AUDIO_END。文本、thinking、image、audio 按原 parts 顺序展开；thinking 仅允许 assistant，reasoning_content 不得与有序 thinking parts 混用，以免重排。工具调用参数必须解码为对象，name 必须为 str；canonical JSON 递归排序键、紧凑分隔、保留 Unicode 并拒绝 NaN。工具结果 author 优先 message.name，再用先前 tool_call_id→name 映射。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L215-L247" target="_blank" rel="noopener noreferrer">有序 parts 类型规则</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L313-L327" target="_blank" rel="noopener noreferrer">工具调用对象验证</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L280-L286" target="_blank" rel="noopener noreferrer">canonical JSON</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_renderer.py#L289-L294" target="_blank" rel="noopener noreferrer">递归排序</a>。</p>
@@ -185,7 +185,7 @@
 <p>2048 是默认放大上限，不是把所有大图压到 2048。尺寸计算先保持长宽比，再以正数 half-away 规则取整。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 图像缩放：长边上限与取整规则</summary>
+<summary id="handbook-chapter-detail-12">展开源码细节 · Inkling 图像缩放：长边上限与取整规则</summary>
 
 <p>InklingImageProcessor 默认 patch_size=40、rescale_image_frac=2、rescale_image_max_upscaled_long_edge=2048。目标长边为 min(long×frac,max(cap,long))，因此1600×800放大到2048×1024，而2400×1200维持原尺寸。frac=None完全不改大小；无cap的缩小是另一合法路径。Python要求frac正且有限，cap正，且指定cap必须有frac&gt;1；patch_size也必须正。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L194-L210" target="_blank" rel="noopener noreferrer">构造默认与校验</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L21-L43" target="_blank" rel="noopener noreferrer">缩放参数验证</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L46-L75" target="_blank" rel="noopener noreferrer">尺寸数学</a>。</p>
 <p>scale(value)=max(1,floor(value×ratio+.5))，与Python round的ties-to-even不同；CPU算例5×3按0.5缩小得到3×2。只有尺寸变化才调用PIL LANCZOS，否则保留解码后的像素。原始文件用Image.open后convert RGB；输入bytes保持不变，路径读取文件，PIL/数组会转成RGB PNG bytes再交给同一入口。没有额外的EXIF旋转步骤在这个函数中。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L78-L103" target="_blank" rel="noopener noreferrer">文件与对象读取</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L140-L179" target="_blank" rel="noopener noreferrer">解码和 resize</a>。</p>
@@ -199,7 +199,7 @@
 <p>纵向向上取整，横向使用 floor(W/P)+1。即使宽度整除，右边也保留完整填充列；这列同样占视觉 token。</p>
 
 <details>
-<summary>展开源码细节 · Inkling Patchify：额外列、填充与 Token 数</summary>
+<summary id="handbook-chapter-detail-13">展开源码细节 · Inkling Patchify：额外列、填充与 Token 数</summary>
 
 <p>解码后nph=(H+P−1)//P，npw=W//P+1，N=nph×npw。原 _fill_patches_numba 以k为patch行优先索引，i=k//npw，j=k−i×npw，再遍历patch内部(y,x,c)。越过H或W的像素写PAD_NORM；真实像素先float32乘1/255再按通道归一化。这个非对称网格与常见ceil(H/P)×ceil(W/P)不同，不可擅自用通用切图公式替换。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L140-L179" target="_blank" rel="noopener noreferrer">网格与 shape 构造</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L107-L137" target="_blank" rel="noopener noreferrer">原 patch 循环</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/inkling/mod.rs#L37-L87" target="_blank" rel="noopener noreferrer">Rust 相同网格定义</a>。</p>
 <p>真实4×3 PNG、P=2、关闭缩放得到2行×3列=6patch；patch2和5全部为PAD，patch3和4的下半行也是PAD。CPU把原Numba装饰器去掉后执行同一循环，并用独立逐像素映射核对每个输出位置；PIL实际解码，torch实际做BF16转换。它验证形状、填充值和行序，不验证Numba编译后的性能或与Rust位级一致性。</p>
@@ -213,7 +213,7 @@
 <p>填充值不是黑色，两个时间切片也不是两张独立图。把数值和张量别名关系画出来，才能对应 hMLP 的输入契约。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 图像数值：Padding、BF16 与共享时间维</summary>
+<summary id="handbook-chapter-detail-14">展开源码细节 · Inkling 图像数值：Padding、BF16 与共享时间维</summary>
 
 <p>IMAGE_MEAN=[.48145466,.4578275,.40821073]，IMAGE_STD=[.26862954,.2613026,.2757771]，均为float32。真实raw=v/255，PAD_RAW_VALUE=−1/255，PAD_NORM=(PAD_RAW−mean)/std；所以PAD与v=0的黑色像素不同。先在float32 patches数组写入，再torch.from_numpy→bfloat16，这个舍入位置不能和先将mean/std改成BF16的算法视为等价。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L15-L18" target="_blank" rel="noopener noreferrer">归一化常量</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L107-L137" target="_blank" rel="noopener noreferrer">数值写入顺序</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L174-L179" target="_blank" rel="noopener noreferrer">BF16 与 expand</a>。</p>
 <p>输出从[N,P,P,3] view为[N,1,P,P,3]，再expand到[N,2,P,P,3]，对应BTHWC，其中B是patch数。单图T维stride为0，两个切片共享存储而不是复制像素；CPU确认两片值相同且stride(1)=0。多图torch.cat可能物化为另一种stride布局，消费者不能把单图的内存别名当作所有batch的普遍特征。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L140-L179" target="_blank" rel="noopener noreferrer">输出形状和别名</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing.py#L220-L252" target="_blank" rel="noopener noreferrer">单图与多图返回分支</a>。</p>
@@ -227,7 +227,7 @@
 <p>Python Rust adapter保留PIL解码，并把缩放和patchify交给Rust。独立的纯Rust解码入口有自己的格式边界，不能混成一条路径。</p>
 
 <details>
-<summary>展开源码细节 · Inkling Rust 图像路径：解码、查表、并行与 Hash</summary>
+<summary id="handbook-chapter-detail-15">展开源码细节 · Inkling Rust 图像路径：解码、查表、并行与 Hash</summary>
 
 <p>image_processing_rust在模块级创建ThreadPoolExecutor(max_workers=8)，map _pil_decode取得连续RGB数组；随后逐图调用rescale_patchify_hash，传入RGB数组与原始bytes。绑定要求三通道、C连续且patch_size&gt;0，将RGB复制成Vec，py.detach中执行scaled_dims、可选Lanczos和patchify。虽然循环逐图调用Rust，每次调用内部仍可按patch行并行。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing_rust.py#L55-L103" target="_blank" rel="noopener noreferrer">Python Rust batch adapter</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/image_processing_rust.py#L36-L37" target="_blank" rel="noopener noreferrer">PIL 解码</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/inkling/mod.rs#L235-L270" target="_blank" rel="noopener noreferrer">PyO3 rescale/patch/hash</a>。</p>
 <p>Rust用OnceLock缓存3×256的BF16 u16 LUT，每个RGB通道/uint8值对应预计算归一化位模式，PAD另算。patchify_into把输出按patch-row分成不重叠slice，使用par::for_chunks_mut；parallel feature开启走Rayon pool，关闭则在调用线程内顺序执行，并不是创建一个单线程池。默认pool线程数为可用核心数上限8，SGL_MM_RS_THREADS可覆盖正数。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/inkling/mod.rs#L18-L81" target="_blank" rel="noopener noreferrer">LUT、PAD 与 row patchify</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/common/par.rs#L25-L90" target="_blank" rel="noopener noreferrer">并行能力分支</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/rust/sglang-mm/src/common/mod.rs#L16-L32" target="_blank" rel="noopener noreferrer">CPU pool 配置</a>。</p>
@@ -242,7 +242,7 @@
 <p>每个音频 token 对应一个 hop。左侧补零补齐窗口，右侧补到整 hop；默认参数下，1601个sample会产生3行音频特征。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 音频时间几何：Decode、Hop 与左右 Padding</summary>
+<summary id="handbook-chapter-detail-16">展开源码细节 · Inkling 音频时间几何：Decode、Hop 与左右 Padding</summary>
 
 <p>默认sample_rate=16000、audio_token_duration_s=.05、window_size_multiplier=2，所以hop=800、window=1600、未指定n_fft时也为1600。_to_exact_int允许1e−6浮点误差，要求两个持续时间乘积恰为整数sample数；hop/window/n_fft必须正。n_fft小于window等其他不相容组合仍可能由torch.stft报错，不能把这个正数检查当成完整参数校验。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L19-L29" target="_blank" rel="noopener noreferrer">音频默认参数</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L51-L55" target="_blank" rel="noopener noreferrer">整数 sample 检查</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L132-L189" target="_blank" rel="noopener noreferrer">dMel 主计算</a>。</p>
 <p>soundfile.read使用float32、always_2d=True，多声道沿axis=1求平均，再在源采样率不同的时候调用torchaudio.functional.resample，最后转连续float32 CPU tensor。输入loader支持bytes/bytearray、本地路径/file://、read()对象；不像image loader，它未在字符串路径分支单独识别并拒绝URL，URL应由上层resolve先处理。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L32-L48" target="_blank" rel="noopener noreferrer">音频 bytes loader</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L58-L65" target="_blank" rel="noopener noreferrer">解码与声道合成</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L68-L73" target="_blank" rel="noopener noreferrer">采样率转换</a>。</p>
@@ -257,7 +257,7 @@
 <p>dMel保存的是最近中心点的编号，输出float32也仍是编号。编号语义须与checkpoint训练时的预处理约定一致；模型按频带偏移查Embedding并求和，不进行幅度反映射。</p>
 
 <details>
-<summary>展开源码细节 · Inkling dMel：Slaney 滤波、数值 Floor 与离散编号</summary>
+<summary id="handbook-chapter-detail-17">展开源码细节 · Inkling dMel：Slaney 滤波、数值 Floor 与离散编号</summary>
 
 <p>原函数先对STFT实虚部平方求和，clamp_min(1e−10)之后开平方形成magnitude；它不是直接对power做mel投影。Slaney频标在1000Hz以下线性，以上对数；n_mels+2个边界构造三角滤波权重，再乘2/(edge右−edge左)做面积归一化。basis以(sample_rate,n_fft,n_mels)缓存，默认形状[80,801]，返回缓存中的同一tensor。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L76-L87" target="_blank" rel="noopener noreferrer">Hz→Mel</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L90-L98" target="_blank" rel="noopener noreferrer">Mel→Hz</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L104-L129" target="_blank" rel="noopener noreferrer">三角 basis 与缓存</a>。</p>
 <p>mel=basis@magnitude，clamp_min(1e−10)后log10，再转float64并夹到配置的min/max。独立提取器默认在[−7,2]上linspace16个中心，逐元素argmin绝对距离，最后转int32、转置为[T,80]并contiguous。argmin按最先出现位置处理精确相等的最小距离；该行为不同于笼统写成“任意round”。CPU用独立unfold+torch.fft.rfft重建窗口并与原torch.stft路线的分箱结果比较，当前tone算例一致。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/inkling/feature_extraction.py#L167-L189" target="_blank" rel="noopener noreferrer">magnitude 到离散 bin</a>。</p>
@@ -273,7 +273,7 @@
 <p>input_ids保持媒体出现顺序；mm_items则先列图像、再列音频。下游必须使用每件媒体的offsets定位，不能按列表顺序猜位置。</p>
 
 <details>
-<summary>展开源码细节 · Inkling Assemble：一到多展开与闭区间 Offsets</summary>
+<summary id="handbook-chapter-detail-18">展开源码细节 · Inkling Assemble：一到多展开与闭区间 Offsets</summary>
 
 <p>assemble先分别计数IMAGE_TOKEN_ID、AUDIO_TOKEN_ID，要求等于对应media list长度；ID为None时计数视为0。然后批量process_images/process_audios，再从左到右遍历原input_ids。每张图以num_tokens扩展同一image ID，feature用此前num_patches前缀和切出连续patch片；音频以num_audio_tokens扩展audio ID，feature直接取对应clip。offsets保存(start,start+n−1)，是闭区间。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L184-L286" target="_blank" rel="noopener noreferrer">完整 assemble</a>。</p>
 <p>实际CPU算例每图6patch、音频3frame，输入[7,AUDIO,8,IMAGE,9,IMAGE,10]展开为19token。音频offset=[1,3]，图0=[5,10]，图1=[12,17]。组装mm_items时先遍历image_items，后遍历audio_items，所以列表为[图0,图1,音频0]，offsets仍忠实保留prompt位置。原renderer中的AUDIO_END属于普通协议token，不由assemble主动添加或重复。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L267-L288" target="_blank" rel="noopener noreferrer">分模态生成 items</a>。</p>
@@ -287,7 +287,7 @@
 <p>tower开关、占位符计数和特征形状是不同约束。保留各自的检查位置，也保留本轮实际运行与未运行的边界。</p>
 
 <details>
-<summary>展开源码细节 · Inkling 媒体配置与验证：明确入口实际保证什么</summary>
+<summary id="handbook-chapter-detail-19">展开源码细节 · Inkling 媒体配置与验证：明确入口实际保证什么</summary>
 
 <p>Inkling的text-only配置也可能有vision/audio子配置，所以adapter以decoder_dmodel是否为None判断enabled，不能以子对象是否存在判断。vision启用且缺少image_token_id时回退−101；audio启用时同理回退−102和audio_end=200043。基础tokenizer只负责普通文本，framing ID来自Inkling固定overlay；可选special_token_ids覆盖map，未知special名字会报KeyError。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L114-L180" target="_blank" rel="noopener noreferrer">adapter 构造资格</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_tokenizer.py#L7-L46" target="_blank" rel="noopener noreferrer">协议 ID 常量</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/parser/inkling_tokenizer.py#L84-L105" target="_blank" rel="noopener noreferrer">token overlay</a>。</p>
 <p>audio启用时四个dMel网格字段必须存在且非None，_require不猜默认网格，以免输入编号语义与checkpoint预处理约定失配。不过enabled并非assemble里的总开关：构造仍创建两个processor对象，显式配置的token ID也不会被enabled=False清空。正常text-only且无显式媒体ID时，媒体占位符/载荷检查让非空媒体失败；其他异常配置仍须结合模型tower构造验证，不能由局部布尔值推导全系统禁止路径。<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L92-L106" target="_blank" rel="noopener noreferrer">required 字段验证</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/processors/inkling.py#L184-L286" target="_blank" rel="noopener noreferrer">assemble 数量门</a>。</p>
@@ -301,7 +301,7 @@
 <p>独立 extractor 的默认参数不能代替服务实际配置。</p>
 
 <details>
-<summary>展开源码细节 · 音频默认值：两条构造路径的值域不同</summary>
+<summary id="handbook-chapter-detail-20">展开源码细节 · 音频默认值：两条构造路径的值域不同</summary>
 
 <p>InklingAudioEncoderParams默认dmel_min_value=−7，而InklingAudioConfig默认为−1.5；两者max都是2、mel数80、bin数16。SGLang adapter在audio启用时从模型配置取四个字段传给extractor，所以服务不一定使用独立extractor的默认值。具体checkpoint还可覆盖config默认，不能把−1.5当作所有部署的实值。</p>
 <p>本轮用原_dmel_bins直接处理1600个零sample：独立默认参数产生[2,80]且bin全2；按InklingAudioConfig构造默认并沿adapter四字段映射得到的参数，输出同形状但bin全0。未执行音频文件解码，输入是明确的CPU波形tensor。区别源自clamp值域与bin centers改变，不是静音包含不同token时长。</p>
@@ -316,7 +316,7 @@
 <p>模型不把编号还原成 log-mel 幅度。</p>
 
 <details>
-<summary>展开源码细节 · dmel 编号进入分频带词表，再逐帧求和</summary>
+<summary id="handbook-chapter-detail-21">展开源码细节 · dmel 编号进入分频带词表，再逐帧求和</summary>
 
 <p>InklingAudio建立[M×V,H]的nn.Embedding，M=n_mel_bins，V=mel_vocab_size。对每帧先算index=m×V+bin，再查表为[T,M,H]，沿M求和成[T,H]。use_audio_norm=True时再过RMSNorm(eps=1e−6)；没有使用dmel_min_value/max_value做逆量化的模型forward分支。</p>
 <p>例M=3、V=4、H=2，两帧bins为[1,3,0]与[2,1,3]，索引分别[1,7,8]和[2,5,11]。本轮给原Audio类装入确定性小权重表，真实执行nn.Embedding及sum，与独立按行选取求和逐项相等；可选norm执行原RMSNorm的CPU F.rms_norm分支并对照均方表达式。</p>
@@ -331,7 +331,7 @@
 <p>先转 embedding 权重 dtype，再转 int32。</p>
 
 <details>
-<summary>展开源码细节 · 音频索引的类型转换与局部检查</summary>
+<summary id="handbook-chapter-detail-22">展开源码细节 · 音频索引的类型转换与局部检查</summary>
 
 <p>forward先把audio_features转到encoder.weight的dtype/device，然后audio_features.to(int32)才加频带偏移。合法默认bin0..15不受BF16整数精度影响；但不能把这一性质推广到所有可配置词表大小。本轮用V512、BF16权重和输入257，原forward实际选择256行；这是局部配置/数值算例，不是默认checkpoint回归。</p>
 <p>M3/V4的输入[4,0,0]生成[4,4,8]，第一带非法bin可以映到第二带有效表行；[1.9,3.9,.9]被截断为[1,3,0]。第一带bin−1会使Embedding抛IndexError，错误mel宽度触发assert。源码没有逐元素检查每个bin在[0,V)且为整数；正常提取器的argmin会生成相应范围，异常预计算输入需结合上游验证另行判断。</p>
@@ -346,7 +346,7 @@
 <p>没有完整端点接纳证据，保留局部边界。</p>
 
 <details>
-<summary>展开源码细节 · 零长音频：提取、组装与模型调用边界</summary>
+<summary id="handbook-chapter-detail-23">展开源码细节 · 零长音频：提取、组装与模型调用边界</summary>
 
 <p>_dmel_bins的空输入出口明确返回零行，而assemble只校验媒体项数与占位符数量，不单独拒绝n_tokens=0。原assemble算例输入[7,AUDIO,8]、一个0行clip，输出IDs为[7,8]、item offset为[(1,0)]。该算例使用媒体provider与MM类型数据壳，不包含文件解码和完整请求校验。</p>
 <p>直接调用原InklingAudio.forward(torch.empty(0,M))，Embedding返回空数据，随后reshape(T,M,−1)无法在零元素情况下推断最后维度，实际CPU抛RuntimeError。真实scheduler对反向offset可能跳过或在别处拒绝，不能把直接模型调用结果说成所有零长请求必然在模型处失败。</p>
@@ -361,7 +361,7 @@
 <p>Inkling / V4.1 自定义入口与共享 artifact mixin分开。</p>
 
 <details>
-<summary>展开源码细节 · 有预处理缓存对象，不等于走 artifact 缓存</summary>
+<summary id="handbook-chapter-detail-24">展开源码细节 · 有预处理缓存对象，不等于走 artifact 缓存</summary>
 
 <p>TokenizerManager直接await所选processor.process_mm_data_async。Inkling覆写入口走resolver→assemble→InklingProcessor.process_audios/images，最终调用专用extractor；V4.1覆写入口走load_mm_data→逐图patchify→_prepare_mm_items_for_transport。两类均直接继承BaseMultimodalProcessor，没有MediaArtifactCacheMixin，也没有调用prepare_media_artifacts或_artifact_key。</p>
 <p>BaseMultimodalProcessor可分配mm_preprocess_cache，且启用cache或uses_media_artifacts_without_cache时生成processor_fingerprint。这是状态初始化，不能据此宣称自定义入口的特征会按fingerprint自动命中缓存。当前固定源码内，两类上述直接路径未接入MediaArtifactCacheMixin的artifact lookup/claim/build协议。</p>
@@ -376,7 +376,7 @@
 <p>默认音频item不带hash，后续按feature计算。</p>
 
 <details>
-<summary>展开源码细节 · 音频特征 hash：内容字节与几何验证分工</summary>
+<summary id="handbook-chapter-detail-25">展开源码细节 · 音频特征 hash：内容字节与几何验证分工</summary>
 
 <p>Inkling assemble为音频item设置feature/offset而不设置hash。set_pad_value尚未有pad值时调用resolve_multimodal_item_hash：先检查随机跳过hash开关，再复用existing_hash，否则优先feature、没有才用precomputed_embeddings。普通调用没有传namespace。调用者mm_hashes覆盖、预计算hash和既有pad值又分别改变入口；不能无条件说每次都会重算音频SHA。</p>
 <p>CPU tensor_hash对contiguous底层字节流做SHA-256，取前8bytes、big-endian；形状、列表分段边界不会额外写入该摘要。CPU算例中[2,2]和[1,4]的同一float32数据摘要相同，两段tensor连续喂入也与单tensor相同；相同数值转int32后的字节不同，摘要随之改变。GPU路径用gpu_tensor_hash，不能由CPU结果推导跨设备摘要一致。</p>
@@ -391,7 +391,7 @@
 <p>分流条件是每item恰好一个offset，不是模态名称。</p>
 
 <details>
-<summary>展开源码细节 · 音频也会走名称为 per-image 的调度分支</summary>
+<summary id="handbook-chapter-detail-26">展开源码细节 · 音频也会走名称为 per-image 的调度分支</summary>
 
 <p>embed_mm_inputs先按modality挑选items与对应embedder；Inkling forward为AUDIO注册get_audio_feature。随后_get_chunked_prefill_embedding检查all(len(item.offsets)==1)，并没有额外要求IMAGE。因此通常一个clip一个offset的Inkling音频也可进入per-image命名的通用分支。</p>
 <p>通用路径先找当前chunk重叠item，按(hash,token_count)收集唯一miss，一次调用embedder；get_audio_feature把全部miss clip沿T拼接，再Audio查表求和。tensor结果按token_counts拆回每item完整embedding，最后按重叠范围切出当前chunk并恢复请求顺序。HIP/NPU/XPU另走逐请求分支，本轮没有执行那些设备路径。</p>
@@ -406,7 +406,7 @@
 <p>cache admission与本次请求能否完成是两件事。</p>
 
 <details>
-<summary>展开源码细节 · 缓存容量不足，当前批仍保留结果引用</summary>
+<summary id="handbook-chapter-detail-27">展开源码细节 · 缓存容量不足，当前批仍保留结果引用</summary>
 
 <p>_batch_encode_per_image_misses调用embedding_cache.set后，无论其返回True/False，都把结果写进局部hash_to_embedding；当前chunk据此组装。已获缓存命中也保存局部tensor引用，后续LRU驱逐不撤销这些引用。</p>
 <p>MultiModalStaticCache按tensor实际存储字节记账。split view可能引用整批缓冲；set先按可用数据大小尝试腾空间，允许入缓存后若storage_size&gt;data_size就clone切片，避免一个短clip钉住整批存储。容量不足且cache已空时返回False。对已存在key则仅更新LRU顺序并返回True，不替换内容；长度错配时的显式free属于scheduler前一道检查。</p>
@@ -421,7 +421,7 @@
 <p>同一媒体可复用，token位置与请求对象不进入预处理缓存。</p>
 
 <details>
-<summary>展开源码细节 · Artifact 保存媒体结果，Prompt 每次重新组装</summary>
+<summary id="handbook-chapter-detail-28">展开源码细节 · Artifact 保存媒体结果，Prompt 每次重新组装</summary>
 
 <p>MediaArtifactInput是一次miss的临时输入：content_digest、artifact_key、modality和已解码media。MediaArtifact协议则要求content_digest、artifact_key、feature_hash、has_feature、cache_value与cache_size_items；它保存模型特征及可复用metadata，不保存本次prompt的token和offset。</p>
 <p>Kimi-K3的artifact包含原始尺寸、resize配置、grid_thw、feature和可选deferred描述；Qwen-VL保存feature与model_specific_data。compose_request/compose_image_artifacts每次新建MultimodalDataItem，并用当前prompt重建token和offset。Qwen还复制model_specific_data及mrope结果，避免把请求自己的可变对象直接作为共享模板。</p>
@@ -436,7 +436,7 @@
 <p>Qwen-VL 与 Kimi-K3 的 processor 入口调用共享协议。</p>
 
 <details>
-<summary>展开源码细节 · 通用 Artifact 协议的两个实际接入点</summary>
+<summary id="handbook-chapter-detail-29">展开源码细节 · 通用 Artifact 协议的两个实际接入点</summary>
 
 <p>跟踪源码中的MediaArtifactCacheMixin继承及prepare_media_artifacts调用，实际processor接入点为QwenVLImageProcessor和KimiK3ImageProcessor。上节Inkling/V4.1不经过该mixin的结论仍成立。不能因为共享层提供IMAGE以外的override接口，就宣称当前所有音频/视频processor已接入。</p>
 <p>Qwen遇到无图像、含video/audio、任意预处理输入，或cache关闭且未启用uses_media_artifacts_without_cache，走旧的完整预处理路径。其qwen3_vl/qwen3_vl_moe在初始化时启用无留存artifact路径；cache开则prepare_media_artifacts，关则prepare_media_artifacts_without_cache。组成prompt失败返回None后，会再回到完整预处理，并不撤销前面已做的artifact工作。</p>
@@ -451,7 +451,7 @@
 <p>信任开关决定何时必须读取并核对真实字节。</p>
 
 <details>
-<summary>展开源码细节 · 可信 content hash 热命中可跳过读取媒体</summary>
+<summary id="handbook-chapter-detail-30">展开源码细节 · 可信 content hash 热命中可跳过读取媒体</summary>
 
 <p>prepare_media_artifacts先校验content_hashes与featureless_hit_mask长度，parse_content_hash逐项规范摘要格式。仅trust_mm_content_hashes为真且caller_hash非空时，才可先用声明摘要与预处理选项构造key并查缓存；可用热命中直接返回，不读取输入地址或bytes。</p>
 <p>其他项全部进入snapshot阶段。实际快照摘要与caller_hash不一致会抛ValueError；没有可用热命中时，即使开启trust也仍读取并验证。artifact key还包含模态、processor_fingerprint和有效预处理选项，相同content_digest不代表跨配置共享一项。</p>
@@ -466,7 +466,7 @@
 <p>重复媒体减少的是后续解码与处理，不一定减少快照读取。</p>
 
 <details>
-<summary>展开源码细节 · 先快照全部待加载项，再按 key 去重解码</summary>
+<summary id="handbook-chapter-detail-31">展开源码细节 · 先快照全部待加载项，再按 key 去重解码</summary>
 
 <p>共享入口维护与原media_data等长的artifacts、snapshots、keys。未走可信热命中的项先全部submit snapshot，再按输入顺序await其Future；随后才按artifact key保留第一个miss的位置。读快照之前没有按来源URL或bytes去重，不能把后续single-flight说成“每个地址只下载一次”。</p>
 <p>已有A、输入[A,B,B,A]且不信任声明hash时，CPU原函数执行4次snapshot，只解码B一次，模型builder收到1个entry，最终恢复[A,B,B,A]；两个A复用同一artifact对象，两个B也指向同一个新结果。对象共享要求后续prompt composition管理自己的可变状态。</p>
@@ -481,7 +481,7 @@
 <p>所有权写在 CacheMiss 中，同一代的重复key共享Future。</p>
 
 <details>
-<summary>展开源码细节 · 批量 claim 返回命中、计算者或等待者</summary>
+<summary id="handbook-chapter-detail-32">展开源码细节 · 批量 claim 返回命中、计算者或等待者</summary>
 
 <p>lookup_or_claim_many持锁按输入key顺序处理。兼容entry产生CacheLookup并更新LRU；不兼容entry先移除并扣账。miss若没有当前generation的in-flight则创建Future并返回should_compute=True；同代已有计算则复用Future、should_compute=False。返回顺序不改变，重复key也保留一个结果位置。</p>
 <p>[a,b,a]在空且启用的cache中产生owner(a)、owner(b)、join(a)。只有owner可complete_miss/fail_miss；这由should_compute布尔门检查。协议要求调用方最终发布结果或失败，claim本身没有自动启动计算，也没有给这个句柄附加超时。</p>
@@ -496,7 +496,7 @@
 <p>complete_miss先尝试留存，再向共享Future发布原结果。</p>
 
 <details>
-<summary>展开源码细节 · 当前请求拿完整结果，LRU可保存另一份表示</summary>
+<summary id="handbook-chapter-detail-33">展开源码细节 · 当前请求拿完整结果，LRU可保存另一份表示</summary>
 
 <p>complete_miss接收value与可选cache_value，先put缓存表示，再future.set_result(value)。预算不足、非CPU值或旧generation使put拒绝，并不自动取消当前等待者的结果。完成后只有表中仍为同一Future/generation，才删除in-flight条目。</p>
 <p>_compute_cache_misses对完整artifact校验content_digest、artifact_key、非负且非bool的整数feature_hash，再对artifact.cache_value()做相同校验。Qwen/Kimi的cache_value在feature为CPU或None时返回self；非CPU时replace(feature=None)，保留其余metadata与hash。这个分支含义由源码确认，本轮未分配CUDA tensor。</p>
@@ -511,7 +511,7 @@
 <p>当前 Qwen/Kimi 入口未传 featureless_hit_mask。</p>
 
 <details>
-<summary>展开源码细节 · 只有 metadata 的缓存项默认需要重建特征</summary>
+<summary id="handbook-chapter-detail-34">展开源码细节 · 只有 metadata 的缓存项默认需要重建特征</summary>
 
 <p>artifact_usable允许has_feature为真，或调用者显式allow_featureless。prepare_media_artifacts未收到mask时使用全False；固定源码全量检索featureless_hit_mask仅出现在共享base.py中，Qwen/Kimi两处实际入口都没有传它。接口注释描述的“scheduler确认embedding命中后可只取metadata”不能直接当成已接通的生产快路径。</p>
 <p>若identity正确但featureless且本次不允许使用，_get_cached_artifact返回None，条目暂时留在LRU；之后miss路径pop它，记录previous_metadata，再重建完整feature。新feature_hash必须与旧metadata一致，否则失败。get_if_present在usable检查前已记录hit，因此命中计数也不必然等于省掉一次预处理。</p>
@@ -526,7 +526,7 @@
 <p>验证与complete在同一个逐项循环中进行。</p>
 
 <details>
-<summary>展开源码细节 · 批处理失败不会回滚已经发布的前项</summary>
+<summary id="handbook-chapter-detail-35">展开源码细节 · 批处理失败不会回滚已经发布的前项</summary>
 
 <p>builder返回数量与miss数不符时，在逐项发布前失败。数量匹配后，_compute_cache_misses按输入miss次序执行validate、比较previous_metadata、获取并校验cache_value、complete_miss；这不是先验证全批再统一提交的事务。</p>
 <p>CPU双项算例让A合法、B的artifact_key错误：A先完成Future并留存，B校验抛ValueError。except BaseException只对future尚未done的miss调用fail_miss，再把原异常抛回发起请求。因此发起请求失败，A的独立等待者仍成功，B的等待者收到失败，缓存A仍保留。</p>
@@ -541,7 +541,7 @@
 <p>shield保留共享计算，generation阻止旧结果重新入缓存。</p>
 
 <details>
-<summary>展开源码细节 · 请求取消与 clear 管理的是不同对象</summary>
+<summary id="handbook-chapter-detail-36">展开源码细节 · 请求取消与 clear 管理的是不同对象</summary>
 
 <p>上层claim到owner后，通过cache.create_background_task保留_compute_cache_misses任务，再await asyncio.shield(missed_task)。发起请求取消只结束本次await；后续join者通过wait_for_miss的shield等待concurrent Future。snapshot阶段并未使用这套相同的后台任务保护，不能泛称入口中任何取消都具有同一效果。</p>
 <p>CPU用事件门让owner已进入builder：取消发起请求后，释放事件，join者仍得到完整artifact，cache仍留存。该检查使用真实asyncio、Future和线程池，模型builder为明确的字节数据替身；没有跨进程或外部服务取消测量。</p>
@@ -556,7 +556,7 @@
 <p>无缓存artifact入口保留构造协议，但不访问LRU或single-flight。</p>
 
 <details>
-<summary>展开源码细节 · 关闭留存后，两个调用层仍有不同工作量</summary>
+<summary id="handbook-chapter-detail-37">展开源码细节 · 关闭留存后，两个调用层仍有不同工作量</summary>
 
 <p>prepare_media_artifacts_without_cache仍校验摘要列表、读取快照、验证caller_hash、解码、生成artifact_key、调用builder，并逐项validate结果。它不lookup、claim、写入或清理预处理缓存；即使已有同key缓存值也不会复用或替换。</p>
 <p>这里不做请求内去重，输入[A,A]会提交两次snapshot、两次decode，并把2个entry交给一次builder。原上游CPU测试预放旧缓存值，运行without_cache后再走缓存入口，确认旧值仍在且返回；这与直接调用cache关闭的prepare_media_artifacts不同，后者仍执行mixin自身的按key去重。</p>
@@ -571,7 +571,7 @@
 <p>预处理输出先按原始网格切片，语言模型使用合并后的网格。</p>
 
 <details>
-<summary>展开源码细节 · Qwen：Patch 行数与图像 Token 数分开计算</summary>
+<summary id="handbook-chapter-detail-38">展开源码细节 · Qwen：Patch 行数与图像 Token 数分开计算</summary>
 
 <p>prepare_artifact_batch调用实际image_processor并传image_config；满足BaseImageProcessor、fast开关与设备条件时追加device。缓存开启或不保留设备feature、且无需搬运前hash时，将features转CPU。然后要求pixel_values为Tensor，image_grid_thw形状严格为[N,3]，各行乘积之和等于feature第一维。</p>
 <p>每张图按t×h×w切出连续feature片段；后续build_input_ids按t×h×w/merge²展开图像Token。CPU张量替身返回网格[1,4,6]、[1,2,2]与28行feature，得到24、4行；merge=2对应6、1个图像Token。27行feature被拒绝。这里验证适配器切片，不宣称执行了HF图像resize、视觉塔或merge网络。</p>
@@ -586,7 +586,7 @@
 <p>原生整段标记与旧式 <code>&lt;image&gt;</code> 可归一化，列表保留原结构。</p>
 
 <details>
-<summary>展开源码细节 · Qwen：文本归一化与 Token 列表走不同入口</summary>
+<summary id="handbook-chapter-detail-39">展开源码细节 · Qwen：文本归一化与 Token 列表走不同入口</summary>
 
 <p>字符串正则匹配vision_start、一个或多个image_pad、vision_end整段，也接受旧式<code>&lt;image&gt;</code>，每次匹配统一替换为单个原生占位段。匹配次数必须等于artifact数，否则compose返回None，入口转完整预处理。不能把连续image_pad数量当成上传图片数。</p>
 <p>非字符串直接返回原对象，不执行上述正则计数。随后_build_image_prompt_template仍检查展开后的modalities等于逐图IMAGE列表；其中包含“prompt placeholders”的ValueError被compose捕获并转None，其他错误继续抛出。build_input_ids扫描prompt[i+1]识别媒体，不是完整协议解析器；它依赖上游占位结构，不能把任意损坏Token列表当作已验证输入。</p>
@@ -601,7 +601,7 @@
 <p>256 项 LRU 的键包含实例、文本与网格，不缓存图片 feature。</p>
 
 <details>
-<summary>展开源码细节 · Qwen：模板缓存复用位置，返回对象重新拥有状态</summary>
+<summary id="handbook-chapter-detail-40">展开源码细节 · Qwen：模板缓存复用位置，返回对象重新拥有状态</summary>
 
 <p>_cached_image_prompt_template是maxsize=256的实例方法LRU；Python方法缓存键包含self、规范化文本及grid_key。模板返回不可变Token/offset元组，以及可变MRoPE Tensor。Token列表入口直接调用_build_image_prompt_template，不进入此LRU。它与按媒体身份保存feature的artifact缓存是两层独立缓存。</p>
 <p>compose把Token元组转新list，逐artifact创建item并deepcopy model_specific_data；MRoPE位置及delta都clone。feature仍引用artifact.feature。CPU连续两次同文本、同网格形成1次miss和1次hit；修改第一个请求的位置和grid不影响第二个请求或artifact，但feature确实共享。</p>
@@ -616,7 +616,7 @@
 <p>示例 grid=[1,4,6]、merge=2，6 个图像 Token 的 delta=-3。</p>
 
 <details>
-<summary>展开源码细节 · Qwen：三轴位置按网格推进，不按 Token 数推进</summary>
+<summary id="handbook-chapter-detail-41">展开源码细节 · Qwen：三轴位置按网格推进，不按 Token 数推进</summary>
 
 <p>纯图像快速路径把每项按offset起点排序。每个文本段三轴都是连续递增；图像段使用合并网格[t,h/merge,w/merge]，分别展开t、h、w索引并加当前next_pos。图像段结束后next_pos增加三轴长度最大值，而不是图像Token乘积。</p>
 <p>CPU输入[7,vision_start,image_pad,vision_end,8]展开成10个Token，图像闭区间[2,7]，合并网格[1,2,3]。图像t轴为[2,2,2,2,2,2]，h轴为[2,2,2,3,3,3]，w轴为[2,3,4,2,3,4]；尾部文字三轴为[5,6]。delta=max(position)+1−input_len=6+1−10=−3。</p>
@@ -631,7 +631,7 @@
 <p>有预计算输出也仍有形状和生产者契约。</p>
 
 <details>
-<summary>展开源码细节 · Qwen：已有位置、图像快速路径、通用计算依次选择</summary>
+<summary id="handbook-chapter-detail-42">展开源码细节 · Qwen：已有位置、图像快速路径、通用计算依次选择</summary>
 
 <p>完整预处理入口优先读取ret中的mrope_positions与mrope_position_delta。位置[3,1,L]会去掉batch轴；[3,L]直接接受；其他轴数、首轴不是3或三维batch不为1则返回None。标量/一维delta转成[-1,1]，已有二维delta没有同样严格的batch/宽度检查。此helper不接收input_len，因此本地不验证位置长度等于Token长度；CPU确认[3,2]与[2,2]delta可通过本地门。</p>
 <p>没有预计算结果时，只有video_grid、second_per_grid_ts、audio_feature_lengths均为空才尝试纯图像路径。它还要求模型类型受支持、全部item是图像、每图一个grid和offset、区间不重叠不越界，且网格乘积匹配区间长度；失败返回None再调用通用get_rope_index。排序发生在部分offset检查前，因此不能把这个函数描述成对任意损坏metadata都安全返回None。</p>
@@ -646,7 +646,7 @@
 <p>in_patch_limit 参与比例估算，补边后的 Patch 数可能更大。</p>
 
 <details>
-<summary>展开源码细节 · Kimi：先估算缩放，再补齐 Patch 与 Merge 网格</summary>
+<summary id="handbook-chapter-detail-43">展开源码细节 · Kimi：先估算缩放，再补齐 Patch 与 Merge 网格</summary>
 
 <p>navit_resize_config以原始width//patch和height//patch估算s1，再与两条单边上限比例及1取最小值。new_width/new_height取整且至少1，不做常规放大；随后右侧、下侧补到patch_size×merge_kernel_size的整数倍。最终grid是[1,padded_height/patch,padded_width/patch]。</p>
 <p>CPU示例W=100、H=50、patch=4、merge=2、in_patch_limit=100、单边16patch：缩放得到57×28，补7列、4行成为64×32；grid=[1,8,16]，实际128patch、32个合并Token。它并没有在补边后再强制压到100patch。</p>
@@ -661,7 +661,7 @@
 <p>原始像素、透明度、补边和浮点舍入有各自位置。</p>
 
 <details>
-<summary>展开源码细节 · Kimi：RGBA 缩放后合成背景，再归一化与分块</summary>
+<summary id="handbook-chapter-detail-44">展开源码细节 · Kimi：RGBA 缩放后合成背景，再归一化与分块</summary>
 
 <p>K3保留PIL透明通道或输入CHW uint8。共享bicubic函数先转float；需要缩放时用align_corners=False、antialias=True，再round和clamp回0…255。K3的post_resize随后对RGBA合成背景，alpha=x[:,3:4]/255并clamp，输出floor；没有背景配置时直接去alpha，RGB则原样返回。</p>
 <p>CPU原始5个上游测试覆盖PIL bicubic对照、棋盘透明背景数值、批次与单图一致、RGB透传及无配置去alpha。PIL对照允许最多1个像素等级差且要求多数位精确；它不是GPU位级一致性保证。</p>
@@ -676,7 +676,7 @@
 <p>RGB 与 RGBA 在合成背景前不能直接拼成同一批。</p>
 
 <details>
-<summary>展开源码细节 · Kimi：先按目标尺寸分组，再按原始布局合批</summary>
+<summary id="handbook-chapter-detail-45">展开源码细节 · Kimi：先按目标尺寸分组，再按原始布局合批</summary>
 
 <p>_gpu_preprocess_images第一层key包括target_h、target_w、padded_h、padded_w。即使目标相同，来源仍可能尺寸或通道不同；_resize_images_by_source_shape再按原始shape和dtype分组，兼容组才cat后一起resize，返回列表恢复原索引。</p>
 <p>post_resize在目标组最终cat前逐片调用，因为K3会把4通道变成3通道。随后一次normalize_and_patchify，再按原始index写入all_patches/all_grids，最终cat。单元素目标组走_process_single_image，保持相同resize→合成→patch流程。</p>
@@ -691,7 +691,7 @@
 <p>Artifact 路径逐图决策，旧路径按整批字节比较。</p>
 
 <details>
-<summary>展开源码细节 · Kimi：延后预处理取决于传输预算与实际 Owner</summary>
+<summary id="handbook-chapter-detail-46">展开源码细节 · Kimi：延后预处理取决于传输预算与实际 Owner</summary>
 
 <p>_should_defer_gpu_preprocessing先要求非空、mm_feature_transport为cpu、is_cuda为真，以及PIL或uint8 Tensor。raw_bytes按原图通道×W×H估算，processed_bytes按3×补边W×补边H×float32字节计算，raw≤processed才延后。该gate判断潜在传输量，不衡量真实执行耗时。</p>
 <p>artifact builder逐图调用gate，把eager项合批处理，deferred项保存连续CPU原始CHW和resize/mean/std/background描述；旧_process_mm_data_uncached对整批images调用同一gate。CPU记录器中100×100大图选eager、2×2小图选deferred，合批总量却选eager；此检查的is_cuda为显式True替身。</p>
@@ -706,7 +706,7 @@
 <p>每张图有独立媒体边界，offset 只覆盖重复的 media_pad。</p>
 
 <details>
-<summary>展开源码细节 · Kimi：原图尺寸写进 Prompt，Feature Span 单独定位</summary>
+<summary id="handbook-chapter-detail-47">展开源码细节 · Kimi：原图尺寸写进 Prompt，Feature Span 单独定位</summary>
 
 <p>_expand_k3_image_prompt_token_ids先校验counts和original_sizes数量、输入image_token数量，然后逐图插入media_begin、image WxH、media_content、重复N次media_pad、media_end。W/H来自original_size，不是resize后尺寸。已有Token列表保留其余Token，不重新分词整段；控制字符串优先encode(...,allowed_special="all")。</p>
 <p>CPU路径先用HF media_tokens_calculator取得count，构造带边界文本调用HF，再用_prepare_input_ids覆盖input_ids以保留上述协议。prepare_image_features的CPU分支用合成占位prompt取得与正文无关的feature，随后丢弃这个合成prompt。真实HF实现属于外部checkpoint依赖。</p>
@@ -721,7 +721,7 @@
 <p>Qwen 与 Kimi 的计数规则不同；切片不是长度完整性证明。</p>
 
 <details>
-<summary>展开源码细节 · Encoder 返回后：按模态消费 Embedding，再恢复位置</summary>
+<summary id="handbook-chapter-detail-48">展开源码细节 · Encoder 返回后：按模态消费 Embedding，再恢复位置</summary>
 
 <p>Qwen get_mm_data按展开后的modality_list和offset顺序创建item，为每种模态独立维护consumed_per_modality，再从对应embedding Tensor切出闭区间长度。它不会因交错IMAGE/VIDEO就混用同一个全局消费计数；位置计算还按模型分支传入grid、时间与音频长度。</p>
 <p>Kimi helper支持[h,w]或[t,h,w]，按h×w/(merge_h×merge_w)计Token，明确不乘t；模型DP回调也传pool_temporal_dimension=True。K3 get_mm_data收到original_image_sizes时重建带原图尺寸的media framing并重新定位offset；未收到则保留普通占位展开结果。</p>
@@ -736,7 +736,7 @@
 <p>typed payload、artifact key 与 prompt 模板的失效边界不同。</p>
 
 <details>
-<summary>展开源码细节 · 预处理指纹固定于初始化，配置仍须保持一致</summary>
+<summary id="handbook-chapter-detail-49">展开源码细节 · 预处理指纹固定于初始化，配置仍须保持一致</summary>
 
 <p>K3从media_proc_cfg构造KimiK3PreprocessConfig，数值转int/float、mean/std转tuple，background deepcopy；wrapper返回该typed payload。Base payload还包含wrapper类、decode/backend/feature_transport和image/video/audio配置。build_processor_fingerprint取当前运行时配置bag中的revision、fast开关、mm_process_config等，初始化时计算一次。</p>
 <p>CPU确认修改原始mean列表或background字典不影响复制后的配置；但frozen dataclass只阻止字段重绑定，内部background字典仍可变。这个对象不是递归不可变结构。启动后修改相关配置而不重建指纹/缓存，并不在此设计的自动失效保证内。</p>
@@ -751,7 +751,7 @@
 <p>120帧、原始30fps、目标2fps → 抽8帧，再决定每帧尺寸。</p>
 
 <details>
-<summary>展开源码细节 · 视频采样：帧数、帧号与像素预算分三步</summary>
+<summary id="handbook-chapter-detail-50">展开源码细节 · 视频采样：帧数、帧号与像素预算分三步</summary>
 
 <p>smart_nframes不允许同时指定fps与nframes。显式nframes按FRAME_FACTOR=2取最近倍数，使用Python round，因此3→4、5→4、7→8；fps路径先计算总帧数/原始fps×目标fps，再按min/max_frames和总帧数限幅，向下对齐2。最后要求2≤nframes≤total_frames。它不是任意损坏参数的完整验证器，原始fps为0等情况没有统一错误门。</p>
 <p>preprocess_video只对VideoDecoderWrapper执行这套步骤；其他输入直接返回原对象与None。抽样用linspace(0,total−1,nframes,dtype=int64)再unique，算例得到0、17、34、51、68、85、102、119，并不是严格每15帧取一次。解码NHWC随后permute为TCHW。</p>
@@ -767,7 +767,7 @@
 <p>帧号 ÷ 原始fps 得时间戳；temporal_patch_size ÷ 配置fps 得网格时长。</p>
 
 <details>
-<summary>展开源码细节 · 两种视频时间元数据来自不同的时钟</summary>
+<summary id="handbook-chapter-detail-51">展开源码细节 · 两种视频时间元数据来自不同的时钟</summary>
 
 <p>EncoderPreprocessor先调用video_processor，再按model_type补元数据。Qwen3-VL、Qwen3.5、intern_s2_preview和cosmos3_omni等列明分支，从video_metadata取原始fps，缺失或假值用24；merge_size来自hf_config.vision_config.spatial_merge_size，取不到用2。这里实际使用的是spatial_merge_size，不能擅自改写成temporal_patch_size。</p>
 <p>_calculate_timestamps把不足merge_size整数倍的索引用最后一项补齐，然后每组取首尾时间的平均。算例[0,17,34]、fps30、merge2先成为[0,17,34,34]，得到0.2833…与1.1333…秒。list输入会被extend原地修改；ndarray先tolist，不修改原数组。空数组得到空列表；零fps未在helper内统一处理。</p>
@@ -783,7 +783,7 @@
 <p>一段视频可展开成多个VIDEO item，offset只覆盖视频Token。</p>
 
 <details>
-<summary>展开源码细节 · Qwen3：每帧插入时间文字和独立媒体区间</summary>
+<summary id="handbook-chapter-detail-52">展开源码细节 · Qwen3：每帧插入时间文字和独立媒体区间</summary>
 
 <p>build_input_ids_with_timestamps对字符串先分词，列表则保留输入Token。它扫描prompt[i+1]的image/video token，依赖上游有效占位结构，并不在此处验证前一个Token一定是vision_start。图像仍按grid乘积/merge²展开；视频读取grid[t,h,w]，循环t帧，每帧用h×w/merge²个VIDEO token。</p>
 <p>每帧先把时间格式化为一位小数的“<code>&lt;0.3 seconds&gt;</code>”形式，以add_special_tokens=False分词，再插入可选vision_start、重复视频Token及可选vision_end。原始视频占位段外围的vision_start/vision_end仍被保留，因此不能把结果简画成完全替换外层边界。每帧产生独立offset和VIDEO modality。</p>
@@ -799,7 +799,7 @@
 <p>Qwen2.5取整，Omni保留小数，Qwen3逐帧重建局部网格。</p>
 
 <details>
-<summary>展开源码细节 · 同一视频网格，三类时间坐标不同</summary>
+<summary id="handbook-chapter-detail-53">展开源码细节 · 同一视频网格，三类时间坐标不同</summary>
 
 <p>Qwen2.5-VL与paddleocr_vl普通分支令t_index=arange(t)×second_per_grid_t×tokens_per_second，再转long。若没有second_per_grid_ts，视频默认每网格1秒；图像分支显式令second_per_grid_t=0。Qwen2-VL与列明Qwen3系列使用整数arange(t)，但Qwen3类视频在此前已按帧把t拆成1。</p>
 <p>算例grid[2,2,4]、merge2，两个时间片各有2个视频Token，之前是[7,S]。second_per_grid=1.25、tokens_per_second=2时，Qwen2.5的相对时间[0,2.5]截成[0,2]；加base2得到[2,2,4,4]。h轴全2，w轴[2,3,2,3]；尾部[E,8]位置为[5,6]，8个输入Token的delta=−1。</p>
@@ -815,7 +815,7 @@
 <p>Qwen3按100帧分块换算，不能统一写成ceil(L/8)。</p>
 
 <details>
-<summary>展开源码细节 · 音频长度：传回原始长度，再算输出Token数</summary>
+<summary id="handbook-chapter-detail-54">展开源码细节 · 音频长度：传回原始长度，再算输出Token数</summary>
 
 <p>通用encoder音频入口从feature_attention_mask.sum(-1)得到原始长度L，保存audio_feature_lens_raw，再计算audio_feature_lens。_get_mm_grid_dim对AUDIO选择raw字段作为grid_dim；receiver把音频grid展平汇总时，使用的参数名却是audio_feature_lens。Qwen get_mm_data把这个收到的值再次按模型公式换算成Prompt占位数量，并把原值作为Omni audio_seqlens。理解变量名时必须跟踪生产者，不能把收到的参数误当成已压缩长度再压一次。</p>
 <p>Qwen3-Omni/Qwen3-ASR的整数公式等价于13×floor(L/100)+ceil((L mod100)/8)，L=0结果0。边界99→13、100→13、101→14、199→26、200→26、201→27。200/8的上取整是25，说明全局ceil(L/8)会少算。CPU对L=0…10000逐项比对等价公式，全部一致。</p>
@@ -831,7 +831,7 @@
 <p>同一时间先取视频Token；这条能力须与调用入口分开判断。</p>
 
 <details>
-<summary>展开源码细节 · Omni联合分支：按时间轴合并音频与视频</summary>
+<summary id="handbook-chapter-detail-55">展开源码细节 · Omni联合分支：按时间轴合并音频与视频</summary>
 
 <p>get_rope_index_qwen3_omni在use_audio_in_video=True时，把紧邻的vision_start、audio_start作为两个BOS，并为联合段保留两个EOS。音频三轴是0…audio_len−1加base；视频t轴是网格时间×position_id_per_seconds加base，h/w轴由空间网格展开。</p>
 <p>两个游标只比较t轴；video_time≤audio_time就取一个视频Token，否则取一个音频Token，最后追加尚未耗尽的一侧。相同时间的多个空间视频Token因此在对应音频Token之前。算例grid[2,2,4]、merge2、每网格1秒、位置每秒2、raw_audio_len17→3，顺序为V0,V0,A0,A1,V1,V1,A2。加base3后t轴为3,3,3,4,5,5,5；h/w仍保留各自空间或音频位置。</p>
@@ -847,7 +847,7 @@
 <p>时间元数据、grid和Embedding必须保持各自相同顺序。</p>
 
 <details>
-<summary>展开源码细节 · Encoder返回：按分片索引汇总，再按模态切片</summary>
+<summary id="handbook-chapter-detail-56">展开源码细节 · Encoder返回：按分片索引汇总，再按模态切片</summary>
 
 <p>MultiModalEmbeddingData初始化part-index数组；add先校验请求ID、num_parts、part_idx及重复分片，再写指定槽位。因此汇总顺序来自分片索引，而非完成先后。get_embedding(is_concat=True)按索引遍历，并为每种Modality单独cat。</p>
 <p>get_mm_extra_meta把非None图像/视频grid按dim0拼接，把音频grid展平拼接。video_timestamps和second_per_grid_ts属于一般视频元数据，用list(chain(*valid))；后者若各片是1维Tensor，汇总结果是标量Tensor列表，不能一概描述成cat后的大Tensor。只有列明MiMo Tensor属性才走torch.cat。</p>
@@ -863,7 +863,7 @@
 <p>时间文字拆开相邻帧；attention_mask决定哪些输入参与位置计算。</p>
 
 <details>
-<summary>展开源码细节 · GLM4V：同一图像Token靠视频边界区分模态</summary>
+<summary id="handbook-chapter-detail-57">展开源码细节 · GLM4V：同一图像Token靠视频边界区分模态</summary>
 
 <p>GLM4V的image和video在分词后共享IM_TOKEN_ID。位置函数扫描video_start/end切换状态，同一image_token在区间内标为video、区间外标为image，其余归为text，再按连续类型分组。processor的offset提取同样用视频范围区分共享Token，不能单凭Token ID判断模态。</p>
 <p>每个video组的空间尺寸来自当前video_grid；video_group_index累计到grid的t后才消费下一个视频。text组会把video_frame_num重置为1，因而常见“帧媒体—时间文字—帧媒体”结构每帧的局部t从0开始，再加当前位置base；helper没有解析时间字符串成物理秒。</p>
@@ -879,7 +879,7 @@
 <p>图像保留t；视频使用t//temporal_conv_size，再展开三轴。</p>
 
 <details>
-<summary>展开源码细节 · Ernie4.5：视频时间维也做卷积压缩</summary>
+<summary id="handbook-chapter-detail-58">展开源码细节 · Ernie4.5：视频时间维也做卷积压缩</summary>
 
 <p>Ernie也用video_start/end区分同一种im_patch_id，按连续text/image/video段处理。图像位置网格为[t,h//spatial_conv_size,w//spatial_conv_size]；视频则额外把t除以temporal_conv_size。整段连续视频patch按压缩后时间片依次展开，不是Qwen3的逐帧时间文字协议。</p>
 <p>算例原grid[4,4,4]，spatial_conv_size=2、temporal_conv_size=2，视频合并网格[2,2,2]产生8Token；同一原grid作为图像则产生16Token。输入[7,S,8×I,E,8]共12Token，媒体base2，t轴[2,2,2,2,3,3,3,3]，h轴[2,2,3,3,2,2,3,3]，w轴[2,3,2,3,2,3,2,3]。尾部位置4、5，delta=−6。</p>
@@ -895,7 +895,7 @@
 <p>先对齐Token、grid、时间与Embedding，再谈旋转和模型执行。</p>
 
 <details>
-<summary>展开源码细节 · 位置公式之外：入口形状与运行证据有边界</summary>
+<summary id="handbook-chapter-detail-59">展开源码细节 · 位置公式之外：入口形状与运行证据有边界</summary>
 
 <p>本轮完整阅读mrope_rope_index.py的836行，抽取其中全部6个函数，另运行列明的Qwen/encoder/receiver适配函数，共23个原AST区域、10组CPU检查；音频等价公式覆盖10001个整数长度。7份git show固定快照用于引用核验，其他6个文件只按列明区域补读，不把文件存在当成完整审阅。</p>
 <p>Qwen普通、Omni和Ernie无grid回退均从一维arange扩成[3,1,L]；合成batch2输入仍得到batch1及[1,1]delta。GLM无mask回退则使用实际batch，得到[3,2,L]。列明processor调用者构造batch1，所以这一helper差异不能直接当作已证实的线上批处理故障。</p>
@@ -911,7 +911,7 @@
 <p>Processor输出、ForwardBatch与旋转核索引是不同层的契约。</p>
 
 <details>
-<summary>展开源码细节 · 位置进入执行批次：浮点坐标在何处变整数</summary>
+<summary id="handbook-chapter-detail-60">展开源码细节 · 位置进入执行批次：浮点坐标在何处变整数</summary>
 
 <p>上节Omni位置helper可返回float位置与delta，但常规ForwardBatch extend会先按prefix_len/extend_len切出每个请求的位置，拼接后统一转int64并搬到执行设备。算例[0,1,2,2,4.5,4.5,5.5,6.5]变为[0,1,2,2,4,4,5,6]。原MRotaryEmbedding.forward_native直接拿float positions索引cache会抛IndexError，因此不能把processor浮点输出视为最终kernel索引类型。</p>
 <p>decode分三路：确定性目标或纯文本直接用seq_len−1；没有任何请求提供覆盖当前seq_len的预计算位置时，先把各delta建成int64 Tensor，再加seq_len−1；如果batch内任意请求有足够长的预计算位置，则逐请求读取预计算列，或用(delta−1)+seq_len，最后统一转int64。</p>
@@ -927,7 +927,7 @@
 <p>同一个Token的不同频率通道，可以读取不同轴的位置。</p>
 
 <details>
-<summary>展开源码细节 · MRoPE按旋转通道选轴，不是把三轴求和</summary>
+<summary id="handbook-chapter-detail-61">展开源码细节 · MRoPE按旋转通道选轴，不是把三轴求和</summary>
 
 <p>基础cache对每个位置p与频率通道j计算theta=p×base^(−2j/rotary_dim)，保存[cos(theta),sin(theta)]两半。三轴positions索引得到[3,N,rotary_dim]，再为各频率通道选择t/h/w中的一个值。head_size可以大于rotary_dim，只有前rotary_dim个值参加旋转。</p>
 <p>普通mrope_section以[t,h,w]分连续区段。rotary_dim=12、section=[1,2,3]时6个频率通道的轴为[t,h,h,w,w,w]。Qwen式interleaved先复制t轴，索引1、4…在h的窗口内替换为h，索引2、5…在w窗口内替换为w，算例轴为[t,h,w,t,h,w]。section此时参与窗口边界，不应把每个section值都直接解释成最终分配到该轴的通道数量。</p>
@@ -943,7 +943,7 @@
 <p>两种布局使用同一个二维旋转式，未旋转尾部原样保留。</p>
 
 <details>
-<summary>展开源码细节 · 旋转配对：NeoX分两半，GPT-J取相邻元素</summary>
+<summary id="handbook-chapter-detail-62">展开源码细节 · 旋转配对：NeoX分两半，GPT-J取相邻元素</summary>
 
 <p>apply_rotary_emb把cos/sin扩展到head轴并转换为x.dtype。NeoX取前后两半为x1/x2；GPT-J取偶数/奇数位置为一对。两者都计算o1=x1×cos−x2×sin、o2=x2×cos+x1×sin，再按各自布局拼回。</p>
 <p>MRotaryEmbedding.forward_native分别把query/key reshape为[token,head,head_size]，切出旋转前缀和pass-through尾部，旋转后cat并还原形状。query与key可以有不同head数；两者使用同一组位置cos/sin。</p>
@@ -959,7 +959,7 @@
 <p>section=[1,2,3]的合成配置，暴露两条路径的不同选轴方式。</p>
 
 <details>
-<summary>展开源码细节 · GLM配额式轴表与Native路径要分别核对</summary>
+<summary id="handbook-chapter-detail-63">展开源码细节 · GLM配额式轴表与Native路径要分别核对</summary>
 
 <p>_build_axis_map在mrope_interleaved_glm=True时按lane%3提出候选轴，若该轴配额已用完就循环找下一个可用轴。section=[1,2,3]、6通道时得到[t,h,w,h,w,w]。旧kernel兼容参数_legacy_axis_map仅在GLM标志为真时返回此表。</p>
 <p>但forward_native以及get_cos_sin_with_position的Torch分支只检查mrope_interleaved，再调用Qwen式步长3选择；没有读取GLM专用axis_map。同样section、两个interleaved标志都为真时，CPU实际选轴是[t,h,w,t,h,w]，与配额表在lane3、4不同。测试以独立旋转公式确认该差异，并未假定两条路径应在所有配置下等价。</p>
@@ -975,7 +975,7 @@
 <p>CUDA空输入跳过；二维媒体位置进入Triton，其他情况可回退。</p>
 
 <details>
-<summary>展开源码细节 · 原生旋转入口：分派、原地写回与读边界</summary>
+<summary id="handbook-chapter-detail-64">展开源码细节 · 原生旋转入口：分派、原地写回与读边界</summary>
 
 <p>MRotaryEmbedding.forward_cuda先检查位置维数，query第一维为0时直接返回；其余情况把cache设备/dtype匹配query。二维位置且有section进入forward_triton，后者传Q/K、cache、positions、两类interleaved标志及可选axis_map，并原地返回Q/K；其他情况走native。CPU原分派配合launch记录器验证对象身份和cache转float16，没有执行CUDA。</p>
 <p>native拒绝非None fused_set_kv_buffer_arg；二维CUDA分支没有把该参数传入forward_triton。AMX、XPU可选kernel和NPU各有独立调用条件；NPU拒绝fused参数，query第二维大于4096才回native，否则传mrope_section=[0,0,0]给外部算子。这些平台行为本轮静态阅读，不能从CUDA入口推定。</p>
@@ -991,7 +991,7 @@
 <p>mrope_section在这里按[h,w,t]解释，区别于通用类。</p>
 
 <details>
-<summary>展开源码细节 · Ernie旋转通道：先交替h/w，再接时间t</summary>
+<summary id="handbook-chapter-detail-65">展开源码细节 · Ernie旋转通道：先交替h/w，再接时间t</summary>
 
 <p>Ernie4_5_VLRotaryEmbedding覆盖_build_axis_map返回None，因为通用builder把section解释为[t,h,w]，而Ernie解释为[h,w,t]。forward_native要求h/w section相等；前h+w个频率通道交替取h/w轴，最后t个取时间轴。</p>
 <p>section=[2,2,2]、rotary_dim12的轴序列是[h,w,h,w,t,t]。CPU执行原forward_native，并把torch.compile包装层显式替换为同一份原始eager apply_rotary_emb，与独立标量旋转公式一致。没有声称执行编译器或GPU图。</p>
@@ -1007,7 +1007,7 @@
 <p>扩展cache长度、混合频率和幅度缩放是三件事。</p>
 
 <details>
-<summary>展开源码细节 · YaRN先调整频率与幅度，再沿用MRoPE选轴</summary>
+<summary id="handbook-chapter-detail-66">展开源码细节 · YaRN先调整频率与幅度，再沿用MRoPE选轴</summary>
 
 <p>YaRNScalingMRotaryEmbedding先设置scaling_factor、beta_fast/slow、extrapolation_factor和mscale，再调用MRoPE初始化。每个通道的原始inv_freq与除以scaling_factor的插值inv_freq，通过修正区间的ramp mask混合；mask再乘extrapolation_factor。</p>
 <p>cos/sin cache使用arange(max_position_embeddings×scaling_factor)，两半都乘mscale=(0.1×log(scale)+1)×attn_factor，scale≤1时基础mscale为1。它不是只把位置除以scale，幅度也会改变；沿用的三轴通道选择与频率缩放属于不同阶段。</p>
@@ -1023,7 +1023,7 @@
 <p>图像数量均分与计算量均分不同；相同负载按较小rank先选。</p>
 
 <details>
-<summary>展开源码细节 · 视觉Owner：按原始Patch数贪心分配</summary>
+<summary id="handbook-chapter-detail-67">展开源码细节 · 视觉Owner：按原始Patch数贪心分配</summary>
 
 <p>get_dp_encoder_lb_assignment先按size降序稳定排序，再把每项放到当前总size最小的rank，负载相同时min选择较小rank。返回的是按rank分组后的图像索引排列、各rank图像数量和总Patch负载；变量image_to_tp_rank虽然像映射名，实际持有的是这一排列。</p>
 <p>算例四图grid分别[2,2,8]、[1,2,4]、[1,4,4]、[1,2,2]，原始Patch数[32,8,16,4]。两个rank的图像索引为rank0:[0]、rank1:[2,1,3]，总负载[32,28]，shuffle=[0,2,1,3]。同size时输入索引的稳定排序也参与可重复分配。</p>
@@ -1039,7 +1039,7 @@
 <p>Kimi时间池化时：输入负载乘t，输出长度不乘t。</p>
 
 <details>
-<summary>展开源码细节 · 先按输出Token补齐，再恢复原图顺序</summary>
+<summary id="handbook-chapter-detail-68">展开源码细节 · 先按输出Token补齐，再恢复原图顺序</summary>
 
 <p>分配用prod(grid)，收集用output_tokens_per_image。通用3D按t×h×w/merge²；packed2D按merge_kernel_size面积；pool_temporal_dimension=True时只用h×w/merge_area。因此同一批输入负载[32,28]不意味着输出行数同样均衡。</p>
 <p>前述四图、merge_area4且时间池化时，每图输出[4,2,4,1]，两个rank分别输出4、7行。_pad_mrope_vision_embeddings_for_tp_gather直接分配最终7行buffer并拷贝有效前缀；尾部用empty，未初始化为0。all_gather得到14行，再按各rank有效长度去padding。</p>
@@ -1055,7 +1055,7 @@
 <p>没有本地图像时不预处理、不调用视觉塔，但仍要参与通信。</p>
 
 <details>
-<summary>展开源码细节 · 一张图走广播，空Owner仍参与结果收集</summary>
+<summary id="handbook-chapter-detail-69">展开源码细节 · 一张图走广播，空Owner仍参与结果收集</summary>
 
 <p>只有一张图时，负载算法将它交给rank0。所有rank先形成相容的本地输出形状；Owner把输出变连续，其他rank按已知n_tok与尾部维度分配接收buffer，然后调用attention TP group.broadcast并直接返回，不进入all_gather重排。</p>
 <p>多图但某些rank没有分到图时，pixel_values_local=None，跳过loader和vision_model；按packed2D或普通3D构造第一维为0的输出。之后仍补到公共max_len并参加all_gather。不能因为本地没有工作就跳过collective，否则其他rank无法按相同协议前进。</p>
@@ -1071,7 +1071,7 @@
 <p>mm_items是权威视图；兼容字典里的pixel_values列表可能仍是原始对象。</p>
 
 <details>
-<summary>展开源码细节 · CPU预处理先按Owner执行，再把结果标在item上</summary>
+<summary id="handbook-chapter-detail-70">展开源码细节 · CPU预处理先按Owner执行，再把结果标在item上</summary>
 
 <p>prepare_kimi_k3_encoder_inputs检查media_proc_cfg及必要字段，对每张图做轻量NaViT尺寸/grid计算，保存原尺寸、raw feature和deferred描述。CPU路径先对原始像素、dtype、shape做hash；GPU预处理路径保留uint8 CHW，callback设为None。它并未在所有rank提前执行昂贵resize/normalize。</p>
 <p>CPU返回的EncoderPreprocessOutput包含mm_items、item_sizes和materialize_local_items callback。encoder _process_image_items在executor中调用materialize_for_rank(attn_tp_rank,attn_tp_size)，只取本rank条目；callback必须返回一图一feature，写item.feature并设encoder_local_preprocessed=True。没有callback时local_item_indices直接返回空列表，rank参数校验也在其后，不应把这个对象当作独立通用rank验证器。</p>
@@ -1087,7 +1087,7 @@
 <p>IPC消费者计数取配置TP大小；不能用当前attention子组大小替代。</p>
 
 <details>
-<summary>展开源码细节 · Kimi消费端：只重建被选图，按状态完成预处理</summary>
+<summary id="handbook-chapter-detail-71">展开源码细节 · Kimi消费端：只重建被选图，按状态完成预处理</summary>
 
 <p>get_image_feature首先要求每个MultimodalDataItem恰好一个grid。DP路径把materialize_item_features交给vision分配层，并传rope_2d、pool_temporal_dimension=True和pass_grid_thw_list=True；非DP则处理所有条目。这样原图到Owner、Patch到输出Token的规则在消费端明确衔接。</p>
 <p>callback把本地索引映射回全局item。CUDA设备上只对选中item调用reconstruct，ipc_consumer_count=max(configured_tp_size,1)，设备未指明index时才取current_device。CPU记录器以配置TP4、attention子组2、选中全局图[2,0]，确认只重建这两图，参数为device2、consumer_count4。它验证传参，不执行CUDA-IPC租约和回执。</p>
@@ -1096,4 +1096,4 @@
 <p>源码依据：<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/models/kimi_k3.py#L3703-L3878" target="_blank" rel="noopener noreferrer">kimi_k3.py:3703–3878</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/kimi_k3_image_processing.py#L161-L199" target="_blank" rel="noopener noreferrer">kimi_k3_image_processing.py:161–199</a>、<a href="https://github.com/sgl-project/sglang/blob/0b0d2c257a8ecd7c9f23cd4144e18b31dc729143/python/sglang/srt/multimodal/encoder_preprocessing.py#L112-L135" target="_blank" rel="noopener noreferrer">encoder_preprocessing.py:112–135</a>。</p>
 </details>
 
-<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-29/">← 29 在线权重更新、Checkpoint 与卸载</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a><a href="/LLMOpsGuide/knowledge/sglang/chapter-31/">31 图像与视频生成的独立运行时 →</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：前缀树、KV 页表"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.Y9kCsvk7.js"></script></body></html>
+<p><span>本章完整文件与符号图谱 →</span></p></div><dialog class="whitepaper-image-dialog" id="whitepaper-image-dialog" aria-label="白皮书图示放大"><div class="whitepaper-image-bar"><strong id="whitepaper-image-title">图示</strong><a id="whitepaper-image-open" href="#" target="_blank" rel="noopener noreferrer">打开原图 ↗</a><button id="whitepaper-image-close" type="button">关闭</button></div><div class="whitepaper-image-view"><img id="whitepaper-image-full" alt=""></div></dialog><script type="module">var e=document.querySelector(`#whitepaper-image-dialog`);if(e){let t=e.querySelector(`#whitepaper-image-full`),n=e.querySelector(`#whitepaper-image-title`),r=e.querySelector(`#whitepaper-image-open`),i=null;for(let a of document.querySelectorAll(`.whitepaper-prose img`)){a.tabIndex=0,a.setAttribute(`role`,`button`),a.setAttribute(`aria-label`,`${a.alt||`技术图示`}，放大`);let o=()=>{i=a,t.src=a.currentSrc||a.src,t.alt=a.alt,n.textContent=a.alt||`技术图示`,r.href=t.src,e.showModal()};a.addEventListener(`click`,o),a.addEventListener(`keydown`,e=>{(e.key===`Enter`||e.key===` `)&&(e.preventDefault(),o())})}e.querySelector(`#whitepaper-image-close`).addEventListener(`click`,()=>e.close()),e.addEventListener(`click`,t=>{t.target===e&&e.close()}),e.addEventListener(`close`,()=>{t.removeAttribute(`src`),i?.focus({preventScroll:!0})})}</script><nav class="whitepaper-chapter-nav" aria-label="章节切换"><a href="/LLMOpsGuide/knowledge/sglang/chapter-29/">← 29 在线权重更新、Checkpoint 与卸载</a><a href="/LLMOpsGuide/knowledge/sglang/#whitepaper-toc">目录</a><a href="/LLMOpsGuide/knowledge/sglang/chapter-31/">31 图像与视频生成的独立运行时 →</a></nav></article></main><footer class="site-footer"><div class="site-footer__inner"><div class="site-footer__mast"><p class="site-footer__wordmark">Guanzhi Library</p><p>李观志的个人知识库 · 收录资料，连接理解，保留判断的依据。</p></div><div class="site-footer__links"><a href="https://github.com/Janlegenddry/LLMOpsGuide" target="_blank" rel="noopener">GitHub</a><a href="/LLMOpsGuide/library/">知识导航</a><a href="/LLMOpsGuide/knowledge/">白皮书</a><a href="/LLMOpsGuide/radar/">动态解读</a><a href="/LLMOpsGuide/events/">AI Infra 活动</a><a href="/LLMOpsGuide/sota/">SOTA 模型实时监测</a></div><p class="site-footer__note">内容持续校正 · 2026</p></div></footer></div></div><dialog class="search-dialog" id="search-dialog" data-search-index="/LLMOpsGuide/api/search-index.json" data-chapter-index="/LLMOpsGuide/api/chapter-search-index.json" data-symbol-index="/LLMOpsGuide/api/chapter-symbol-index.json" aria-labelledby="search-title"><div class="search-dialog__panel"><div class="search-dialog__field"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><div class="search-dialog__control"><label for="search-input" id="search-title">搜索全部知识</label><input id="search-input" type="search" autocomplete="off" placeholder="例如：RadixCache 或前缀树"></div><button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div><p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p><div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div><p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p><div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href="/LLMOpsGuide/library/">直接浏览知识导航 ↗</a></div><a class="search-dialog__browse" id="search-browse" href="/LLMOpsGuide/library/">在知识导航中浏览馆藏 ↗</a><div class="search-dialog__footer" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></div></div></dialog><script type="module" src="/LLMOpsGuide/_astro/SearchDialog.astro_astro_type_script_index_0_lang.CHFewRXX.js"></script></body></html><script type="module">function e(){let e=``;try{e=decodeURIComponent(location.hash.slice(1))}catch{return}let t=document.getElementById(e);if(!t?.closest(`#chapter-text`))return;let n=!1;for(let e=t.closest(`details`);e;e=e.parentElement?.closest(`details`)||null)e.open||(e.open=!0,n=!0);n&&requestAnimationFrame(()=>t.scrollIntoView({block:`start`}))}e(),window.addEventListener(`hashchange`,e);</script>
