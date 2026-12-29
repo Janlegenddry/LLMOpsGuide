@@ -9,7 +9,7 @@ python3 scripts/sota-discovery.py --limit 30 --pages 1 > observations.json
 python3 scripts/sota-discovery.py --author deepseek-ai --author inclusionAI --pages 2
 ```
 
-脚本只读 Hugging Face 的公开模型元数据，每家分开按创建时间、最后修改时间倒序查询；默认三路并发，单次 JSON 有大小上限，不下载模型、执行模型代码或使用认证。用原始仓库 ID 合并两个排序的观察，保留创建和修改字段。所有结果仍为 `unverified-candidate`。目录时间不能推导正式发布、最早公开时间、原厂 API、权重可下载或许可证。
+脚本只读 Hugging Face 的公开模型元数据，默认含阶跃星辰、NVIDIA、Meta Llama、Google 等已核对的官方发布者目录，每家分开按创建时间、最后修改时间倒序查询；默认三路并发，单次 JSON 有大小上限，不下载模型、执行模型代码或使用认证。用原始仓库 ID 合并两个排序的观察，保留创建和修改字段。所有结果仍为 `unverified-candidate`。目录时间不能推导正式发布、最早公开时间、原厂 API、权重可下载或许可证。
 
 `sourceChecks` 分开记录各厂商、排序、HTTP、页数和实际条数。存在下一页却到达页数预算时为 `partial-directory`；请求失败为 `unavailable` 或 `partial-error`，后者保留已成功的页；退出码 2 表示至少一个来源失败，JSON 仍可供后续复核。即使 `complete-directory` 也只意味着该 API 列表没有下一页，不表示厂商所有渠道已覆盖。每次发现结果应与上一次成功观察比较，失败不可覆盖上次已知状态。
 

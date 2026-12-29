@@ -471,6 +471,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'公开作者H100/H200四MoE测量、Inference Perf v0.7.1局部函数证据与本站教学并不是用户H20/昇腾910、网关或生产质量验证；测试使用授权数据并走既有审批。',
   },
 
+
+  {
+    id:'step-wall-regression',short:'算子快服务慢',symptom:'升级后 NPU 算子耗时下降，服务吞吐却下降',
+    question:'是否真的减少了端到端关键路径，还是 Host 调度、融合/布局、等待或测量口径变了？',
+    first:'冻结同一模型、量化、硬件、请求长度/并发、暖态、版本和完整输出契约。先在无 profiler 的配对负载确认服务退化，再给 forward/step 对齐 Host 与设备时间线。',
+    evidence:[
+      {name:'服务与计量边界',look:'同时收集客户端 req/s、engine tok/s、TTFT/TPOT、尾延迟和合格goodput；设备算子累计耗时与step wall不是同一个时间域，不把它们的差额直接当CPU busy。'},
+      {name:'编译图与实际布局',look:'对比实际FX/ACL graph和matched_count、Q/K/V shape/stride、contiguous是否实际复制、cache写地址及PAD；相同的数学view或源码调用不等于有相同融合和物理复制。'},
+      {name:'Host关键路径',look:'按forward id对齐launch间隙、API调用次数、设备busy区间、依赖与异步重叠，检查FIA tiling/workspace与模型图；nested API统计不能直接相加为wall。'},
+    ],
+    branches:[
+      {condition:'同负载无profiler服务退化；设备算子统计却更短',next:'保留旧版为可回退基线，分离算子执行和Host/间隙，先以受控小样本验证真实融合/布局，再做无profiler配对回归。'},
+      {condition:'单一局部补丁有所改善，但未恢复旧基线或合格SLO未知',next:'只标记已恢复的局部差额，不允许以平均延迟或算子收益自动放量；保留未解释的FIA/Host路径、独立正确性和尾延迟验收。'},
+    ],
+    links:[
+      {stage:'原理',title:'H20 算子调优：从 kernel gain 到服务准入',href:'/radar/sglang-h20-moe-tuning-table-admission/#report-acceptance',task:'分开内核、端到端指标和适用形态；不同请求形态不直接相减。'},
+      {stage:'公开案例',title:'910B3：NPU计算耗时降而step wall升',href:'/radar/vllm-ascend-qwen3-fusion-fia-regression/#report-evidence',task:'核对106.9→94 req/s与engine tok/s不同分母，重算作者局部恢复和仍未解释的差额。'},
+      {stage:'动手验证',title:'Ascend固定源码/CPU布局及重叠负控',href:'/radar/vllm-ascend-qwen3-fusion-fia-regression/#report-experiments',task:'对照连续与strided V、显式head数与-1 view以及嵌套API并集，自己指出CPU不能证明的NPU行为。'},
+      {stage:'补充反例',title:'请求级SLO与goodput验收',href:'/radar/inference-request-level-slo-goodput-contract/#report-acceptance',task:'保留所有请求、错误与未完成分母，比较SLO合格吞吐和实际卡时，不以设备util或平均时延自动替代。'},
+    ],
+    quiz:{context:'公开作者数据启发：同C60下，旧版NPU op累计21.66ms/step、wall约25ms；新18.00ms和31.5ms。局部修复提高engine吞吐但仍低于旧版。',question:'当前证据最适合支持哪项判断？',choices:[
+      {label:'NPU算子耗时降3.66ms，所以必须放量。',feedback:'服务wall反而升高且SLO未知；局部kernel改善不能代替真实服务验收。'},
+      {label:'差额13.5ms就是FIA CPU占用，所有API累计耗时加起来即可定位。',feedback:'差额只是不同统计口径的线索，嵌套和异步区间可能重叠；需对齐实际Host与设备时间线。'},
+      {label:'保留旧版，按匹配负载验证融合/布局与Host等待，再独立测请求完整性、尾延迟和goodput。',feedback:'正确。先定位可控变量、确认局部收益及未解释差额，最后使用冻结的服务门禁。'},
+    ],correct:2},
+    boundary:'公开作者单910B3 W8A8短请求对照与独立CPU source fixture不代表用户生产、H20或其他模型；真实编译器、NPU和放量仍待验证。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

@@ -20,7 +20,7 @@ AUTHORS = (
     "deepseek-ai", "Qwen", "moonshotai", "zai-org", "MiniMaxAI",
     "tencent", "ByteDance-Seed", "PrimeIntellect", "openbmb", "inclusionAI",
     "mistralai", "xai-org", "OpenMOSS-Team", "sand-ai", "meituan-longcat",
-    "mindlab-research", "vllm-sr",
+    "mindlab-research", "vllm-sr", "stepfun-ai", "nvidia", "meta-llama", "google",
 )
 SORTS = ("createdAt", "lastModified")
 BASE = "https://huggingface.co/api/models"
