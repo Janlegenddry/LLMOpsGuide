@@ -11,7 +11,7 @@ export type FieldCategory = typeof fieldCategories[number]['id'];
 const groups: Record<Exclude<FieldCategory,'all'>,string[]> = {
   request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity'],
   cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback'],
-  release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution'],
+  release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout'],
   performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration'],
 };
 // Explicit local labels: do not expand a term to unrelated routes.
@@ -34,6 +34,7 @@ const aliases: Record<string,string[]> = {
   'multimodal-release-gate':['多模态','图像视频','首请求'],
   'request-migration-contract':['请求迁移','无损升级','checkpoint'],
   'weight-token-attribution':['权重热更新','token归属','weight_versions','overlap'],
+  'pd-revision-rollout':['P/D滚动升级','revision配对','多版本发布','CurveBender'],
   'rsi-gate':['独立准出','推理RSI'],
   'step-wall-regression':['NPU算子','step wall','服务吞吐'],
   'rsi-trial-cost':['实验卡时','FastRSI','试验成本'],

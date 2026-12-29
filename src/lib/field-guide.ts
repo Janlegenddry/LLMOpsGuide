@@ -746,6 +746,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#29240仍为开放候选，作者手工回植旧rc1的写回结果与本站局部CPU反例不是用户H20/910现网验证，未证明完整KV读回或可正式上线。',
   },
 
+
+  {
+    id:'pd-revision-rollout',short:'P/D滚升配对',symptom:'P/D 分阶段滚动升级时，新旧副本均Ready，如何证明同次请求不会跨revision混配？',
+    question:'有完整角色覆盖的revision、请求内同一次决定、目标容量、实际排空和客户端终态是否分别成立？',
+    first:'冻结升级前后制品、模型/KV协议与P/D角色版本，使用隔离自有样本记录每请求实际P/D revision和客户端时钟。不能只看Pod Ready、代理HTTP或单角色容量；真实发布依旧使用已有审批和回退。',
+    evidence:[
+      {name:'完整角色与一次决定',look:'按revision核对所有必需角色的Ready覆盖、同一请求的strict header/decision ID及两端实际制品；并行阶段依赖明确的决策共享机制，不能把跨revision溢出用于在途请求。'},
+      {name:'新请求与容量',look:'分开新请求的revision亲和、可选溢出和指定角色实际准入；候选存在不等价任何角色仍有可服务槽位。冷热缓存、负载形状和各带等待需独立观察。'},
+      {name:'排空和业务SLO',look:'记录已分配未到达、P完成但D未读取的在途KV、排空状态与完整客户端终态，也统计失败、超时、容量拒绝及真实SLO分母；预留卡时与收益另记。'},
+    ],
+    branches:[
+      {condition:'新revision缺少任一必要角色，或同请求的revision证据不一致',next:'当前配对不可作为合格发布；保留已知可用完整版本，按授权流程核实路由/制品身份，不强制拼接旧P和新D。'},
+      {condition:'全部角色Ready且同请求配对成立，但仍有排空延迟、超时或冷缓存',next:'分别验证容量与在途数据完成以及业务终态；同revision并不是全局预约，覆盖通过不等于零中断。'},
+    ],
+    links:[
+      {stage:'原理',title:'CurveBender P/D revision、coverage与一次决定',href:'/radar/llmd-curvebender-pd-revision-rollout-contract/#report-mechanism',task:'拆解完整角色、strict header/decision ID以及新请求是否允许溢出。'},
+      {stage:'公开案例',title:'IBM/Red Hat真实GLM5.3滚动发布',href:'/radar/llmd-curvebender-pd-revision-rollout-contract/#report-evidence',task:'核对130min/105k成功响应/0容量拒绝的分母及独立staging drill，不泛化为零失败。'},
+      {stage:'动手验证',title:'合成revision覆盖与容量反例',href:'/radar/llmd-curvebender-pd-revision-rollout-contract/#report-experiments',task:'比较缺角色、严格版本决定、新请求溢出和无room控制，不运行真实服务。'},
+      {stage:'补充反例',title:'Dynamo P/D滚升路由和容量门',href:'/radar/dynamo-pd-rollout-route-and-capacity-gates/#report-mechanism',task:'对照分阶段路由资格与排空，避免把单个工业实现当所有引擎保证。'},
+    ],
+    quiz:{context:'教学：新revision B只有P Ready；旧revision A的P/D均Ready；同一请求已在A完成P并持strict A决定，但A的D暂不可用。',question:'此时是否允许把D路由到另一个revision以避免拒绝？',choices:[
+      {label:'允许，只要任何D Ready即可。',feedback:'同次请求的模型/KV协议及身份可能不兼容；不能覆盖既有严格决定，且B不具备完整角色。'},
+      {label:'不允许擅自切换。应按已有协议明确等待、失败或合格回退，再验证完整终态与SLO。',feedback:'正确。新请求的溢出策略不能用来改变在途P/D已经选定的revision。'},
+      {label:'只要代理返回200，就无需核对实际P/D版本。',feedback:'HTTP200不能证明P/D配对、客户端完整流或KV实际可读。'},
+    ],correct:1},
+    boundary:'公开CurveBender生产一期105k代理成功响应/0容量拒绝无完整attempt/SLO分母；正式llm-d-router v1.1.0固定源码与CPU教学不代表用户H20/910/线上滚动发布通过。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
