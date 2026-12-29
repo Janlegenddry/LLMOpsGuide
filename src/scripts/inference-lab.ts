@@ -1,4 +1,5 @@
 import {installPlaybackControls} from './handbook-playback';
+import {canAutoLoadScene} from '../lib/automatic-motion';
 import type { InferenceCinema } from "./inference-cinema";
 import { buildTrace, toyTokens, OUTPUT, probabilities, type Frame } from "../lib/inference-demo";
 
@@ -20,11 +21,12 @@ export function initInferenceLab() {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   playing = !reduced.matches;
   let visible = false;
-  let movie:InferenceCinema|undefined, movieLoading=false, movieFailed=false, movieVisible=false;
+  let movie:InferenceCinema|undefined, movieLoading=false, movieFailed=false, movieVisible=false, pageActive=true;
   const movieStage=el("micro-cinema");
+  const movieAdmissible=()=>canAutoLoadScene({reduced:reduced.matches,visible:movieVisible,pageActive,documentHidden:document.hidden});
   async function loadMovie(){
-    if(movie||movieLoading||movieFailed||reduced.matches)return;movieLoading=true;
-    try{const {InferenceCinema}=await import("./inference-cinema");movieStage.hidden=false;movie=new InferenceCinema(el("micro-canvas"),()=>{movieFailed=true;movie?.dispose();movie=undefined;movieStage.hidden=true;});movie.setVisible(movieVisible);render();}
+    if(movie||movieLoading||movieFailed||!movieAdmissible())return;movieLoading=true;
+    try{const {InferenceCinema}=await import("./inference-cinema");if(!movieAdmissible())return;movieStage.hidden=false;movie=new InferenceCinema(el("micro-canvas"),()=>{movieFailed=true;movie?.dispose();movie=undefined;movieStage.hidden=true;});movie.setVisible(movieVisible);render();}
     catch(err){movieFailed=true;movieStage.hidden=true;console.warn("Inference 3D unavailable",err);}finally{movieLoading=false;}
   }
   el("micro-full").addEventListener("click",async()=>{try{if(document.fullscreenElement===movieStage)await document.exitFullscreen();else await movieStage.requestFullscreen();}catch{}});
@@ -195,7 +197,7 @@ export function initInferenceLab() {
   function stop() { clearTimeout(timer); playing = false; }
   function schedule() {
     clearTimeout(timer);
-    if (!playing || !visible || document.hidden) return;
+    if (!playing || !visible || !pageActive || document.hidden) return;
     timer = setTimeout(() => {
       if(reduced.matches&&index===frames.length-1){stop();render();return;} index = index < frames.length - 1 ? index + 1 : 0;
       render(); schedule();
@@ -237,8 +239,9 @@ export function initInferenceLab() {
   const viewSet=new Set<Element>();
   const observer = new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting)viewSet.add(e.target);else viewSet.delete(e.target);if(e.target===root.querySelector(".lab-flight")){movieVisible=e.isIntersecting||document.fullscreenElement===movieStage;if(movieVisible)void loadMovie();movie?.setVisible(movieVisible);}}visible=viewSet.size>0||document.fullscreenElement===movieStage;schedule();},{threshold:.05});
   observer.observe(root.querySelector(".lab-workbench") || root);observer.observe(root.querySelector(".lab-flight")!);
-  document.addEventListener("visibilitychange",()=>{movie?.setVisible(movieVisible);schedule();});
-  reduced.addEventListener("change",()=>{if(reduced.matches){stop();movie?.dispose();movie=undefined;movieStage.hidden=true;render();}else if(movieVisible){void loadMovie();}schedule();});
-  window.addEventListener("pagehide", e=>{stop();if(!e.persisted){observer.disconnect();movie?.dispose();}});
+  document.addEventListener("visibilitychange",()=>{if(movieAdmissible())void loadMovie();movie?.setVisible(movieVisible&&!document.hidden);schedule();});
+  reduced.addEventListener("change",()=>{if(reduced.matches){stop();el("flow").getAnimations().forEach(a=>a.cancel());movie?.dispose();movie=undefined;movieStage.hidden=true;render();}else if(movieVisible){void loadMovie();}schedule();});
+  window.addEventListener("pagehide", e=>{pageActive=false;stop();movie?.setVisible(false);if(!e.persisted){observer.disconnect();movie?.dispose();}});
+  window.addEventListener("pageshow",e=>{if(e.persisted){pageActive=true;if(movieAdmissible())void loadMovie();movie?.setVisible(movieVisible&&!document.hidden);render();schedule();}});
   render();
 }
