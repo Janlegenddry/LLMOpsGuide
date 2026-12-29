@@ -635,6 +635,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'FastRSI 是12/28公开预印本，未核实公开可安装实现；作者独占节点、特定H20规格与测试数据不等于用户实际H20或910，CPU教学不执行引擎或生产配置。',
   },
 
+  {
+    id:'simulator-calibration',short:'模拟与实测',symptom:'没有空闲 GPU，想用 CPU 模拟筛推理部署候选，但结果与真实卡是否可比？',
+    question:'模拟器保留了目标部署的计算意图、负载偏斜与约束，还是只跑通了本地 CPU worker？',
+    first:'冻结目标模型/引擎版本、卡型并行拓扑、实际负载形态与目标CLI，将目标意图和本地CPU执行配置分别记录。模拟器只用于发现机制、比较候选与规划实测，不直接决定线上配置。',
+    evidence:[
+      {name:'可追溯的目标意图',look:'核对原生CLI快照与CPU安全替换后的配置、隐式parallel展开、KV dtype、专家复制和graph优先级；本地worker安全启动不代表目标拓扑真的被模拟。'},
+      {name:'负载与模型标定',look:'固定真实请求分布、DP各rank负载、prefill/decode阶段与预测器版本；比较模拟关键状态和实际设备配对测量的分布误差与异常，不能只用全局平均。'},
+      {name:'验证和决策',look:'用平衡/偏斜的合成负控先确认输入特征保留，排除无效候选；真实设备再测启动、正确性、完整输出、TTFT/TPOT和goodput，保持人工验收与回退。'},
+    ],
+    branches:[
+      {condition:'CPU模拟启动成功，但目标参数或DP负载特征丢失',next:'修正目标意图/配置映射；该预测仅是演示，停止拿数字比较真实部署。'},
+      {condition:'目标意图与负载均匹配，候选模拟结果改善',next:'只能作为待实测排序；独立检验实际卡型、并行、量化和负载分布，不用预测器自动否决真实性能或准出。'},
+    ],
+    links:[
+      {stage:'原理',title:'SGLang CPU Simulator：原生部署意图与DP偏斜',href:'/radar/sglang-simulator-native-intent-dp-calibration/#report-mechanism',task:'区分合入源码、CPU-safe执行、真实scheduler和预测器；核对隐式配置与数据格式。'},
+      {stage:'公开案例',title:'Simulator公开作者H20标定：误差与边界',href:'/radar/sglang-simulator-native-intent-dp-calibration/#report-evidence',task:'阅读固定Decode-only配对数据，区分MAPE与均值误差，不外推其他卡型或P/D全链路。'},
+      {stage:'动手验证',title:'本地CPU原生意图与平衡/偏斜特征负控',href:'/radar/sglang-simulator-native-intent-dp-calibration/#report-experiments',task:'对照隐式EP、dtype、graph、偏斜特征的实际局部函数/合成案例，不执行真实引擎或未知代码。'},
+      {stage:'补充反例',title:'FastRSI：预测排序不是最终独立判卷',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-acceptance',task:'以真实独立测量验证候选，分开模拟、暖实验、冷态和正式生产准出。'},
+    ],
+    quiz:{context:'纯教学：两组请求总数相同，第一组均衡分给各 rank，第二组集中在一个 rank。本地CPU启动成功，预测器只用了全局请求数。',question:'能否据此决定两组在真实设备上的尾时延必然相同？',choices:[
+      {label:'不能。保留每rank状态和真实形态，按目标设备标定后才比较，并独立验收生产SLO。',feedback:'正确。聚合相同不等于实际局部等待或关键路径相同。'},
+      {label:'可以，CPU没有报错且总数一致。',feedback:'CPU安全执行不是目标设备行为证明；聚合数忽略偏斜。'},
+      {label:'可以，直接将模拟延迟用作硬放量门禁。',feedback:'缺少对应真实设备和任务的标定，不能用模拟替代真实验证。'},
+    ],correct:0},
+    boundary:'#60798 已合入开发主干，不代表正式v1.0.1已支持新增模拟功能；公开4×H20 Decode-only测量和本站局部CPU断言都不是用户 H20/910 或线上服务实测。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
