@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { rankSearch } from '../src/lib/library-filter.ts';
+import {matchGlossary} from '../src/lib/glossary-search.ts';
 import {evidenceWanted,matchChapterEvidence,mergeDiscovery} from '../src/lib/chapter-symbol-search.ts';
 
 test('title affinity ranks actual titles before incidental mentions, preserving date order for ties',()=>{
@@ -42,7 +43,7 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   const requests=[];
   const fetch=url=>new Promise(resolve=>requests.push({url,resolve}));
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
-  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,evidenceWanted,matchChapterEvidence,mergeDiscovery,fetch,window:{setTimeout:fn=>fn()}});
+  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,evidenceWanted,matchChapterEvidence,mergeDiscovery,matchGlossary,fetch,window:{setTimeout:fn=>fn()}});
   assert.equal(requests.length,0);
   function key(value,mod=false){const event=new Event('keydown',{cancelable:true});Object.assign(event,{key:value,ctrlKey:mod,metaKey:false});document.dispatchEvent(event);return event;}
   key('k',true);assert.ok(elements['#search-dialog'].open);assert.equal(active,elements['#search-input']);assert.ok('inert' in frame.attributes);
@@ -53,7 +54,7 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   elements['#search-retry'].click();assert.equal(requests.length,2);
   elements['#search-input'].value='ｋｖ GPU';elements['#search-input'].dispatchEvent(new Event('input'));
   assert.equal(requests[2].url,'/LLMOpsGuide/api/chapter-search-index.json');
-  requests[1].resolve({ok:true,json:async()=>({schemaVersion:1,records:data})});
+  requests[1].resolve({ok:true,json:async()=>({schemaVersion:1,records:data,terms:[{id:"dim",term:"Dim / Shape",aliases:["dim","维度"],category:"Token 与张量",definition:"张量轴",href:"/LLMOpsGuide/glossary/#dim"}]})});
   requests[2].resolve({ok:true,json:async()=>({schemaVersion:1,records:[{title:'前缀树页表',description:'章',section:'白皮书章节',href:'/LLMOpsGuide/knowledge/book/chapter/',search:'前缀树页表'}]})});await flush();
   assert.equal(requests[3].url,'/LLMOpsGuide/api/chapter-symbol-index.json');
   requests[3].resolve({ok:true,json:async()=>({schemaVersion:1,records:[]})});await flush();
@@ -61,6 +62,8 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   assert.equal(elements['#search-results'].children.length,1);
   assert.equal(elements['#search-results'].children[0].querySelector('strong').textContent,'KV Cache <示意>');
   assert.equal(elements['#search-browse'].href,'/LLMOpsGuide/library/?query='+encodeURIComponent('ｋｖ GPU'));
+  elements['#search-input'].value='维度';elements['#search-input'].dispatchEvent(new Event('input'));
+  assert.equal(elements['#search-results'].children[0].href,'/LLMOpsGuide/glossary/#dim');assert.match(elements['#search-count'].textContent,/1 个术语/);
   elements['#search-input'].value='';elements['#search-input'].dispatchEvent(new Event('input'));
   key('ArrowDown');key('Enter');assert.equal(openedHref,'/LLMOpsGuide/roadmap/llmops-roadmap/');
   elements['#search-input'].value='none';elements['#search-input'].dispatchEvent(new Event('input'));assert.ok(!elements['#search-empty'].hidden);assert.equal(elements['#search-results'].children.length,0);

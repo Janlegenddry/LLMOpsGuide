@@ -13,6 +13,12 @@ const searchIndexPath = '/LLMOpsGuide/api/search-index.json';
 const index = JSON.parse(read('api/search-index.json'));
 assert.equal(index.schemaVersion, 1);
 const catalog = index.records;
+const glossary=JSON.parse(readFileSync(join(root,'src/content/glossary.json'),'utf8'));
+const glossaryHtml=read('glossary/index.html');
+assert.equal(index.terms.length,glossary.length);
+assert.equal(new Set(index.terms.map(t=>t.href)).size,glossary.length);
+for(const r of glossary){const t=index.terms.find(x=>x.id===r.id);assert.equal(t.href,'/LLMOpsGuide/glossary/#'+r.id);assert.equal(t.definition,r.definition);assert.ok(glossaryHtml.includes('id="'+r.id+'"'));assert.ok(!catalog.some(x=>x.href===t.href));}
+assert.equal(catalog.filter(x=>x.href==='/LLMOpsGuide/glossary/').length,1);
 const chapterIndexPath = '/LLMOpsGuide/api/chapter-search-index.json';
 const chapterIndex = JSON.parse(read('api/chapter-search-index.json'));
 assert.equal(chapterIndex.schemaVersion,1);

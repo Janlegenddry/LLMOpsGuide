@@ -1,0 +1,13 @@
+export type GlossaryEntry={id:string;term:string;aliases:string[];category:string;definition:string;href:string};
+export const normalizeTerm=(value:string)=>value.normalize('NFKC').toLocaleLowerCase().replace(/\s+|[_/\-]/g,'').replaceAll('时延','延迟');
+/** Match terms and declared aliases, not arbitrary prose. Exact acronym/alias
+ * matches suppress substring collisions (TP is not TPOT). Otherwise prefix,
+ * then substring matches; no invented synonyms or fuzzy matches. */
+export function matchGlossary<T extends {term:string;aliases:string[]}>(entries:T[],query:string):T[]{
+ const q=normalizeTerm(query.trim());if(!q)return [];
+ const ranked=entries.flatMap((e,i)=>{
+  const names=[e.term,...e.aliases].map(normalizeTerm);const score=names.includes(q)?3:q.length>=2&&names.some(n=>n.startsWith(q))?2:q.length>=2&&names.some(n=>n.includes(q))?1:0;
+  return score?[{e,i,score}]:[];
+ });
+ const exact=ranked.some(x=>x.score===3);return ranked.filter(x=>!exact||x.score===3).sort((a,b)=>b.score-a.score||a.i-b.i).map(x=>x.e);
+}
