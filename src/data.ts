@@ -66,6 +66,7 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  { title: "投机验证预算实验：DP Graph Tier 与有效提交", description: "同两DP rank切换接受前缀、验证候选、逻辑和padding行、共享最大Graph tier及合成轮次成本。", href: "/labs/spec-verify-budget/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","投机解码","推理编译"], keywords: ["DSpark","DSpine2","verify budget","Graph tier","DP","anchor","交互实验"] },
   { title: "Ready 与首慢：业务预热覆盖实验", description: "同业务序列比较健康探针、形状与 schema 预热；独立 prefix 状态账本与首个有效输出合成时间。", href: "/labs/warmup-coverage/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","稳定性","故障分析","KV Cache"], keywords: ["Ready","warmup","首慢","schema","prefix","shape","交互实验"] },
   { title: "推理术语速查", description: "查找推理技术缩写、中文别名、概念边界和可核查源码学习入口。", href: "/glossary/", section: "基础体系", status: "持续更新", updated: "2026-12-30", topics: ["推理服务","基础体系"], keywords: ["术语","概念","字典","缩写"] },
   { title: "KV 身份实验：等长错头与 Canary", description: "改变 attention TP4/TP8，追踪四个逻辑 head、L3 key 碰撞、安全 miss 与 Canary 自洽错误和 source 覆盖。", href: "/labs/kv-identity/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","KV Cache","HiCache","稳定性"], keywords: ["TP","namespace","逻辑 head","错头","Canary","L3","交互实验"] },
