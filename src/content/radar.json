@@ -26681,6 +26681,875 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-hicache-backup-lock-last-decode-oom",
+    "kind": "analysis",
+    "title": "HiCache 完成请求的 KV 为何还不能回收？H20 实证：最后一个 Decode 被中止",
+    "summary": "公开#60581在RTX A6000及H20复现：B整请求完成，但write-through D2H备份仍持有GPU KV锁；A打满剩余容量时流式HTTP200末事件500。原作者和H20评论配对对照、已关闭未合并#60600阻塞drain源码、实际CPU函数反例，区分正常EOS、锁释放、可驱逐及真正可分配容量。",
+    "publishedAt": "2026-12-22",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #60581：A6000与H20原始故障及EOS条件更正",
+        "url": "https://github.com/sgl-project/sglang/issues/60581",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #60600：阻塞drain试验，12月23日Closed未合入",
+        "url": "https://github.com/sgl-project/sglang/pull/60600",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定schedule_batch ab98115 · retract_decode L298–365",
+        "url": "https://github.com/KeBbboy/sglang/blob/ab98115edeac19a3d472d01f4260b8b694468b0e/python/sglang/srt/managers/schedule_batch.py#L298-L365",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定UnifiedRadixCache ab98115 · ACK L2944–2959 / writing_check L5395–5440 / drain L5791–5798（实际raw）",
+        "url": "https://github.com/KeBbboy/sglang/blob/ab98115edeac19a3d472d01f4260b8b694468b0e/python/sglang/srt/mem_cache/unified_radix_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选实际父c23de43 调度器 · retract_decode L298–353",
+        "url": "https://github.com/sgl-project/sglang/blob/c23de43b17864701e9e4c458de408bfcf845e9b4/python/sglang/srt/managers/schedule_batch.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "H20作者实际版本4a7c0a2 调度器",
+        "url": "https://github.com/sgl-project/sglang/blob/4a7c0a2eb626b3f25013c917b48580d9f4ea6963/python/sglang/srt/managers/schedule_batch.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "H20作者实际版本4a7c0a2 缓存ACK",
+        "url": "https://github.com/sgl-project/sglang/blob/4a7c0a2eb626b3f25013c917b48580d9f4ea6963/python/sglang/srt/mem_cache/unified_radix_cache.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #56979：decode projection合入背景",
+        "url": "https://github.com/sgl-project/sglang/pull/56979",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #54179：另一路Prefill重试候选",
+        "url": "https://github.com/sgl-project/sglang/pull/54179",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "publishedAt": "2026-11-30",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #59992：另一路Chunked Prefill开放候选",
+        "url": "https://github.com/sgl-project/sglang/pull/59992",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "publishedAt": "2026-12-21",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式v1.0.1 固定调度器对照",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/schedule_batch.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定commit与测试diff",
+        "url": "https://github.com/KeBbboy/sglang/commit/ab98115edeac19a3d472d01f4260b8b694468b0e",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开作者报告、候选固定代码或讨论；没有本站真实GPU复测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "原A6000作者使用的源码版本",
+        "url": "https://github.com/sgl-project/sglang/commit/25411fdb45b368a6e3efec6d17ad9dec47b14a6c",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "#60581原作者和后续H20作者均给出HiCache on/off配对实际故障。H20作者额外发现正常EOS请求也可触发，非ignore_eos必要。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "H20固定源码在write-through ACK后更新树状态并减锁；最后request容量失败后旧retract_decode直接abort，不主动drain备份。",
+        "sourceIndices": [
+          5,
+          6,
+          10
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "#60600曾尝试阻塞等待全部queued/inflight备份后重查实际allocator；12月23日Closed未合入，H20本地补丁试验不意味着正式修复。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          11
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "有界、非阻塞多rank等待只是issue提案；TP/PP/PD、昇腾910及真实生产发生率无验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "请求完成与KV复制ACK、可驱逐、重新可分配分别是什么时刻？",
+      "正常HTTP200末事件中的500是否被监控算成功？",
+      "若备份可能及时释放容量，怎样在不制造无限等待或多rank分叉的情况下验证？"
+    ],
+    "related": [
+      {
+        "title": "对照：Chunked Prefill 的未完成请求停驻",
+        "path": "/radar/sglang-chunked-prefill-parked-kv-decode-oom/"
+      },
+      {
+        "title": "对照：HiCache write-back 流栅栏",
+        "path": "/radar/sglang-hicache-write-back-stream-fence/"
+      },
+      {
+        "title": "对照：异步KV排空",
+        "path": "/radar/vllm-pause-async-kv-drain/"
+      },
+      {
+        "title": "流终态独立成功语义",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "12月29日核验#60581公开A6000/H20作者记录、H20固定4a7c0a2、#60600实际父c23de43与已关闭候选ab98115、正式v1.0.1固定源码。本站仅编译执行原函数摘取，事件、树、allocator为CPU stub，无真实运行/GPU/NPU或正式版修复声明。 另独立读取固定候选调度器68,465B、缓存文件278,660B、父调度器67,886B，确认实际方法行范围；不据源码推断设备执行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：B已经完成，但B的复制租约仍占用GPU KV",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "这不是刚才#58954的parked prefill：B的长prompt已经整段Prefill、短生成完成，已不在running_batch。它的GPU KV仍被HiCache的D2H write-through备份锁住，运行中的A耗尽剩余容量，最后一个Decode被中止。H20真实公开对照为HiCache on 4/5 vs off 0/5；候选本地应用0/5，但上游#60600已Closed未合入。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最值得沉淀的SRE视角：每次请求终态之后还有资源生命周期。先证明哪一批KV尚可回收、何时变为可驱逐，以及最后一步真实分配是否通过，不能只看running request数量、HTTP状态或累计可缓存量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：两个请求在一池工作，锁比请求活得更久",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "HiCache write-through把新进入RadixCache的device KV备份到host；复制期间锁保护源页，避免GPU写到还未拷贝完的数据。H20作者使用Python UnifiedTreeCore，原RTX A6000作者使用RustUnifiedTreeCore，公开证据表明这不只是Rust tree现象。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6
+              ],
+              "text": "H20固定源码 _track_write_through_node 将pending tree节点与lock参数登记ongoing_write_through；_finish_write_through_ack 在收到对应ACK后更新树状态并dec_lock_ref。释放一个锁只是使不再被其他引用持有的页具备驱逐可能，不等于它必然立即归还allocator。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "已有HiCache write-back stream-fence报告研究的是异步拷贝下的流顺序与可复用时点；此案研究write-through锁的存续造成下一请求的last-decode 5xx。术语不能因writing_check(write_back=True)这个参数名而误认为write policy切换成write_back。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：请求终态、备份完成、锁释放、可分配是四个时点",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "资源所有权与请求终态的时间线",
+              "caption": "依据公开作者与固定代码重绘，非本站真实GPU时序。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "b",
+                  "label": "B 完整 Prefill",
+                  "detail": "整段大prompt，非chunked",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "done",
+                  "label": "B 正常终态",
+                  "detail": "退出running集合",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "copy",
+                  "label": "D2H备份",
+                  "detail": "queued / ongoing write-through",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "pin",
+                  "label": "B device KV锁",
+                  "detail": "不能驱逐",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "a",
+                  "label": "A 活跃Decode",
+                  "detail": "继续耗尽少量余量",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "check",
+                  "label": "下一步分配失败",
+                  "detail": "只剩A可运行",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "abort",
+                  "label": "旧路径 HTTP500",
+                  "detail": "最后Decode中止",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "ack",
+                  "label": "备份ACK落地",
+                  "detail": "释放对应引用",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "recheck",
+                  "label": "可驱逐并再检查",
+                  "detail": "不是ACK自动分配成功",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "b",
+                  "to": "done",
+                  "label": "业务完成"
+                },
+                {
+                  "from": "done",
+                  "to": "copy",
+                  "label": "异步资源未终结"
+                },
+                {
+                  "from": "copy",
+                  "to": "pin",
+                  "label": "锁保护"
+                },
+                {
+                  "from": "a",
+                  "to": "check",
+                  "label": "余量耗尽"
+                },
+                {
+                  "from": "pin",
+                  "to": "check",
+                  "label": "锁阻驱逐"
+                },
+                {
+                  "from": "check",
+                  "to": "abort",
+                  "label": "旧路径"
+                },
+                {
+                  "from": "copy",
+                  "to": "ack",
+                  "label": "复制结束"
+                },
+                {
+                  "from": "ack",
+                  "to": "recheck",
+                  "label": "释放/驱逐"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                5
+              ],
+              "text": "固定H20 schedule_batch.check_decode_mem()计算下一步token demand并调用allocator主导的check_decode_capacity（可检查驱逐及下一步预留）。retract_decode()循环至只剩一项；若仍不满足，旧路径直接为最后一项记500 abort，而非等待备份。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                7,
+                8,
+                9
+              ],
+              "text": "原 #56979已合入的projection按请求完成顺序估计释放，原issue作者指出其未计入所有额外锁；不过后续普通EOS反例说明不能把根因限于projection。现有 #59992 明确聚焦chunked，而这里B整段已完成。#54179是等待队列prefill因batch_is_full latch而在锁释放后仍不重试的另一路开放PR，不是A已经运行时的最后decode中止。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：H20不是推测，公开有实机配对；样本量仍有限",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者原始配对报告（不混卡或分母）",
+              "columns": [
+                "对象和环境",
+                "作者观察",
+                "限定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "RTX A6000 PCIe4 x16；Qwen3-0.6B；32768池，禁chunked；Rust tree 25411fd",
+                    "write-through 8/10中止；off 0/10；两个launch各首轮成功",
+                    "每配置两launch×5，首轮差异未解释"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "同A6000另一客户端持续近满prompt",
+                    "HiCache on 12/12中止；off 0/12",
+                    "独立工作负载；不能合并算发生率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A6000作者阻塞drain试验",
+                    "0/10中止，9次等待约80ms；projection headroom1.2仍4/5中止",
+                    "作者本地试验；非正式发行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20 4a7c0a2 Python tree、TP1、FA3、overlap；torch2.15.0+cu132",
+                    "off 0/5，write-through 4/5，局部#60600 0/5",
+                    "32K固定池、mem_fraction0.35、max_running8、decode graph最大bs4；H20显存子型号未声明"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20单独控制接口对照",
+                    "#60600 median /server_info 响应39.9ms；HiCache off 15.4ms",
+                    "五对/配置，包括HTTP开销，非patch vs未改HiCache同条件，也不是TPOT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "H20普通采样负控与原作者修正（均为作者实测）",
+              "columns": [
+                "场景",
+                "HiCache开启/关闭结果",
+                "说明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A cap4000、B在token200到达",
+                    "ignore_eos=True 4/5；False 0/5（False时B等待A结束）",
+                    "两个False并不意味着所有流量安全"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A cap1024、B在token944到达，普通False warmed",
+                    "5/5于976 token中止",
+                    "同设备，未设置min_new_tokens"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "自然文本请求，A cap1024、B短生成EOS",
+                    "Explicit False 5/5 vs 0/5；字段省略5/5 vs 0/5，开启时约978中止",
+                    "B为合成订单文本分类输入，输出2 token EOS"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "普通False，margin32→128",
+                    "0/3 vs 0/3",
+                    "边界负控，不代表通用阈值"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "原作者进一步说明，未开启ignore_eos时的五次原早期脚本和300条随机混合请求未触发；后来的近满普通请求推翻了先前“必须ignore_eos”的假设。评论还说明未逐一追踪这些普通请求实验的复制完成，因此时序符合备份锁假说，不是每次事件均已有完整锁trace。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：短时间阻塞copy能保住请求，但阻塞不是最终方案",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "候选和待研究的有界非阻塞路径",
+              "caption": "左边为已关闭候选实际调用链；右边为作者提案，不是现有实现。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "fail",
+                  "label": "最后A分配失败",
+                  "detail": "先检查真实allocator",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "guard",
+                  "label": "候选guard",
+                  "detail": "controller存在、无buffer pipeline、有queued/inflight",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "block",
+                  "label": "阻塞drain",
+                  "detail": "writing_check(True)全ACK同步",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "fit",
+                  "label": "再查真实分配",
+                  "detail": "够则保留，否则500",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "risk",
+                  "label": "待研究：相关锁",
+                  "detail": "能覆盖缺口才延期",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "poll",
+                  "label": "事件循环继续",
+                  "detail": "处理取消/ACK；设上限",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "vote",
+                  "label": "多rank一致判决",
+                  "detail": "全部fit/共同等待/共同退出",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "fail",
+                  "to": "guard",
+                  "label": "已关闭候选"
+                },
+                {
+                  "from": "guard",
+                  "to": "block",
+                  "label": "符合"
+                },
+                {
+                  "from": "block",
+                  "to": "fit",
+                  "label": "重新检查"
+                },
+                {
+                  "from": "fail",
+                  "to": "risk",
+                  "label": "讨论提案"
+                },
+                {
+                  "from": "risk",
+                  "to": "poll",
+                  "label": "非阻塞"
+                },
+                {
+                  "from": "poll",
+                  "to": "vote",
+                  "label": "组内一致"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                11
+              ],
+              "text": "候选固定ab98115添加BasePrefixCache.drain_inflight_backups默认False；UnifiedRadixCache覆盖方法：有controller、无buffer_pipeline、有queued或inflight时才调用writing_check(write_back=True)。schedule_batch.retract_decode最后一项失败时若drain返回True再调用实际check_decode_mem()，后者失败仍正常500。这不是删除OOM保护。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3
+              ],
+              "text": "固定writing_check阻塞分支先提交queued，再同步每个finish_event，随后完成ACK/减锁并清空队列；没有显式等待时限。普通非阻塞poll分支在未给finish_count时做MIN同步，各rank的ACK队列可能不同。已关闭候选把drain留在本地状态检查，并不证明所有rank会一致进入/退出、也不能证明不存在慢rank阻塞。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "12月23日维护者以清理批量静态扫描/推测PR、CI及review带宽为由关闭#60600（未合入）。这不是对原故障的否定，H20评论仍报告真实复现。后续issue讨论提出相关已提交backup能覆盖缺口才延迟、处理正常事件/取消、预设elapsed时间上限且其他备份不刷新deadline，并考虑统一TP rank状态投票，均为提案，未见实现或真实多rank试验。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产故障治理：把请求结束与缓存回收两个指标拆开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "作者的流式HTTP外层是200，最后事件却为abort、status_code500；非流式相应HTTP500。若监控仅根据HTTP200记成功，这类异常直接被吞掉。应同时记录start、finish_reason、完整输出状态及结束后资源变化，明确服务错误不是用户主动取消。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "诊断时优先核对真实版本、HiCache policy、是否buffer_pipeline/linker、KV pool已分配/可驱逐/锁住、queued/inflight数量、备份持续时间、当前running及实际retraction受害者。时间证据要包含B结束、备份提交、A容量失败、ACK完成、重查分配。不因当前运行数量少而推断KV很空。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "常规预算也可能触发：评论普通EOS实验中A还剩80 token、new_token_ratio0.098约计入7.84个预算token，B可能被准入；这并不是引擎只会生成8 token，也不是确定性证明每个实际请求的精确预算。增大安全余量会降低稳态可用容量，而等待可能增加尾ITL/控制响应；需以真实SLO和成本共同验证。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：实际截取函数在CPU stub中验证释放与重查",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站从候选实际父c23de43与固定ab98115的公开raw文本抽取retract_decode，再抽取候选drain_inflight_backups、writing_check、_finish_write_through_ack。执行真实函数体；模拟cache controller、树引用及allocator、事件同步和request retirer，不执行真实CUDA、TP或服务。"
+            },
+            {
+              "type": "table",
+              "caption": "8个CPU场景实际执行通过；模拟need=1或2、初始free=0/1",
+              "columns": [
+                "场景",
+                "旧父方法",
+                "关闭候选方法"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "inflight8、free0、need1",
+                    "500，未等待",
+                    "sync→publish→unlock，第二次分配通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "queued8、free0",
+                    "500",
+                    "先提交，再同步ACK，重查通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "无备份/controller无/buffer pipeline存在",
+                    "500",
+                    "不走drain，仍500"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "释放1但need2",
+                    "500",
+                    "确实drain，但重查失败仍500"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "仍有其他lock",
+                    "500",
+                    "ACK已处理、但不可驱逐，仍500"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "一开始就有1可用",
+                    "保留A",
+                    "保留A，不额外drain"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "stub特意将unlock只变为evictable，第二次check才模拟驱逐腾出实际slots；避免把ACK当成自动可分配。实际source通路中候选无bounded wait，且stub的sync立即返回，不测延迟/死锁。教学多rank例[2,2,2,1]取MIN=1等待、[2,2,1,0]取MIN=0走失败只是作者提案的局部算术，无真实collective。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：匹配负载、终态、锁和控制面响应同时验收",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "可控离线/灰度测试计划（未运行真实服务）",
+              "columns": [
+                "测试",
+                "证据",
+                "风险停止线"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "条件身份",
+                    "镜像SHA、树backend、HiCache policy、实际cache路径，B整段完成",
+                    "未确认相同机制不宣布命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "作者同类pair及对照",
+                    "同模型/输入与时序，on/off，冷热分别测；记录外层HTTP与最终reason",
+                    "自然完成和abort分开统计；误中止拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "普通EOS与边界变化",
+                    "False、省略字段、不同margin，记录B EOS、A剩余、copy ACK时间",
+                    "不只测试ignore_eos，且不能将128托底当通用容量阈值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实锁生命周期",
+                    "单次backup ID、GPU锁、ACK、可驱逐与真正分配重查",
+                    "ACK之后仍容量失败必须正确停止；不可跳过锁安全保护"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "非阻塞与多rank计划",
+                    "相关备份慢/无关、超时、真实取消、多rank不同ACK、控制请求与prefill竞争",
+                    "不能无限等待、单rank运行与其余rank abort；实测p99 ITL/控制面"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实用户波形与回滚",
+                    "相同业务mix下端到端完整goodput、资源回收、响应延迟；旧镜像/策略可回退",
+                    "不因少量负控无中止就认定生产修复或擅自部署"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界与后续",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "H20实机证据只覆盖作者单卡TP1、Python tree；A6000为Rust tree，copy速率差异影响暴露。本案未验证H20型号内存细分、TP/PP/PD、多卡、linker、Ascend910或目标生产配置。作者试验是特意构造近满池，不是实际线上发生频率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                10
+              ],
+              "text": "正式v1.0.1固定源码可见旧retract_decode方法，无#60600 drain分支；#60600于12月23日Closed未合入，Base/Extra CI未运行，作者14本地CPU测试与H20评论本地补丁结果不足以宣告修复。可跟踪有界等待提案及后续实测，不据此直接修改生产。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-kv-canary-observation-boundaries",
     "kind": "analysis",
     "title": "SGLang KV Canary：如何发现 HTTP 200 背后的 KV 静默错误？",
@@ -31340,6 +32209,10 @@
       "整体吞吐相近时，老请求正常完成率是否下降？"
     ],
     "related": [
+      {
+        "title": "动手验证：Chunked Prefill 停驻与旧 Decode 缺槽",
+        "path": "/labs/parked-prefill/"
+      },
       {
         "title": "对照：P/D 空Decode池队首阻塞",
         "path": "/radar/sglang-pd-decode-head-of-line-reserve/"
