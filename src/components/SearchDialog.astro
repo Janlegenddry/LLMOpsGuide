@@ -2,7 +2,7 @@
 import { withBase } from '../paths';
 ---
 
-<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} aria-labelledby="search-title">
+<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} data-chapter-index={withBase('/api/chapter-search-index.json')} aria-labelledby="search-title">
   <div class="search-dialog__panel">
     <div class="search-dialog__field">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
@@ -11,15 +11,16 @@ import { withBase } from '../paths';
       </svg>
       <div class="search-dialog__control">
         <label for="search-input" id="search-title">搜索全部知识</label>
-        <input id="search-input" type="search" autocomplete="off" placeholder="例如：KV Cache" />
+        <input id="search-input" type="search" autocomplete="off" placeholder="例如：前缀树、KV 页表" />
       </div>
       <button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
+    <div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div>
     <p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p>
     <div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div>
     <p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p>
-    <div class="search-dialog__recovery" hidden id="search-recovery"><p>暂时无法加载检索索引。</p><button type="button" id="search-retry">重试</button> <a href={withBase('/library/')}>直接浏览知识导航 ↗</a></div>
-    <a class="search-dialog__browse" id="search-browse" href={withBase('/library/')}>在知识导航中查看与筛选全部结果 ↗</a>
+    <div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href={withBase('/library/')}>直接浏览知识导航 ↗</a></div>
+    <a class="search-dialog__browse" id="search-browse" href={withBase('/library/')}>在知识导航中浏览馆藏 ↗</a>
     <div class="search-dialog__footer" aria-hidden="true">
       <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
       <span><kbd>Enter</kbd> 打开</span>
@@ -43,6 +44,12 @@ import { withBase } from '../paths';
   const browseBase = browse?.getAttribute('href') || '';
   type Entry = {title:string;description:string;href:string;section:string;search:string};
   let searchData: Entry[] | null = null;
+  const allScope = document.querySelector<HTMLButtonElement>("#search-scope-all");
+  const chapterScope = document.querySelector<HTMLButtonElement>("#search-scope-chapters");
+  let scope: 'all' | 'chapters' = 'all';
+  let chapterData: Entry[] | null = null;
+  let chapterPending: Promise<void> | null = null;
+  let chapterFailed = false;
   let pending: Promise<void> | null = null;
   let failed = false;
   let activeIndex = 0;
@@ -51,20 +58,26 @@ import { withBase } from '../paths';
 
   function render(query = "") {
     if (!results || !count || !empty) return;
-    if (browse) browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : '');
-    if (!searchData) {
-      results.innerHTML = "";
-      empty.hidden = true;
-      if(recovery) recovery.hidden = !failed;
-      count.textContent = failed ? '索引暂不可用' : '正在加载馆藏检索索引…';
-      return;
-    }
-    if(recovery) recovery.hidden = true;
-    filtered = rankSearch(searchData, query);
+    if (browse) { browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : ''); browse.hidden = scope === 'chapters'; }
+    const wantsChapters = Boolean(query.trim()) || scope === 'chapters';
+    const wantsCatalog = scope === 'all';
+    const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed);
+    const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed);
+    if(recovery) recovery.hidden = !unavailable;
+    const topMatches = wantsCatalog ? rankSearch(searchData || [],query) : [];
+    const chapterMatches = wantsChapters ? rankSearch(chapterData || [],query) : [];
+    const ranked = rankSearch([...topMatches,...chapterMatches],query);
+    // Cap DOM work for broad queries; actual counts remain untruncated.
+    filtered = ranked.slice(0, query.trim() || scope === 'chapters' ? 80 : 24);
     activeIndex = 0;
     results.innerHTML = "";
-    empty.hidden = filtered.length > 0;
-    count.textContent = query.trim() ? `找到 ${filtered.length} 项内容` : "最近更新 · 搜索标题、摘要、主题与关键词";
+    empty.hidden = filtered.length > 0 || loading || unavailable;
+    const matches = scope === 'all'
+      ? `${topMatches.length} 项馆藏 · ${chapterMatches.length} 个章节`
+      : `${chapterMatches.length} 个章节`;
+    count.textContent = (loading ? '正在加载检索索引… · ' : unavailable ? '部分索引暂不可用 · ' : '')
+      + (!query.trim() && scope === 'all' ? "最近更新 · 输入关键词同时检索白皮书章节" : matches)
+      + (ranked.length > filtered.length ? `（显示前 ${filtered.length} 项，请缩小关键词范围）` : '');
 
     filtered.forEach((entry: { title: string; description: string; href: string; section: string }, index: number) => {
       const link = document.createElement("a");
@@ -106,6 +119,42 @@ import { withBase } from '../paths';
     return pending;
   }
 
+  function loadChapters() {
+    if (chapterData || chapterPending) return chapterPending;
+    chapterFailed = false;
+    render(input?.value);
+    chapterPending = (async () => {
+      try {
+        const url = dialog?.dataset.chapterIndex;
+        if (!url) throw new Error('Missing chapter index');
+        const response = await fetch(url);
+        if(!response.ok) throw new Error('Chapter index unavailable');
+        const data = await response.json();
+        if(data.schemaVersion !== 1 || !Array.isArray(data.records)) throw new Error('Chapter index format');
+        chapterData = data.records;
+      } catch {
+        chapterFailed = true;
+      } finally {
+        chapterPending = null;
+        render(input?.value);
+      }
+    })();
+    return chapterPending;
+  }
+
+  function loadWanted() {
+    if(scope === 'all' && !failed) void loadIndex();
+    if((scope === 'chapters' || input?.value.trim()) && !chapterFailed) void loadChapters();
+  }
+  function chooseScope(next: 'all' | 'chapters') {
+    scope = next;
+    allScope?.setAttribute('aria-pressed',String(next==='all'));
+    chapterScope?.setAttribute('aria-pressed',String(next==='chapters'));
+    render(input?.value);
+    loadWanted();
+    input?.focus();
+  }
+
   function updateActive(next: number) {
     const items = [...document.querySelectorAll<HTMLAnchorElement>(".search-result")];
     if (!items.length) return;
@@ -121,9 +170,8 @@ import { withBase } from '../paths';
   function openSearch(opener?: HTMLElement | null) {
     if (!dialog || !input) return;
     lastOpenButton = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    render(input.value);
     dialog.showModal();
-    void loadIndex();
+    chooseScope(opener?.dataset.searchScope === "chapters" ? "chapters" : "all");
     document.querySelector(".site-frame")?.setAttribute("inert", "");
     window.setTimeout(() => input.focus(), 0);
   }
@@ -135,10 +183,12 @@ import { withBase } from '../paths';
     lastOpenButton?.focus({ preventScroll: true });
   }
 
-  openButtons.forEach((button) => button.addEventListener("click", () => openSearch(button)));
+  openButtons.forEach((button) => { if(button.dataset.searchScope === "chapters") button.hidden = false; button.addEventListener("click", () => openSearch(button)); });
   closeButton?.addEventListener("click", closeSearch);
-  input?.addEventListener("input", () => render(input.value));
-  retry?.addEventListener("click", () => { input?.focus(); void loadIndex(); });
+  input?.addEventListener("input", () => { render(input.value); loadWanted(); });
+  allScope?.addEventListener("click",()=>chooseScope('all'));
+  chapterScope?.addEventListener("click",()=>chooseScope('chapters'));
+  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); });
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) closeSearch();
   });
@@ -157,7 +207,7 @@ import { withBase } from '../paths';
       dialog?.open ? closeSearch() : openSearch();
       return;
     }
-    if (!dialog?.open) return;
+    if (!dialog?.open || event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       closeSearch();

@@ -26,9 +26,10 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
     set innerHTML(_value){this.children=[];}querySelector(key){this.parts??={};return this.parts[key]??=new Element();}
     append(child){this.children.push(child);}
   }
-  const elements=Object.fromEntries(['search-dialog','search-close','search-input','search-results','search-count','search-empty','search-recovery','search-retry','search-browse'].map(id=>[`#${id}`,new Element()]));
+  const elements=Object.fromEntries(['search-dialog','search-close','search-input','search-results','search-count','search-empty','search-recovery','search-retry','search-browse','search-scope-all','search-scope-chapters'].map(id=>[`#${id}`,new Element()]));
   const opener=new Element(),frame=new Element();
   elements['#search-dialog'].dataset.searchIndex='/LLMOpsGuide/api/search-index.json';
+  elements['#search-dialog'].dataset.chapterIndex='/LLMOpsGuide/api/chapter-search-index.json';
   elements['#search-browse'].setAttribute('href','/LLMOpsGuide/library/');
   const data=[{title:'KV Cache <示意>',description:'资料 & 证据',section:'完整报告',href:'/LLMOpsGuide/radar/test/',search:'KV Cache GPU 缓存'}, {title:'学习路线',description:'系统知识地图',section:'文章',href:'/LLMOpsGuide/roadmap/llmops-roadmap/',search:'学习路线 地图'}];
   const document=new EventTarget();Object.defineProperty(document,'activeElement',{get:()=>active});
@@ -49,7 +50,9 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   assert.equal(elements['#search-empty'].hidden,true);assert.equal(elements['#search-recovery'].hidden,false);
   elements['#search-retry'].click();assert.equal(requests.length,2);
   elements['#search-input'].value='ｋｖ GPU';elements['#search-input'].dispatchEvent(new Event('input'));
-  requests[1].resolve({ok:true,json:async()=>({schemaVersion:1,records:data})});await flush();
+  assert.equal(requests[2].url,'/LLMOpsGuide/api/chapter-search-index.json');
+  requests[1].resolve({ok:true,json:async()=>({schemaVersion:1,records:data})});
+  requests[2].resolve({ok:true,json:async()=>({schemaVersion:1,records:[{title:'前缀树页表',description:'章',section:'白皮书章节',href:'/LLMOpsGuide/knowledge/book/chapter/',search:'前缀树页表'}]})});await flush();
   assert.equal(elements['#search-recovery'].hidden,true);
   assert.equal(elements['#search-results'].children.length,1);
   assert.equal(elements['#search-results'].children[0].querySelector('strong').textContent,'KV Cache <示意>');
@@ -57,6 +60,10 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   elements['#search-input'].value='';elements['#search-input'].dispatchEvent(new Event('input'));
   key('ArrowDown');key('Enter');assert.equal(openedHref,'/LLMOpsGuide/roadmap/llmops-roadmap/');
   elements['#search-input'].value='none';elements['#search-input'].dispatchEvent(new Event('input'));assert.ok(!elements['#search-empty'].hidden);assert.equal(elements['#search-results'].children.length,0);
+  elements['#search-scope-chapters'].click();
+  elements['#search-input'].value='前缀树';elements['#search-input'].dispatchEvent(new Event('input'));
+  assert.equal(elements['#search-results'].children[0].href,'/LLMOpsGuide/knowledge/book/chapter/');
+  assert.equal(elements['#search-browse'].hidden,true);
   key('Escape');assert.equal(elements['#search-dialog'].open,false);assert.equal(active,opener);assert.ok(!('inert' in frame.attributes));
-  key('k',true);assert.equal(requests.length,2);key('Escape');
+  key('k',true);assert.equal(requests.length,3);key('Escape');
 });

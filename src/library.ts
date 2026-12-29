@@ -1,4 +1,5 @@
 import { entries } from './data';
+import infraSites from './content/infra-sites.json';
 import { radar, radarHref } from './radar';
 import { knowledge } from './knowledge';
 import {harnessRecords,harnessCategories} from './harness';
@@ -31,6 +32,7 @@ export const library: LibraryItem[] = [
     const guests=(r.guests||[]).map(id=>creatorById.get(id)?.name||'');
     return {id:'creator:'+r.id,title:r.title,description:preview(r.summary),href:'/creators/#'+r.id,domain:['infra','train-infer','career','sglang','vllm'].includes(creator.domain)?'ai-infra':'ai-frontier',type:'creator' as const,state:'organized' as const,topics:['AI博主精选',creatorDomains[creator.domain],creator.name,creatorTypes[r.type]],keywords:[r.summary,r.why,creator.name,...(authorAliases[r.creatorId]||[]),...guests,creatorPlatforms[r.platform]],institution:creator.name,updated:r.date,dateLabel:'原内容'};
   }),
+  ...infraSites.map(r=>({id:'resource:'+r.id,title:r.title,description:r.description,href:'/infra-sites/#'+r.id,domain:'ai-infra',type:'resource' as const,state:'organized' as const,topics:['Infra 学习资源',...r.topics],keywords:[r.type,r.maintainer,...(r.recommendedReads||[]).map(link=>link.title)],updated:r.verifiedAt,dateLabel:'核验',institution:r.maintainer})),
   ...animationReferences.records.map(r=>{
     const scene=animationScenes.get(r.id);
     return {id:'animation:'+r.id,title:r.title,description:preview(r.learningPrompt),href:scene?'/labs/harnessworld/'+scene.slug+'/':'/labs/#xhs-'+r.id,domain:'ai-infra',type:'animation' as const,state:(scene?'organized':'unread') as 'organized'|'unread',topics:['推理机制动画',animationCategories[r.category]],keywords:[animationReferences.author.name,scene?.title||'',scene?.question||'',scene?.answer||''],updated:r.publishedAt||r.verifiedAt,dateLabel:r.publishedAt?'原帖':'核验'};

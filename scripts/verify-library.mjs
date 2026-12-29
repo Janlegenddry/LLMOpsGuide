@@ -11,8 +11,25 @@ const searchIndexPath = '/LLMOpsGuide/api/search-index.json';
 const index = JSON.parse(read('api/search-index.json'));
 assert.equal(index.schemaVersion, 1);
 const catalog = index.records;
+const chapterIndexPath = '/LLMOpsGuide/api/chapter-search-index.json';
+const chapterIndex = JSON.parse(read('api/chapter-search-index.json'));
+assert.equal(chapterIndex.schemaVersion,1);
+const booksDir = join(root,'src/content/whitepapers');
+const expectedChapters = new Map(readdirSync(booksDir).filter(f=>f.endsWith('.json')).flatMap(f=>{
+  const b=JSON.parse(readFileSync(join(booksDir,f),'utf8'));
+  return b.chapters.map(c=>['/LLMOpsGuide/knowledge/'+b.id+'/'+c.id+'/',c.title]);
+}));
+assert.equal(chapterIndex.records.length,expectedChapters.size);
+assert.equal(new Set(chapterIndex.records.map(r=>r.href)).size,expectedChapters.size);
+for(const r of chapterIndex.records){
+  assert.equal(r.title,expectedChapters.get(r.href),'Chapter index must match a current reading unit');
+  read(r.href.slice('/LLMOpsGuide/'.length)+'index.html');
+  assert.ok(!catalog.some(c=>c.href===r.href),'Chapter pollutes top-level catalogue');
+}
+
 for (const html of [home,directory,papers]) {
   assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
+  assert.ok(html.includes('data-chapter-index="'+chapterIndexPath+'"'));
   assert.ok(!html.includes('id="search-data"'),'Search index is embedded again');
 }
 assert.equal(new Set(catalog.map(item => item.href)).size,catalog.length,'Search duplicates a catalog item');
@@ -28,6 +45,7 @@ for(const [name,records,links] of [
   ['AIHOT',JSON.parse(readFileSync(join(root,'src/content/aihot.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/aihot/#'))],
   ['Creators',JSON.parse(readFileSync(join(root,'src/content/creators.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/creators/#'))],
   ['Animations',JSON.parse(readFileSync(join(root,'src/content/animation-references.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/labs/harnessworld/')||r.href.startsWith('/LLMOpsGuide/labs/#xhs-'))],
+  ['Infra resources',JSON.parse(readFileSync(join(root,'src/content/infra-sites.json'),'utf8')),catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/infra-sites/#'))],
 ]) assert.equal(links.length,records.length,name+' search coverage mismatch');
 assert.ok(home.includes('Guanzhi Library') && home.includes('id="notes"') && home.includes('id="path"'));
 assert.ok(home.includes('action="/LLMOpsGuide/library/"'));
@@ -54,6 +72,7 @@ function inspect(folder) {
         assert.ok(!/<(?:iframe|object|embed)\b/i.test(html),'Unexpected embedded external frame in authored edition');
       } else {
       assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
+  assert.ok(html.includes('data-chapter-index="'+chapterIndexPath+'"'));
       const marks = [...html.matchAll(/<img\b[^>]*src="\/LLMOpsGuide\/brand\/guanzhi-library-mark\.png"[^>]*>/g)];
       assert.equal(marks.length,2,`Missing sidebar or mobile brand: ${path}`);
       for (const mark of marks) assert.ok(/\balt=""/.test(mark[0]),'Brand image must be decorative alongside accessible text');
@@ -77,4 +96,4 @@ function inspect(folder) {
 }
 inspect(dist);
 const infraSites=verifyInfraSites();
-console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,search:'one index',legacyAnchors:'preserved'}));
+console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,chapters:chapterIndex.records.length,search:'separate lazy catalog and chapter indexes',legacyAnchors:'preserved'}));
