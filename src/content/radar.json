@@ -31186,6 +31186,850 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-chunked-prefill-parked-kv-decode-oom",
+    "kind": "analysis",
+    "title": "SGLang Chunked Prefill：为什么后来请求占住KV，先来的 Decode 却被 OOM 中止？",
+    "summary": "单H200上固定KV池的两个 ignore_eos 请求：新请求 B 首chunk已占1536 token KV却停住，原本活跃Decode A最终HTTP 500。结合 #56979 统一准入、#59992开放候选、真实H200/A4500及固定源码CPU对照，拆解分片续段与整请求预算不一致；不同于P/D队首等待和排空漏计。",
+    "publishedAt": "2026-12-17",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #58954：原始H200故障复现",
+        "url": "https://github.com/sgl-project/sglang/issues/58954",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "publishedAt": "2026-12-17",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #59992：候选修复与配对实验",
+        "url": "https://github.com/sgl-project/sglang/pull/59992",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "publishedAt": "2026-12-21",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #56979：exact length统一admission历史",
+        "url": "https://github.com/sgl-project/sglang/pull/56979",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "原故障固定源码 PrefillAdder bf1fb90",
+        "url": "https://github.com/sgl-project/sglang/blob/bf1fb90eabff758f44430c4a1fa134b5f72181cb/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选实际main父基线 2732383 PrefillAdder",
+        "url": "https://github.com/sgl-project/sglang/blob/27323830fc37c65264c84c389c1bf08c15f010a5/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定源码 3320ef3 PrefillAdder",
+        "url": "https://github.com/Smallfu666/sglang/blob/3320ef3665088fd7bef4a81bd3512cdbcba0b58d/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定池实际 DecodeProjection 与 PrefillBudget",
+        "url": "https://github.com/sgl-project/sglang/blob/27323830fc37c65264c84c389c1bf08c15f010a5/python/sglang/srt/mem_cache/prefill_budget.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "原故障固定 scheduler 排除chunked_req及retract调用",
+        "url": "https://github.com/sgl-project/sglang/blob/bf1fb90eabff758f44430c4a1fa134b5f72181cb/python/sglang/srt/managers/scheduler.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选merge两父身份",
+        "url": "https://github.com/Smallfu666/sglang/commit/3320ef3665088fd7bef4a81bd3512cdbcba0b58d",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选固定正式测试文件",
+        "url": "https://github.com/Smallfu666/sglang/blob/3320ef3665088fd7bef4a81bd3512cdbcba0b58d/test/registered/unit/managers/test_prefill_adder.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "作者公开报告或候选固定源码；未在本站实际GPU运行。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "正式v1.0.1固定 PrefillAdder",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "原作者H200实际复现后来的请求持有首chunk KV，老Decode最终500；候选作者在同配置H200和A4500提供前后对照。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "固定旧源码采用exact-length bound或projection，继续chunk找不到空间会保留chunked_req；scheduler将未完成chunked_req排除在running_batch合并之外。",
+        "sourceIndices": [
+          3,
+          4,
+          7,
+          10
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选在仅projection通过且需要切chunk时，比较完整未处理prompt与remaining_total；不合适时回退total，避免准入与继续阶段预算矛盾。",
+        "sourceIndices": [
+          1,
+          5,
+          9
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "#59992仍OPEN，非mixed场景局部证据不等价Qwen4 QSA、SWA、统一内存、H20/NPU生产修复。",
+        "sourceIndices": [
+          0,
+          1,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "KV容量不足的持有者是运行Decode、未完成Prefill，还是仍在传输/写回？",
+      "请求是否以exact-length projection获准实际分片，却换用更严格续段规则？",
+      "整体吞吐相近时，老请求正常完成率是否下降？"
+    ],
+    "related": [
+      {
+        "title": "对照：P/D 空Decode池队首阻塞",
+        "path": "/radar/sglang-pd-decode-head-of-line-reserve/"
+      },
+      {
+        "title": "对照：held decode无KV取消",
+        "path": "/radar/sglang-held-decode-abort-inventory/"
+      },
+      {
+        "title": "对照：异步KV等待与pause排空",
+        "path": "/radar/vllm-pause-async-kv-drain/"
+      },
+      {
+        "title": "请求级SLO/Goodput",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "12月29日，核对原始H200 issue、#59992候选3320ef3及其main父2732383、v1.0.1固定源码与真实测试文件。本站仅执行提取的准入和固定池projection函数CPU教学fixture；不运行真实scheduler、模型或GPU/NPU，不声称候选发行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：不是显存突然变小，而是准入与续段使用了不一致的时间假设",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "公开 issue 报告在容量4096 token、chunk size1536的单H200推理实例上，后来B的2000-token prompt先写入1536条KV，续段停止；老请求A仍生成直至HTTP 500 OOM，随后B反而完成。#59992是仍OPEN的候选修复。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "SRE观察到OOM时不要只按当前Decode batch归因。真实KV占用可以来自不在running_batch的未完成Prefill；算法在时间线上预测B先完成释放KV时，不能再让B在现实执行中永久等待A先完成。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：从保守总预算到 exact-length decode projection",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "#56979 Dec10已合入；作者为消除ignore_eos重复准入路径与历史漏规则，改为统一准入。对不提前EOS的固定长度请求，依据最先完成者的KV释放来预测峰值，可比所有decode同时达到最大长度的上界放宽。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4,
+                6
+              ],
+              "text": "固定基线 _exact_length 条件并非任意请求：不使用block quota、ignore_eos为真且不是beam group；固定源码 DecodeProjection.peak_tokens 以剩余token排序，在每个完成点计算仍运行者的增长，并减去已结束请求持有的私有及最后锁拥有者的共享前缀。该方法假设每个被投影请求真的在对应时间线上进入Decode。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6
+              ],
+              "text": "对单卡固定池，remaining_current 是当前可计容量，remaining_total再扣预留等未来义务；不是两种不同物理内存。原初准入投影对比remaining_current，续段available_chunk_tokens却根据remaining_total决定是否可以继续。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：两个等待条件形成互相牵制",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "时间线：B 先到内存，A先到终态风险",
+              "caption": "依据公开日志和固定源码重绘，非本站实测trace。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "A 已解码",
+                  "detail": "64输入 / 3000输出",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "proj",
+                  "label": "B 获准入",
+                  "detail": "整prompt投影通过",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "chunk",
+                  "label": "B Prefill首段",
+                  "detail": "1536 token KV被锁",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "park",
+                  "label": "B 续段parked",
+                  "detail": "还有464 token未算",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "wait",
+                  "label": "续段预算",
+                  "detail": "要保护A未来Decode",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "decode",
+                  "label": "A继续生成",
+                  "detail": "B已锁KV不可用",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "oom",
+                  "label": "A被中止",
+                  "detail": "HTTP500，旧请求失败",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "release",
+                  "label": "A资源释放",
+                  "detail": "B续段恢复，完成64输出",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "proj",
+                  "label": "A仍运行"
+                },
+                {
+                  "from": "proj",
+                  "to": "chunk",
+                  "label": "首段入场"
+                },
+                {
+                  "from": "chunk",
+                  "to": "park",
+                  "label": "续段不足"
+                },
+                {
+                  "from": "park",
+                  "to": "wait",
+                  "label": "等待A释放"
+                },
+                {
+                  "from": "wait",
+                  "to": "decode",
+                  "label": "B锁仍在"
+                },
+                {
+                  "from": "decode",
+                  "to": "oom",
+                  "label": "耗尽"
+                },
+                {
+                  "from": "oom",
+                  "to": "release",
+                  "label": "B恢复"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3,
+                7
+              ],
+              "text": "固定原作者 bf1fb90 scheduler.get_next_batch_to_run() 将未完成chunked_req排除在与running_batch合并的集合，并在有新计算KV时stash。PrefillAdder.add_chunked_req()在_fit_next_chunk找不到空间时设置chunked_req_waits并返回当前请求；Decode空间不足时调用retract_decode(batch=...)并结算所选retracted或aborted请求。这里是活跃decode候选集合遗漏另一种KV持有者；不是所有请求都能参与同一次retraction。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "与既有站内专题的边界：P/D HOL是Decode队首未获入场，影响后续短请求；held decode专题是暂停后无KV的held状态也需取消终态；async drain是vLLM已占KV但未在running集合的等待者应纳入pause排空。本案是已占首chunk、续段被阻塞、老Decode真实5xx。相似之处是清单与资源账需统一，故障路径不同。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：实际H200与A4500复现，区分原始问题与候选作者",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者各自公开结果，本站未运行GPU",
+              "columns": [
+                "试验",
+                "基线 / 候选或对照",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "原issue H200 NVL Qwen3-0.6B",
+                    "4096池/1536 chunk；B停1843 decode passes；A HTTP500、B64且length",
+                    "固定 bf1fb90，CUDA13.4/driver610.57.04/torch2.15.0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "原issue H200 Qwen4-35B-A3B",
+                    "8192池/3072 chunk；B累计3648后park，A500后B完成",
+                    "Qwen4 cookbook TP1/MTP；并非候选Qwen4实测"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选作者H200 Qwen3小模型",
+                    "父基线（#56979之前）A/B均200；当前main A500/B200；候选A/B均200，3000/64输出",
+                    "同4096池、1536 chunk、单卡、默认行为"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选作者RTX A4500",
+                    "老请求中止：main 6/6；候选0/6；1000/512可续段负控TTFT同37ms",
+                    "不代表其他平台或所有现象"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者CPU测试",
+                    "58 passed +126 subtests；相邻56 passed +201 subtests",
+                    "上游mock allocator/tree cache，非live scheduler"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者H200 Qwen3六次/arm ABBA流式benchmark，不同C使用不同固定池",
+              "columns": [
+                "并发",
+                "输出tok/s 旧→候选",
+                "mean TTFT / mean ITL"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "C1 / 4096池",
+                    "609.4→609.1",
+                    "21.3→21.3ms / 1.62→1.62ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "C128 / 3584池",
+                    "1006.8→1007.0",
+                    "36.53→36.52s / 1.60→1.60ms"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "吞吐几乎持平说明不能依赖性能看板识别这个失败边界。突发5xx与正确完成率需单独做门禁。以上两组C不可跨行说明扩容收益。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：候选保留能保证续段的投影，不简单关闭Chunked Prefill",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "候选守卫的最小决策树",
+              "caption": "固定源码的分支抽象；未声明所有模型都满足条件。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "eligible",
+                  "label": "eligible",
+                  "detail": "exact_length且支持投影",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "upper",
+                  "label": "上界检查",
+                  "detail": "bound通过？",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "proj",
+                  "label": "精确投影",
+                  "detail": "projection通过？",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cut",
+                  "label": "普通分片？",
+                  "detail": "block为空、limit存在、fit>limit",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "price",
+                  "label": "续段预算",
+                  "detail": "window/demand或未完prompt>remaining_total",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "total",
+                  "label": "重新走total",
+                  "detail": "由原total规则判断",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "keep",
+                  "label": "保留原准入",
+                  "detail": "不满足风险守卫",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "wait",
+                  "label": "拒绝/等待",
+                  "detail": "其他条件仍由预算决定",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "eligible",
+                  "to": "upper",
+                  "label": "是"
+                },
+                {
+                  "from": "eligible",
+                  "to": "total",
+                  "label": "否"
+                },
+                {
+                  "from": "upper",
+                  "to": "keep",
+                  "label": "通过"
+                },
+                {
+                  "from": "upper",
+                  "to": "proj",
+                  "label": "拒绝"
+                },
+                {
+                  "from": "proj",
+                  "to": "cut",
+                  "label": "通过"
+                },
+                {
+                  "from": "proj",
+                  "to": "wait",
+                  "label": "拒绝"
+                },
+                {
+                  "from": "cut",
+                  "to": "price",
+                  "label": "是"
+                },
+                {
+                  "from": "cut",
+                  "to": "keep",
+                  "label": "否"
+                },
+                {
+                  "from": "price",
+                  "to": "total",
+                  "label": "风险"
+                },
+                {
+                  "from": "price",
+                  "to": "keep",
+                  "label": "可续段"
+                },
+                {
+                  "from": "total",
+                  "to": "wait",
+                  "label": "不通过"
+                },
+                {
+                  "from": "total",
+                  "to": "keep",
+                  "label": "通过"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                4,
+                5,
+                8
+              ],
+              "text": "候选 merge commit 3320ef3 的第二父 2732383 为实际main基线，比issue源码更新且方法签名已经重构。两者固定 _check_prefill_budget 的实际差异是 bound不通过、projection通过后执行风险守卫；检查普通chunk、有效limit、chunk_fit_tokens大于limit，以及window/demand或未完成prompt长度大于remaining_total。else保留原结果。注意 guard 是整个剩余prompt（full_untruncated_fill_ids减req.prefix_len），并非仅第二chunk的长度；不能读成任何小分片都禁用投影。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "text": "固定候选的 _select_prefill_admission 依据 exact_fill 决定chunk_fit_tokens用原始extend长度还是page向上取整，并将它传给检查。dLLM/block走不同分支；window/demand在该风险路径回退既有total检查。作者尚未实际测试这些pool，不能借用固定单池结果宣称适配。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                9
+              ],
+              "text": "作者最早简单禁用chunked exact projection被评审指出可误阻合法续段。最终测试包含available3999/3998一token边界；在无共享/无state的mock固定池中，3999可入场且续段完成，3998拒绝。可保证续段的1000/512负控是保守修复避免额外排队的重要证据。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产影响：OOM abort 与真正显存不足不能只看GPU利用率",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "排查这类500，至少同时检索请求入场时的input/output预算、page/chunk配置、running batch和未完成chunk inventory、KV available/evictable/locked及未来预留，按请求身份关联首段、续段等待、retraction受害者与完整终态。避免仅提高显存利用率阈值或增大KV池，把暂时不触发症状当修复。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "原issue还有另一条 interval + 低new_token_ratio 对照：Qwen4的续段被内存限制切到非QSA对齐位置，随后device assert并造成服务器失败（3次B无回应，保留的2份日志见assert）。这是独立的chunk alignment故障边界，原issue另指#51915/#56050；候选#59992的单Qwen3 exact-length实验没有证明修复它。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者还明确，enable-mixed-chunk且运行Decode剩余大于4096，若池处于极窄边界，候选仍可能误中止旧请求（仅调度器仿真）。以此作为否定控制而非已解决事项。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：复用实际准入函数和投影公式的CPU反例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "从实际main父2732383及候选3320ef3的固定raw网页正文提取 _check_prefill_budget，并运行基线 PrefillBudget.check_prefill/_future_fits 与 DecodeProjection.peak_tokens 实际函数。合成普通page1、无state/共享，stub allocator metadata，A剩余2999；available4032、remaining_total1033。B2000 prompt/64 output，投影新增峰值1000 + prompt和1 overhead=3001，早于所有decode同时到尾的5066上界，所以旧方法准入；候选回退total后拒绝。数字是独立教学函数运行，不能称为真实日志的逐步复刻。"
+            },
+            {
+              "type": "table",
+              "caption": "本站执行实际方法；12个场景断言均通过，不运行GPU",
+              "columns": [
+                "场景",
+                "基线选择",
+                "候选选择"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "4032、2000/1536",
+                    "bound拒,projection过",
+                    "再走total拒"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "4032、1000/512",
+                    "projection过",
+                    "保留projection；1033-512=521给剩488"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "available3999/3998",
+                    "两者projection均过",
+                    "3999保留、3998回退拒"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "whole / 无chunk / 足容量",
+                    "合法通过",
+                    "合法通过；足容量直接bound"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "普通/禁止projection",
+                    "走total拒",
+                    "仍走total拒"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "window/demand、block",
+                    "mock projection过",
+                    "window/demand再走total；block不加该guard（故意合成可达分支；真实dLLM的_exact_length通常不成立，不模拟专用pool）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "同教学账本，若B先真实占1536，A未来预留仍在：1033-1536=-503。该负数表示没有相应total预算可安排续段，并非显存读数负数。可续段例首512写入后，还剩521预算覆盖488余段（实际下一步还有各类开销须验收）。完整fixture与6份source摘要随研究工件保留。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：对齐首段、续段和服务终态，而非只看吞吐",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "离线/隔离验收计划，未操作真实实例",
+              "columns": [
+                "测试项",
+                "观测指标/对照",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "固定版本与路径",
+                    "镜像digest、模型、pool容量、page/chunk及exact flags、原/候选函数版本",
+                    "不能定位实际分支则不下结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "固定长度双请求对照",
+                    "A先入场，观察两个请求完整终态、A/B token数、KV locked与remaining",
+                    "A错误中止、B不完成、合格请求数不符"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "合法续段负控与边界",
+                    "1000/512、刚好匹配与差1、足容量；不只统计平均TTFT",
+                    "合法负控无故停等或SLO恶化，停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "不同预算策略",
+                    "非ignore_eos、block、mixed chunk、SWA/统一池，分别记录有效配置",
+                    "任何未测模式不得外推"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "真实压力与恢复",
+                    "相同流量/输出契约下5xx、retract、p99 TTFT/TPOT、合格goodput；请求池/KV可回收",
+                    "即使吞吐持平，异常率或完整率劣化仍拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Qwen4/NPU/H20另验",
+                    "QSA对齐、TP/EP、长短请求、tail和实例恢复；保留旧artifact",
+                    "候选不等于已发行，不自动上线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界与下一步",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "#59992最新固定候选为3320ef3，仍OPEN；页面Base/Extra CI skipped，未跑完整CI。v1.0.1固定源码仍见旧方法，但没有本站正式镜像复现，不能推断特定业务一定受影响。作者GPU证据集中于H200/A4500 Qwen3，不能转为H20/910或Qwen4候选修复证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "2027推理SRE可沉淀真实故障用例到上线后的异常治理：对已有引擎记录每种KV持有状态与其释放事件，对重现案例采用冻结负对照；将已运行请求被误杀与普通排队分开。若未获得真实镜像、可控环境和机制证据，先保留候选并明确待验证。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "evoserve-h20-restart-slo-rsi",
     "kind": "analysis",
     "title": "推理 RSI｜EvoServe：H20 饱和吞吐涨 19.2%，为什么还不能放量？",

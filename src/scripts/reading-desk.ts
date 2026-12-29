@@ -91,6 +91,7 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   isAlreadyRead:(row:HTMLElement)=>{const item=items.get(row);return item?isRead(state,item):false},
   isFiltered:()=>filter!=='all',
   getFilter:()=>filter,
+  setFilter:(next:'all'|'unread'|'read')=>{filter=next;},
   render:(categoryRows:HTMLElement[])=>{
    const visibleRows=new Set(categoryRows.filter(row=>{const item=items.get(row);return item&&matchesRead(state,item,filter);}));
    for(const row of mountedRows)if(!visibleRows.has(row)){row.querySelector('[data-reading-actions]')?.remove();mountedRows.delete(row);}
