@@ -148,3 +148,11 @@ test('oversized reports and invalid numerical charts are rejected instead of sho
   chart.series[0].segments[0].value = -1;
   assert.throws(() => validateRecord(valid), /有限正数/);
 });
+
+test('manual related-link edits obey the same ten-link limit as imported records', () => {
+  const r = copy();
+  r.related = Array.from({ length: 10 }, (_, i) => ({ title: 'reference ' + i, path: '/radar/fixture-' + i + '/' }));
+  assert.equal(mergeRecords([r], []).records[0].related.length, 10);
+  r.related.push({ title: 'extra', path: '/radar/fixture-extra/' });
+  assert.throws(() => mergeRecords([r], []), /related/);
+});
