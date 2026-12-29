@@ -608,6 +608,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'公开 #78741 与 #78824 仅为报告及开放候选，#78761能力生命周期仍待验证；CPU教学不执行旧问题复现，不证明任何 H20/昇腾910 或生产环境兼容。',
   },
 
+  {
+    id:'rsi-trial-cost',short:'RSI试验太慢',symptom:'一次推理优化试验要等很久，实验集群大部分时间不在有效测量',
+    question:'慢在重复装载、重建与测量，还是候选不可靠？怎样提速同时保住独立晋级证据？',
+    first:'仅在授权独立实验环境冻结逻辑父基线、模型/权重与拓扑、真实负载形态和正确性判据。记录每个候选从准备、构建、重建到测量和清理的时间；区分有效观测、失败和被拒绝候选，不把试验速率当线上吞吐。',
+    evidence:[
+      {name:'实验阶段与资源',look:'每轮记录候选准备、真实重建、图准备、测量、失败恢复时间；累计有效观测、活跃实验时间与全部预留卡时，明确外部模型或人工成本是否计入。'},
+      {name:'代际与候选安全',look:'核对相同资源身份及候选改动范围；受控复用只用于已验证兼容条件，失败时前向恢复或回到干净基线；预筛选只用于排序/容量安全，不把近似模型当作吞吐裁判。'},
+      {name:'独立晋级',look:'用独立新进程/干净环境、固定逻辑父基线、匹配流量、输出质量/完整终态、TTFT/TPOT及goodput复验；同一暖态环境的收益不能作为发布资格。'},
+    ],
+    branches:[
+      {condition:'多数时间消耗于重复初始化，候选自身正确性还不明确',next:'先分摊测量阶段与失败成本，在隔离环境评估有边界的初始化复用；逐项验证版本/设备身份、回退和正负控，暂不触碰生产链路。'},
+      {condition:'试验速率提高，但最终独立冷态或正确性/填充负载不通过',next:'只记录试验工程效率，不标记可发布或线上收益。冻结拒绝原因，保留总实验成本与失败样本再选择下一候选。'},
+    ],
+    links:[
+      {stage:'原理',title:'FastRSI：R2/R3重建与R4独立冷态晋级',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-mechanism',task:'理解作者仅在独占实验节点的代际重建，区分热迭代、失败恢复和独立上游进程验收。'},
+      {stage:'公开案例',title:'FastRSI：作者同负载试验速率、资源与线上指标',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-evidence',task:'核对试验速率2.26倍与4小时搜索观察率、最终吞吐不同分母；作者H20规格不等于所有H20。'},
+      {stage:'动手验证',title:'FastRSI：CPU算术与合成晋级门禁',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-experiments',task:'对照逻辑父基线与物理前一候选、活跃测量与总预留时间、暖态通过与独立验证拒绝。'},
+      {stage:'补充反例',title:'RSInfer：独立冷启动准出验证',href:'/radar/rsinfer-cold-rebuild-release-gate/#report-acceptance',task:'避免将快速重建、卸载旧进程或warm结果冒称为新产物可准出。'},
+    ],
+    quiz:{context:'纯教学：候选试验速率翻倍，暖态测得吞吐10%提高，所有候选使用同一实验进程；独立新进程未完成复验，全部预留卡时尚未统计。',question:'此时最适合记录什么成果？',choices:[
+      {label:'可直接宣称线上吞吐提升10%并节省一半成本。',feedback:'试验速率、线上吞吐、总预留和有效交付是不同分母，独立证据仍缺失。'},
+      {label:'记录实验循环效率与待验证暖态收益，独立冷态/质量/SLO通过前不晋级，补齐总卡时。',feedback:'正确。应允许提速研究，但独立发布判据保持不变。'},
+      {label:'让候选复用现有进程判卷，免去独立冷态成本。',feedback:'独立裁判、干净制品及真实冷态是晋级条件，不应为了循环速度降低门槛。'},
+    ],correct:1},
+    boundary:'FastRSI 是12/28公开预印本，未核实公开可安装实现；作者独占节点、特定H20规格与测试数据不等于用户实际H20或910，CPU教学不执行引擎或生产配置。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

@@ -10588,6 +10588,1178 @@
   },
   {
     "schemaVersion": 1,
+    "id": "fastrsi-generation-rebuild-fresh-certification",
+    "kind": "analysis",
+    "title": "推理 RSI｜FastRSI：缩短候选切换、保留真赢家，用独立冷态验证晋级",
+    "summary": "Alibaba Group 12月28日技术报告 v1，按六张表拆解R2/R3代际重建、RevaFX原生scheduler虚拟时钟和R4冷态判卷；试验加速、正确性、总资源成本与生产资格分别验收。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "推理 RSI",
+      "SGLang",
+      "vLLM",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "FastRSI 技术报告 arXiv v1（2026-12-28 UTC）",
+        "url": "https://arxiv.org/abs/2612.45300v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Alibaba Group / Yifei Wu 等",
+          "status": "attributed",
+          "note": "作者技术报告；未找到可独立复验的公开实现及原始trial receipts，不视为同行评审或生产实测。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "18页固定PDF v1：Tables 1–6、Algorithm 1、§8 limitations",
+        "url": "https://arxiv.org/pdf/2612.45300v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Alibaba Group / Yifei Wu 等",
+          "status": "attributed",
+          "note": "与第一来源为同一报告，不是独立第二份证据。PDF SHA256 fbee5412c1f1afe75c553cc4a574ceabea34cd363802a0097f10ab37dd4850b6；逐表核查。",
+          "peerReview": "preprint"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "作者提出R2代际重建、R3进程组替换及R4无实验依赖的独立进程验证；原始实现尚未独立核实。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者8候选回放2.26倍速率；不能等同生产吞吐、真正总卡时或线上恢复。",
+        "sourceIndices": [
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "用户H20 96GB/910、多机P/D、生产正确性及无中断交接均未验证。",
+        "sourceIndices": [
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "资产epoch和执行snapshot如何确保候选干净加载？",
+      "仿真排序怎样避免错删真实赢家？",
+      "独立冷态怎样验证完整请求与SLO？",
+      "总卡时与active search的有效观察率如何同时记录？"
+    ],
+    "related": [
+      {
+        "title": "RSInfer 冷启动准出边界",
+        "path": "/radar/rsinfer-cold-rebuild-release-gate/"
+      },
+      {
+        "title": "Armil 独立判卷",
+        "path": "/radar/armil-independent-verification-serving-rsi/"
+      },
+      {
+        "title": "EvoServe 饱和吞吐与SLO",
+        "path": "/radar/evoserve-h20-restart-slo-rsi/"
+      },
+      {
+        "title": "Herschel 生产瓶颈闭环",
+        "path": "/radar/herschel-production-inference-rsi-evidence-loop/"
+      },
+      {
+        "title": "Agent真实trace回放",
+        "path": "/radar/agent-trace-replay-workload-fidelity-llmd/"
+      },
+      {
+        "title": "推理请求级SLO",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定公开技术报告v1的Table1–6及作者限定；独立算术和自有CPU教学门禁。未找到公开实现/制品、未运行设备、模型、服务或生产变更。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：推理RSI的搜索速度、候选质量、上线资格是三件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "12月28日UTC提交、12月29日北京时间可见的Alibaba Group FastRSI技术报告 v1 指出：闭环优化在大模型服务上常被重启与验证开销拖慢。作者采用代际重建、原生scheduler的虚拟时钟、冷态独立验证，减少每个候选的验证等待。它是推理RSI方向的一项研究，不是该概念本身；目前未独立核实公开实现或正式制品。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最适合推理SRE借鉴的是三个独立的工程合同：根据资产兼容性选择重建层级；让仿真排序并节省无意义GPU试验，但不要硬拒绝所有预测慢的候选；最终由无实验框架依赖的全新进程判定正确性、SLO和可重复收益。周期减少不等于故障自动消失。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者报告8候选固定回放试验总耗时1564.1→691.3秒（2.26倍试验速率），4小时511GB模型试验合格观察速率提升47.7%，最终冷态在线吞吐相对冷启动搜索提升6.6%；这些是不同分母、不同实验，均不是用户线上收益。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么不是「改一行代码立刻热更新」",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者统计一次35秒基准之前，GLM-5.3-Flash的3种受测冷启动分别约94.5、124.3及213秒，差异包含权重装载路径、设备和CUDA Graph捕获。无指导早期99次GPU候选中95次故障或无增益。前者是一次试验时间，后者是候选产出质量，不宜混作同一指标。"
+            },
+            {
+              "type": "table",
+              "caption": "报告Table 1的生命周期分类，实际路由仍由兼容与允许列表决定",
+              "columns": [
+                "变化",
+                "可能保留",
+                "重建范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "调度/准入配置",
+                    "兼容的权重和通信组",
+                    "R2重建代际；可选R0/R1插件另验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "模型接线、kernel、KV池、投机",
+                    "符合重绑定合同的资产",
+                    "R2；native扩展或初始化影响则R3"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "并行布局、进程、loader或量化重打包",
+                    "可能复用独立vault；不等于旧resident绑定",
+                    "R3进程组替换，必要时重新装载"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "生产晋级验证",
+                    "仅导出的patch和启动配置",
+                    "R4全新upstream进程，不带实验框架依赖"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "与本站RSInfer暖态晋级、Armil独立判卷、EvoServe容量/SLO及Herschel保触发依赖的研究相比，FastRSI新增价值在于把试验切换开销、原生scheduler复用和验证成本归因置于同一闭环。不是独立复核这些系统孰优孰劣，也不将作者Table 2设计表当第三方独立评测。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：代际重建 + 虚拟时钟 + 独立R4",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "生命周期与故障恢复合同",
+              "caption": "原创教学图。R2/R3为论文原理抽象，不含实际引擎操作。冷态R4不是恢复原在线连接。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "host",
+                  "label": "GPU独占预约",
+                  "detail": "原服务先停稳；非无损切换",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "vault",
+                  "label": "会话资产 vault",
+                  "detail": "权重slab、JIT、digest",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "workers",
+                  "label": "进程组生命周期",
+                  "detail": "CUDA context / 通信组 / 绑定",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "gen",
+                  "label": "Engine generation",
+                  "detail": "Scheduler/KV/graph/workspace",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "candidate",
+                  "label": "候选身份",
+                  "detail": "资产epoch、执行snapshot、目标diff",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "route",
+                  "label": "兼容性判定",
+                  "detail": "loader、拓扑、可重绑定",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "r2",
+                  "label": "R2：代际替换",
+                  "detail": "native构造，全rank门禁",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "r3",
+                  "label": "R3：进程组替换",
+                  "detail": "保留合格vault或重新装载",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "fail",
+                  "label": "构造/退役失败",
+                  "detail": "隔离，必要时R3前向恢复",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "r4",
+                  "label": "R4：独立冷态",
+                  "detail": "全新upstream进程",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "verify",
+                  "label": "晋级判定",
+                  "detail": "正确性/SLO/同口径收益",
+                  "column": 3,
+                  "row": 3,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "host",
+                  "to": "vault",
+                  "label": "独占资源"
+                },
+                {
+                  "from": "vault",
+                  "to": "workers",
+                  "label": "映射"
+                },
+                {
+                  "from": "workers",
+                  "to": "gen",
+                  "label": "原生构造"
+                },
+                {
+                  "from": "candidate",
+                  "to": "route",
+                  "label": "完整diff"
+                },
+                {
+                  "from": "route",
+                  "to": "r2",
+                  "label": "兼容"
+                },
+                {
+                  "from": "route",
+                  "to": "r3",
+                  "label": "不兼容"
+                },
+                {
+                  "from": "r2",
+                  "to": "fail",
+                  "label": "全rank门失败"
+                },
+                {
+                  "from": "fail",
+                  "to": "r3",
+                  "label": "前向恢复"
+                },
+                {
+                  "from": "r2",
+                  "to": "r4",
+                  "label": "候选"
+                },
+                {
+                  "from": "r3",
+                  "to": "r4",
+                  "label": "候选"
+                },
+                {
+                  "from": "r4",
+                  "to": "verify",
+                  "label": "冷态证据"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "R2把进程保留但代际清理重建，关键是四种身份不能混用：vault内容、resident asset epoch、已安装代码snapshot、候选逻辑父节点。论文用动态loader来源与保守allowlist共同约束可重绑定代码，避免初始化、native .so、默认参数/装饰器变动或未经跟踪的状态残留。逻辑父节点与当前实际执行代码差异分离，覆盖此前分支回退。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "SGLang作者采用先退役图/IPC与KV，再构造新代际；所有rank达到就绪才发布。旧代际已回收，构造失败不具备原地回滚语义，而是经R3向前恢复到安全候选。vLLM的构造/交接顺序可以不同；不能提炼一句「R2支持零损失热变更」。R3在原进程释放前仅预加载不触发CUDA的主机准备，待独占资源可用再分配。"
+            },
+            {
+              "type": "diagram",
+              "title": "RevaFX候选筛选与双榜单晋级",
+              "caption": "原创抽象闭环；容量与正确性是硬边界，预测吞吐只排序。R4占真实预约GPU，不在active search时间中计入。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "observe",
+                  "label": "观测瓶颈、上轮收据",
+                  "detail": "同版本/负载/采样/逻辑父",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "fx",
+                  "label": "FX容量检查",
+                  "detail": "逐rank权重/图/activation/KV",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "clock",
+                  "label": "CPU虚拟时钟",
+                  "detail": "原生scheduler，shape占位",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "rank",
+                  "label": "算子耗时估计",
+                  "detail": "关键路径排序；覆盖率/残差",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "propose",
+                  "label": "候选DAG",
+                  "detail": "配置或源码提案",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "reject",
+                  "label": "容量不合格",
+                  "detail": "安全停止或重新构造",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "warm",
+                  "label": "R2/R3暖态试验",
+                  "detail": "模型正确性代理、同口径计量",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cold",
+                  "label": "R4独立冷态",
+                  "detail": "无插件，真实完整请求",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "archive",
+                  "label": "失败与经验沉淀",
+                  "detail": "归因原父节点、记录拒绝",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "uncertain",
+                  "label": "未建模收益",
+                  "detail": "给候选真实试验机会",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "warm-score",
+                  "label": "暖态搜索榜",
+                  "detail": "筛选排名，不直接上线",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "cert",
+                  "label": "已验证候选榜",
+                  "detail": "冷态正确性与SLO通过才晋级",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "observe",
+                  "to": "propose",
+                  "label": "新假设"
+                },
+                {
+                  "from": "propose",
+                  "to": "fx",
+                  "label": "候选约束"
+                },
+                {
+                  "from": "fx",
+                  "to": "reject",
+                  "label": "不足"
+                },
+                {
+                  "from": "fx",
+                  "to": "clock",
+                  "label": "可行"
+                },
+                {
+                  "from": "clock",
+                  "to": "rank",
+                  "label": "估计"
+                },
+                {
+                  "from": "rank",
+                  "to": "warm",
+                  "label": "排序"
+                },
+                {
+                  "from": "rank",
+                  "to": "uncertain",
+                  "label": "低覆盖率"
+                },
+                {
+                  "from": "uncertain",
+                  "to": "warm",
+                  "label": "保留试验"
+                },
+                {
+                  "from": "warm",
+                  "to": "warm-score",
+                  "label": "记录"
+                },
+                {
+                  "from": "warm-score",
+                  "to": "cold",
+                  "label": "候选晋级"
+                },
+                {
+                  "from": "cold",
+                  "to": "cert",
+                  "label": "验证通过"
+                },
+                {
+                  "from": "cold",
+                  "to": "archive",
+                  "label": "拒绝"
+                },
+                {
+                  "from": "archive",
+                  "to": "observe",
+                  "label": "反证"
+                },
+                {
+                  "from": "cert",
+                  "to": "observe",
+                  "label": "证据反馈"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "RevaFX使用FX分解权重、对齐后的allocator/graph workspace及activation，模拟逐rank KV容量；复用未改Python scheduler，用描述符与虚拟时间驱动等待、分配和chunk；再用12类算子价格与CPU/GPU/collective关键路径估计。作者在两条reference trace分别匹配277/277、273/273个调度步骤的batch/KV分配，但时延估计仍可能偏差。仿真无法直接观察依赖权重的投机接受率或新kernel收益，因此只给吞吐排序不设硬否决。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "逐表核查：三个不同分母，不能汇成一个加速倍数",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者Table 3：固定释放版本SGLang0.5.13，paired stock→R4 online（Qwen c48、GLM/DeepSeek c32），不是线上真实流量；B128为另一个paired baseline",
+              "columns": [
+                "工作负载/设备",
+                "Stock→R4 tok/s",
+                "Online倍率",
+                "B128倍率"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Qwen3.6-27B / 8 H20",
+                    "1514.4→4577.8",
+                    "3.02×",
+                    "2.76×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.6-27B / 8 PRO5000",
+                    "644.3→2502.7",
+                    "3.88×",
+                    "3.39×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.8-Flash / 8 PRO5000",
+                    "809.8→3146.3",
+                    "3.89×",
+                    "5.30×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.8-Flash / 8 H20",
+                    "1052.0→2643.9",
+                    "2.51×",
+                    "3.21×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "GLM-5.3-Flash / 8 PRO5000",
+                    "615.5→1314.4",
+                    "2.14×",
+                    "2.55×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "GLM-5.3-Flash / 8 H20",
+                    "855.9→1427.8",
+                    "1.67×",
+                    "1.66×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "DeepSeek-V4.1-Flash 511GB / 8 H20",
+                    "693.3→1101.6",
+                    "1.59×",
+                    "1.81×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.6-27B / 8 H800",
+                    "1134.9→3737.3",
+                    "3.29×",
+                    "2.30×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "另外SGLang-Diffusion0.5.12上4×H20 Wan2.2-T2V-A14B受测20步骤生成10.75→7.36秒/视频（1.46倍，评估的RGB帧hash一致）。作者用DeepSeek-V4.1-Flash作为远程编码agent，但目标511GB checkpoint是另一个身份；51个campaign、81 LLM及9 DiT多条件R4批次等消耗超过750个8卡等效节点小时，不含远程agent推理。2/4/6小时搜索钟不含独占R4时间；R4计入总卡时。"
+            },
+            {
+              "type": "table",
+              "caption": "Table 4：相同2小时active search与请求trace，对照各自必需runtime及paired stock；不等于同一制品干净A/B",
+              "columns": [
+                "工作负载",
+                "RedRSI→FastRSI online tok/s",
+                "FastRSI相对变化",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Qwen3.6 / H20",
+                    "3789.1→4577.8",
+                    "+20.8%",
+                    "paired S0分别1525.9/1514.4"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.6 / H800",
+                    "2118.5→3737.3",
+                    "+76.4%",
+                    "paired S0 1134.9"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.8 / H20",
+                    "2625.3→2643.9",
+                    "+0.7%",
+                    "TPOT 7.24→4.55ms，近单次波动"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "GLM5.3 / PRO5000",
+                    "599.2→1314.4",
+                    "+119.4%",
+                    "paired S0 581.6/615.5；作者归一化+107.3%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "RSInfer在作者特定H20 stock checkpoint、无自定义package移植的条件下只完成Qwen3.6-27B（1483.1 tok/s），三项MoE及一个EAGLE控制返回HTTP400；不是对RSInfer全部适配和最佳结果的结论。作者自己也承认外部workflow的编排、fork及预存优化不同。"
+            },
+            {
+              "type": "table",
+              "caption": "Table 5：闭环内部配对，比跨framework更可解释",
+              "columns": [
+                "测量",
+                "实测",
+                "实际分母或范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "FX容量",
+                    "91/91压力配置一致；966已准入检查0意外OOM",
+                    "选择后的检查，不是全候选永不OOM"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "方向预测",
+                    "120/164=73.2%；配置80/105；源码40/59",
+                    "282试验→250有效父→164实测|变化|≥1%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "硬否决反事实",
+                    "−2%预测阈值错删18/77硬件赢家；−5%错删13/77",
+                    "77赢家/250有效父，不是所有282"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Full vs Warm / H20 Qwen3.6",
+                    "B128 2743.8→3602.4（+31.3%）；online 4341.8→4577.8（+5.4%）",
+                    "2h；42→58试验，单组不推全部场景"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "单独源patch / PRO5000 Qwen3.8",
+                    "2872.7→3146.3 tok/s（+9.52%）；BS1 TPOT 4.83→4.62ms",
+                    "固定已调优配置，不是3.89倍全部归于patch"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "8候选回放 P0/P1/P2/P3",
+                    "1564.1 /889.9 /892.3 /691.3秒",
+                    "相同试验数；预stage串行无独立收益，async相对P2 1.29倍"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "511GB transition",
+                    "317.57秒参考冷启动 vs 13.61–30.20秒R2",
+                    "冷含JIT和全bucket capture，R2暖compile及候选bucket，非同启动范围"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "五个标准checkpoint的内部Full相对Cold搜索最终R4 online提升11.7%–42.9%；511GB的4h另组 1033.7→1101.6 tok/s（+6.6%），合格观测速率3.75→5.54/h（+47.7%），B128 1270.3→1378.3、Holdout8 433.5→482.5、BS1 TPOT 9.20→7.85ms。分母是有效保真试验/active search小时，非总卡时。作者硬件写8×NVSwitch H20 141GB HBM3e、8×H800 80GB、8×PRO5000 72GB；511GB峰值保留111.7GiB每卡，不能套用用户96GB H20或910。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "权衡：R2/R3快，不等于无损更新；R4独立也有召回成本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "论文的暖态漂移反例尤其重要：一个暖态大幅增益的候选冷启动后反而降低5.1%，另一候选暖态吞吐较fresh高1.36倍。R4必须用独立构建、同模型/配置/负载、清除实验依赖、正确性和SLO来裁决；然而温和的暖态低估也可能阻止真赢家进入R4。保留一小部分探索预算给不确定候选，是本站建议，不是作者已验证策略。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "保真代理是固定teacher-forced目标token概率的平均绝对差阈值0.060，不是全词表分布等价或每个请求严格一致；视频探索阈值PSNR≥28dB，晋级使用评估RGB帧的精确hash。作者主要用百题子集测MMLU-Pro/GSM8K。真正上线行为、工具协议、输出/断流、质量资格仍应使用独立业务验收，不重复已有准出团队的大而全评测。"
+            },
+            {
+              "type": "table",
+              "caption": "Table 6：有界稳定性与质量，而非工业长时可用性保证",
+              "columns": [
+                "作者验证",
+                "观察",
+                "不应推导"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "两组100-step GLM5.3",
+                    "200/200步；两个端点memory无正向增长；FD最多差1",
+                    "不等于无限时长无泄漏；非全部故障模式"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "双引擎R2/R3",
+                    "8×H20 Qwen3.6，两引擎各9/9；R2中位SGLang5.87s、vLLM33.78s",
+                    "仅生命周期可移植，非vLLM相同搜索收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "4类故障 + 27个环境循环",
+                    "4/4恢复，SGLang均16.1s；27/27干净卸载；协调接管1.71s",
+                    "1.71不是cold model Ready或原请求恢复"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "七个LLM R4对照",
+                    "λ=3 req/s开环；TTFT≤1000ms、TPOT≤25ms全部100% strict-SLO",
+                    "非任意流量、P/D、网关、全量业务成功率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "100题/任务精度",
+                    "H20 Qwen3.8 GSM8K 71→69%，PRO同家族60→58%，DeepSeek89→88%",
+                    "作者认为抽样波动，无统计等价证明；不可宣称无质量损失"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "最关键限制：需要独占保留节点且原服务预先停稳；不是多节点P/D无中断上线方案。作者明确说多节点disaggregation和hitless shadow handover仍是未来工作，且框架是可信实验运行时而非隔离不可信代码的安全sandbox。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "观志可借鉴的2027技术工作：建立可恢复验证系统，而不是再做一个全自动Agent",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "优先投入SRE独立能负责的实验收据门禁：每次候选固定证据身份、流量/模型/权重与拓扑、逻辑父、实际安装snapshot、实验制品diff、是否真正执行到graph、资源清扫和恢复时间、流完整性和请求级SLO。以合格观察/总卡时和可复用否定实验为成果指标，不只数Agent提交。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "实际落地先选择可读、可重复的单一负载切片：保留现有引擎团队镜像交付与准出职责边界，离线验证同一候选暖/冷差异，证明为何某个失败候选没有上线。只在隔离环境进行，不主张绕过批准、占用生产卡或自动热更。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "下一阶段才探索降低一次实验的切换成本。对于现有模型若不能证明资源世代退役、权重绑定、所有rank readiness和干净回收，就让它走完整冷启动，不追求5秒或30秒数字。对PD、H20 96GB、910需重新建立对应证据，不能直接采用论文脚本、未公开的实现或参数。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "本地独立CPU：8项可复算/教学门禁",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "fixture.py 仅使用Python标准库，以下并非论文代码或GPU实验",
+              "columns": [
+                "验证",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Table5C回放算术",
+                    "PASS 2.26×/1.29×",
+                    "同8候选时间比例，非服务吞吐"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Table3与4h闭环算术",
+                    "PASS 1.59× stock、+6.6% Cold、+47.7% obs/h",
+                    "三分母不可混"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Table5A选中分母",
+                    "PASS 120/164、18/77、13/77",
+                    "有条件统计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Table4/5B局部收益",
+                    "PASS +9.52%、+0.7%、TPOT约−37.2%",
+                    "固定配置与外部workflow独立"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "教学R2路由",
+                    "PASS 资产一致且未触loader且可重绑定，否则R3",
+                    "抽象规则，未执行实际引擎"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "教学晋级",
+                    "PASS 暖150/冷98拒绝；全rank、正确性、clean任一不满足拒绝",
+                    "独立合成分数，无生产证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "教学归因",
+                    "PASS A=100、B=120、C=150；B对父+20%，对物理前驱−20%",
+                    "不是作者实际数值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "教学分母",
+                    "PASS 20观察/2h=10；包含0.5h验证=8/h",
+                    "不是作者总时长，仅提示报表口径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定PDF全文、逐表证据和CPU fixture留存以复查，SHA256见来源。未定位公开wheel/repo、原始receipts及能够运行的FastRSI源码；所有数值核验是作者表格算术与独立教学门禁，未复刻训练/推理实测。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "可执行验收表：先保证实验有效，再讨论优化晋级",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "只面向隔离测试的建议，不是生产操作指令",
+              "columns": [
+                "阶段",
+                "通过证据",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "候选与物料身份",
+                    "原始构建/权重/配置/目标diff、逻辑父和实际snapshot均固定",
+                    "不明版本、隐含分支改动或实际执行未验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源代际与故障恢复",
+                    "先证明quiescence、所有rank ready、资源清偿和恢复到已知安全状态",
+                    "部分rank通过、旧GPU/IPC状态不明；不把前向恢复写成原地回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "候选选择",
+                    "容量负控、记录仿真覆盖和残差；保留不确定探索",
+                    "预测吞吐低直接拒所有候选，或capacity信息未知却执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "暖态正确性/性能",
+                    "同输入、模型、采样、计量范围；候选只是试验结果",
+                    "业务输出/终态不完整、漂移或已命中旧状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "独立冷态晋级",
+                    "无实验依赖的新进程，同版本/配置/负载与对照、完整输出及请求级SLO",
+                    "只有warm改进但cold无收益，质量/尾延迟失败或样本不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "投入产出复盘",
+                    "合格观察数、active search时长、总预约卡时/远端agent成本和冷态收益分别记录",
+                    "只报道试验数/吞吐，隐去审查、冷态验证或失败试验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "尚待核实：原始实现及真实生产边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "报告是arXiv v1技术预印本，未找到可独立安装的FastRSI/RevaFX官方制品、固定源码digest、原始日志或完整trial receipts；不假装真实复现。外部对照是作者工作流比较，不是独立机构验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1
+              ],
+              "text": "H20 96GB、昇腾910、现有多机PP/PD、网关真实负载、故障中保持原请求完整和不中断切换、超长周期资源泄漏均未被本报告证明。真实生产准入仍需独立证据与发布授权。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "未来如公开源码和复现脚本，应优先检查当时测量条件、每次状态重建实际扫尾、失效回收、原生R4的准确制品身份以及总卡时，而不是仅比较摘要数字。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "llmd-vllm-503-endpoint-ejection-attribution",
     "kind": "analysis",
     "title": "健康实例为何被摘流？llm-d 与 vLLM 的 503 错误归因契约",
