@@ -38875,6 +38875,706 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-h20-moe-tuning-table-admission",
+    "kind": "analysis",
+    "title": "H20 MoE 调优：为什么 +67.7% 算子速度不能直接换算成 +3.2% 服务收益？",
+    "summary": "SGLang v1.0.1 纳入 Qwen4 H20 96GB MoE Triton 调优表。拆解配置键、最近 token bucket、TMA descriptor 周转、CUDA Graph 与 eager 差别以及跨模型回归，建立从真实命中到合格服务吞吐的验收证据。",
+    "publishedAt": "2026-12-13",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "推理编译",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #56573：H20实测、代码修改、合并状态",
+        "url": "https://github.com/sgl-project/sglang/pull/56573",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开PR作者数据或变更与合并状态；非本站GPU复现。"
+        },
+        "publishedAt": "2026-12-13",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang v1.0.1 正式发行",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定版本配置键、查表与最近bucket",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe_triton_config.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定版本 fused MoE 运行条件",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定版本 B descriptor LRU 与kernel入口",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/kernels/ops/moe/fused_moe_triton_kernels.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定 H20 FP8 TP2 down配置样例",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_8_0/E%3D256%2CN%3D256%2Cdevice_name%3DNVIDIA_H20%2Cdtype%3Dfp8_w8a8%2Cblock_shape%3D%5B128%2C%20128%5D_down.json",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "H20-3e 独立PR，勿与H20 96GB混用",
+        "url": "https://github.com/sgl-project/sglang/pull/56981",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开PR作者数据或变更与合并状态；非本站GPU复现。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "原PR文件变化与最终提交记录",
+        "url": "https://github.com/sgl-project/sglang/pull/56573/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub 项目",
+          "status": "attributed",
+          "note": "公开PR作者数据或变更与合并状态；非本站GPU复现。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "#56573于12月13日合入，v1.0.1 正式版本列出；新增五种形态的10份up/down表。",
+        "sourceIndices": [
+          0,
+          1,
+          5,
+          7
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "固定源码配置文件名不含hidden size与routing top-k；实际M取最近表项。TMA生效还需后端及对齐条件。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "只依据单kernel峰值或卡型相同发布共享表，不能保证eager或其他模型请求稳定性。",
+        "sourceIndices": [
+          0,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "本站没有GPU/NPU实验，也没有确认目标生产镜像的实际路径、PD、EP、网关或SLO收益。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "同一镜像在不同模型上实际选择哪个配置文件及token bucket？",
+      "eager、Graph复用、MTP verify的M分布有哪些不同？",
+      "新表在相同流量和输出契约下是否仍有合格吞吐收益？"
+    ],
+    "related": [
+      {
+        "title": "定位实际计算与主机等待：Nsight Systems",
+        "path": "/radar/sglang-nsys-profile-fault-domain-evidence/"
+      },
+      {
+        "title": "统一请求SLO与goodput口径",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "正式版上线背景",
+        "path": "/radar/sglang-v1-0-1-release/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29复核PR作者H20数据和固定v1.0.1源码；本站仅运行CPU合成LRU/配置选择/时间预算反例，不等价实际GPU结果。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：优化表的命中与服务收益是两件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "五种形态中，FP8 TP4在M=512的up+down算子时间比对应速度提升67.7%；同PR普通Decode C64输出吞吐2309→2383 tok/s（约3.2%）。两者不是同一工作负载或分母，更不能据此预测所有业务。作者还发现全TMA会使部分eager路径退化，于是采用混合策略。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对推理运维，最值得复用的不是某一组tile，而是一套从实际配置命中、执行路径到服务SLO的证明合同；尤其共享镜像使新表可能被其他模型选中。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：MoE、Triton tile以及TMA",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "该模型作者测试的形态是256专家、router top-k 8、hidden 2048、每专家中间维度512。无EP的测试用TP1/2/4分摊中间维度为512/256/128；这就是表文件中的N。M是本次实际送入MoE的token行数，不等于外部请求并发，也不是每卡最大batch。真实专家路由会影响填充和tile利用率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "TMA即GPU tensor memory accelerator相关的数据搬运机制。启用描述符路径并不改变数学目标，但也不等于必然加速：描述符构建、tile适配、精度/布局均影响收益。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：从权重形状到up/down执行路径",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "配置选择与运行门槛",
+              "caption": "根据固定版本函数重绘的教学链路，非执行trace。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "inputs",
+                  "label": "输入与权重",
+                  "detail": "实际M、E、N、dtype",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "key",
+                  "label": "文件名",
+                  "detail": "设备、精度、块、up/down",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "ver",
+                  "label": "Triton版本",
+                  "detail": "优先对应版本；缺表有fallback",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "row",
+                  "label": "最近bucket",
+                  "detail": "M不等于C；选择上下表",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "support",
+                  "label": "TMA条件",
+                  "detail": "设备支持、实际flag；up含stride检查",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "align",
+                  "label": "专家对齐",
+                  "detail": "up/down共享BLOCK_SIZE_M",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gemm",
+                  "label": "两个GEMM",
+                  "detail": "up/activation/down/组合",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "serve",
+                  "label": "服务层",
+                  "detail": "调度、attention、通信、SLO",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "inputs",
+                  "to": "key",
+                  "label": "编码形状"
+                },
+                {
+                  "from": "key",
+                  "to": "ver",
+                  "label": "查目录"
+                },
+                {
+                  "from": "ver",
+                  "to": "row",
+                  "label": "载入表"
+                },
+                {
+                  "from": "row",
+                  "to": "support",
+                  "label": "条件判断"
+                },
+                {
+                  "from": "support",
+                  "to": "align",
+                  "label": "布局约束"
+                },
+                {
+                  "from": "align",
+                  "to": "gemm",
+                  "label": "执行"
+                },
+                {
+                  "from": "gemm",
+                  "to": "serve",
+                  "label": "汇入请求"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2
+              ],
+              "text": "固定源码 get_config_file_name() 带E,N、设备、dtype、block_shape、per-channel标记与down后缀；get_moe_configs() 还区分Triton版本，并可从 SGLANG_MOE_CONFIG_DIR 读表。确定性推理则返回默认路径。try_get_optimal_moe_config()按M最邻近选行，独立读取up/down并对齐BLOCK_SIZE_M。不同hidden或top-k的模型可以命中同一表。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "实际M=81可能命中96行；M=79命中64。不能将PR描述中的M≤64当作严格运行时阈值。_prepare_fused_moe_run()对up配置先复制，消费USE_TMA标记，并结合硬件支持与权重外stride对齐选择路径；down另行判断。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：同一H20机箱中的GPU交换对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者普通Decode实测；8×H20 96GB，torch2.14.1+cu130，Triton3.8.0；每组A/B交换GPU后平均；C64。",
+              "columns": [
+                "形态",
+                "输出tok/s",
+                "TPOT (ms)",
+                "ITL (ms)"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "FP8 TP1",
+                    "1382→1384",
+                    "44.64→44.49",
+                    "32.41→32.27"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "FP8 TP2",
+                    "1936→1958",
+                    "31.67→31.29",
+                    "19.90→19.79"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "FP8 TP4",
+                    "2309→2383",
+                    "26.38→25.61",
+                    "14.77→14.11"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "BF16 TP2",
+                    "1706→1747",
+                    "35.91→35.15",
+                    "24.08→23.05"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "BF16 TP4",
+                    "2141→2239",
+                    "28.55→27.32",
+                    "16.69→15.72"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者对算子18组M做真实路由、CUDA Graph、ABBA交错测量；FP8 TP4速度提升上限67.7%（M=512），不是耗时降低67.7%：新耗时/旧耗时=1/1.677≈59.63%。服务采用ShareGPT C1/16/64与64/256/1024 prompts。无EP，不能从这些表重建线上每层耗时分布。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "MTP验证使用NEXTN、steps3、top-k1、draft tokens4；作者观察verify进入MoE约4倍请求数，选取不同表项。BF16 TP4的C64 2970→3129 tok/s；两次接受长度2.99→2.99、3.00→3.00，不能把吞吐增益归因于接受率提高。GSM8K 200个样例的差异也不等价于全面输出一致性。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：80份描述符经过64项缓存为何可能更慢",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "每轮40层的描述符访问示意",
+              "caption": "合成固定顺序LRU模型，非真实GPU trace；两轮分别统计miss。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "full",
+                  "label": "全TMA",
+                  "detail": "40层 × up/down = 80候选",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cache",
+                  "label": "64项LRU",
+                  "detail": "前16被后16逐出",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "again",
+                  "label": "第二轮",
+                  "detail": "80次miss（合成顺序）",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "hybrid",
+                  "label": "down-only",
+                  "detail": "40候选",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fit",
+                  "label": "64项LRU",
+                  "detail": "40项均可驻留",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "reuse",
+                  "label": "第二轮",
+                  "detail": "0次miss（无其他干扰）",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "full",
+                  "to": "cache",
+                  "label": "按序访问"
+                },
+                {
+                  "from": "cache",
+                  "to": "again",
+                  "label": "再次遍历"
+                },
+                {
+                  "from": "hybrid",
+                  "to": "fit",
+                  "label": "按序访问"
+                },
+                {
+                  "from": "fit",
+                  "to": "reuse",
+                  "label": "再次遍历"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4
+              ],
+              "text": "固定代码 _get_b_tma_desc_cached() 的64项LRU用权重对象及指针、shape/stride/dtype、tile尺寸作身份；因此40层并不是所有场景固定40个key，改变tile或权重对象还可能增加工作集。描述符不是KV Cache。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者报告关闭prefill/decode CUDA Graph后，早期全TMA表使五种形态平均eager median TPOT较旧表增加1.3%至5.7%；最终混合小M表令其中FP8 TP1为-0.6%，BF16 TP2/4仍有+1.1%/+1.2%。不能声称所有形态改善。小M时FP8 TP1/2保留down TMA，FP8 TP4及BF16 TP2/4两边均禁用；大M候选按调优结果选择，而非所有行保证TMA。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产影响：共享查表、适配代码、配置身份",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "同设备的跨模型验证暴露一个明确负例：Qwen4 BF16 TP1的N=512和Ling-2.6-flash BF16 TP2同键，Ling在M=1024/1536的算子速度分别退化6.2%/2.0%，而Qwen4 BF16 TP1服务收益仅约0.4–0.6%；作者因此不发布这组新表。跨模型路由用均匀随机，因为原真实路由不可用；不能当生产服务结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                7
+              ],
+              "text": "另两处兼容修复也是上线门槛：LoRA virtual expert expand launch不能把USE_TMA当作合法kernel kwargs，须使用局部拷贝去掉；未量化BF16 sorted-A down TMA不能要求FP8激活scale条件。作者报告对应两组测试在H20上由失败转通过；不能把表单独拷到旧镜像而假设这些修复存在。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5,
+                6
+              ],
+              "text": "版本证据为#56573已合入且v1.0.1正式发行列出。固定FP8 TP2 down表存在。H20-3e配置是不同PR，不得将两型号的配置跨用。目标实例仍需记录镜像digest、driver、torch、Triton、权重版本、实际配置文件路径和内容hash，不能用tag或卡名代替实际命中。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：纯CPU负控说明为什么算子收益不等于服务",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立CPU fixture已运行，全部断言通过；非GPU实测",
+              "columns": [
+                "测试",
+                "对照",
+                "输出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "64项LRU",
+                    "80/40/0固定顺序key，两轮",
+                    "miss [80,80]/[40,0]/[0,0]"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "最近bucket",
+                    "M=79/80/81",
+                    "64/64/96"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "算术时间",
+                    "100ms旧，新kernel速度+67.7%，额外host 0/5ms",
+                    "95.96/100.96ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "局部配置复制",
+                    "过滤USE_TMA，不修改原字典",
+                    "原字典仍包含True"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "\"\"\"Independent teaching counterexamples, not an engine or GPU benchmark.\"\"\"\nfrom collections import OrderedDict\ndef rounds(n, limit=64):\n    cache=OrderedDict()\n    result=[]\n    for _ in range(2):\n        misses=0\n        for d in range(n):\n            if d in cache: cache.move_to_end(d)\n            else:\n                misses+=1\n                cache[d]=None\n                if len(cache)>limit: cache.popitem(last=False)\n        result.append(misses)\n    return result\nassert rounds(80)==[80,80]\nassert rounds(40)==[40,0]\nassert rounds(0)==[0,0]\ndef elapsed(old_kernel, other, speedup, overhead):\n    return old_kernel/(1+speedup)+other+overhead\nassert elapsed(10,90,.677,5)>100\nassert elapsed(10,90,.677,0)<100\ngrid=(1,2,4,8,16,24,32,48,64,96,128,256,512,1024,1536,2048,3072,4096)\ndef nearest(m): return min(grid,key=lambda k:abs(k-m))\nassert nearest(79)==64 and nearest(80)==64 and nearest(81)==96\n# key collides despite distinct hidden dimensions/top-k.\nqwen=dict(e=256,n=256,d='fp8_w8a8',hidden=2048,topk=8)\ndeepseek=dict(e=256,n=256,d='fp8_w8a8',hidden=4096,topk=6)\nkey=lambda spec: (spec['e'],spec['n'],spec['d'],'NVIDIA_H20')\nassert qwen != deepseek and key(qwen)==key(deepseek)\n# two clients to the same config row; remove the unsupported key from a local copy\nrow={'BLOCK_SIZE_M':16,'USE_TMA':True}\nlocal={k:v for k,v in row.items() if k!='USE_TMA'}\nassert 'USE_TMA' not in local and row['USE_TMA'] is True\nprint('LRU cold/second round misses:',rounds(80),rounds(40),rounds(0))\nprint('100ms baseline; new kernel with 0/5ms extra:',elapsed(10,90,.677,0),elapsed(10,90,.677,5))\nprint('nearest buckets for M=79,80,81:',[nearest(i) for i in (79,80,81)])\nprint('PASS: all teaching assertions')",
+              "language": "python"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "下方CPU fixture的合成固定顺序LRU，两轮80项的miss为[80,80]，40项为[40,0]，禁用为[0,0]；实际源的LRU机制已核对，未执行Triton/GPU。M最邻近64/96表项验证；另检查去掉LoRA不支持的关键词时不会污染原共享配置字典。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "Amdahl教学算例：请求100ms，其中该算子10ms；速度提升67.7%使算子约5.96ms，总耗时约95.96ms；若新增5ms host开销则100.96ms，反而变慢。这是构造反例，不是原作者的性能归因。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：先核对实际执行，再比较完整服务合同",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线前小流量/离线矩阵，未实际操作目标服务",
+              "columns": [
+                "步骤",
+                "固定输入/负控",
+                "通过或停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际选择",
+                    "记录实际backend、dtype、TP、E/N、版本目录、表hash与启动日志",
+                    "文件存在但走其他backend/fallback：不能宣称命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "两条执行路径",
+                    "graph与eager分开，同一shape/数据，包含小M及bucket边界",
+                    "记录每轮host/kernel耗时与故障；eager退化超预设阈值停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "MTP与普通Decode",
+                    "相同语料、输出上限、温度；分别记录M分布/accept length",
+                    "同形态比较，不拿不同decode算法当tile收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "共用键/兼容",
+                    "至少旧模型同键形态及LoRA有/无；负控旧表",
+                    "输出契约、完整终态、错误率、p95/p99与失败超时均达标"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "完整业务负载",
+                    "同warmup、traffic mix、arrival rate、硬件交换对照",
+                    "按预先SLO定义goodput/卡时，任何未完整输出不计成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回退",
+                    "保留旧镜像和旧配置hash；只改变一个变量",
+                    "重复基线；证据不一致不扩大流量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界与下一步",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "公开作者运行的是H20 96GB、不是H20-3e；没有目标生产v1.0.1 CUDA13.4 / PyTorch全栈复跑、没有EP或P/D、没有昇腾NPU。作者两次GPU交换含GSM8K，尚不能支撑长上下文、流式tool-call、SLO或故障恢复结论。本站仅做公开源码和独立CPU教学反例。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "适用于同类版本准入决策的方法：若日志确认候选表真的生效但SLO退化，先核查shape分布、graph/eager、descriptor工作集、跨模型碰撞，再判断是否保留新表；不从单个高收益kernel指标直接修改生产配置。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "aiperf-adaptive-search-rsi-evidence-boundary",
     "kind": "analysis",
     "title": "推理 RSI｜AIPerf 自动搜索有 best_trials，为什么仍不能放量？",

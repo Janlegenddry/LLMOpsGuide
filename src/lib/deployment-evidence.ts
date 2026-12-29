@@ -27,7 +27,7 @@ export const deploymentEvidence = [
   },
   {
     model:'Qwen4-35B-A3B',target:'H20 96GB · TP4',kind:'measured',status:'作者同设备换位实测',
-    event:'qwen4-35b-a3b-open-weights',report:null,
+    event:'qwen4-35b-a3b-open-weights',report:'sglang-h20-moe-tuning-table-admission',
     source:'https://github.com/sgl-project/sglang/pull/56573',
     condition:'8卡用作两组 A/B · ShareGPT C64 · 每对换位两次',
     finding:'FP8 TP4 输出吞吐 2309→2383 tok/s；BF16 TP4 2141→2239，MTP BF16 TP4 2970→3129。',

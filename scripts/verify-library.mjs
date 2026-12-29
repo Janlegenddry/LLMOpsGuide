@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import {parse} from 'parse5';
+import {figureDimensions} from '../src/lib/figure-dimensions.mjs';
 import { verifyInfraSites } from './verify-infra-sites.mjs';
 import {verifyInteractiveLabRegistry} from '../src/lib/home-updates.mjs';
 import {isSafeSourceIndexText,isSafeSourceIndexHref} from '../src/lib/chapter-symbol-index.ts';
@@ -104,13 +105,30 @@ assert.ok(home.includes('action="/LLMOpsGuide/library/"'));
 const knowledge = JSON.parse(readFileSync(join(root,'src/content/knowledge.json'),'utf8'));
 assert.equal((papers.match(/data-library-record(?:\s|>)/g)||[]).length,knowledge.length);
 if (!knowledge.length) assert.ok(papers.includes('白皮书还未收录') && !papers.includes('type="file"'));
-let links = 0, pages = 0;
+let links = 0, pages = 0, reservedFigures=0;
+function inspectChapterFigureSizes(html,path){
+  // Only rendered reader-body figures; standalone authored editions have their own layout.
+  if(!html.includes('id="chapter-text"'))return;
+  function walk(n,inBody=false){
+    const attrs=Object.fromEntries((n.attrs||[]).map(a=>[a.name,a.value]));
+    inBody=inBody||attrs.id==='chapter-text';
+    if(inBody&&n.tagName==='img'&&attrs.src?.startsWith('/LLMOpsGuide/knowledge-assets/')&&/\.(?:svg|png)$/i.test(attrs.src)){
+      const size=figureDimensions(attrs.src,dist);
+      assert.ok(size,'Missing intrinsic asset size: '+attrs.src);
+      assert.deepEqual([Number(attrs.width),Number(attrs.height)],[size.width,size.height],'Unreserved or mismatched chapter figure: '+path+' '+attrs.src);
+      reservedFigures++;
+    }
+    for(const child of n.childNodes||[])walk(child,inBody);
+  }
+  walk(parse(html));
+}
 function inspect(folder) {
   for (const entry of readdirSync(folder,{withFileTypes:true})) {
     const path = join(folder,entry.name);
     if(entry.isDirectory()) inspect(path);
     else if(entry.name.endsWith('.html')) {
       pages++; const html = readFileSync(path,'utf8');
+      inspectChapterFigureSizes(html,path);
       assert.ok(/<title>[^<]*Guanzhi Library<\/title>/.test(html),'old brand in page title');
       const standalone = path === join(dist,'handbooks/pd-handoff/index.html');
       const authoredEdition=['vllm','sglang'].find(id=>path===join(dist,'editions',id,'index.html'));
@@ -150,4 +168,4 @@ function inspect(folder) {
 inspect(dist);
 const infraSites=verifyInfraSites();
 const interactiveLabs=verifyInteractiveLabRegistry(root);
-console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,interactiveLabs,chapters:chapterIndex.records.length,symbolTerms,search:'separate lazy catalog, chapter and source-symbol indexes',legacyAnchors:'preserved'}));
+console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,interactiveLabs,chapters:chapterIndex.records.length,symbolTerms,reservedFigures,search:'separate lazy catalog, chapter and source-symbol indexes',legacyAnchors:'preserved'}));

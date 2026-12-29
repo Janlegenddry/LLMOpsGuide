@@ -1,11 +1,22 @@
 import {parseFragment, serialize} from 'parse5';
+import {figureDimensions} from './figure-dimensions.mjs';
 
 // Presentation only: the source HTML and chapter symbol extraction remain
 // untouched; table cells, links, headings and ids are moved, not rewritten.
-export function readingTables(html) {
+export function readingTables(html,{publicRoot}={}) {
   const root=parseFragment(html);
   const tables=[];
-  function walk(n){if(n.tagName==='table')tables.push(n);for(const c of n.childNodes||[])walk(c);}
+  function walk(n){
+    if(n.tagName==='table')tables.push(n);
+    if(n.tagName==='img'&&publicRoot){
+      const src=n.attrs?.find(a=>a.name==='src')?.value,dims=figureDimensions(src,publicRoot);
+      if(dims){
+        n.attrs=n.attrs.filter(a=>!['width','height'].includes(a.name));
+        n.attrs.push({name:'width',value:String(dims.width)},{name:'height',value:String(dims.height)});
+      }
+    }
+    for(const c of n.childNodes||[])walk(c);
+  }
   walk(root);
   tables.forEach((table,i)=>{
     const parent=table.parentNode;
