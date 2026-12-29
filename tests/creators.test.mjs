@@ -16,3 +16,21 @@ for(const [name,mutate] of [
  ['unknown coverage',d=>d.creators[0].channels[0].state='complete'],
  ['unapproved host',d=>d.records[0].evidenceUrl='https://example.com/'],
 ])test('reject '+name,()=>{const d=structuredClone(data);mutate(d);assert.throws(()=>validateCreators(d))});
+
+test('supplemental channels keep original platform coverage and date semantics distinct',()=>{
+ const primary=data.creators.flatMap(x=>x.channels).filter(ch=>!ch.supplemental),extra=data.creators.flatMap(x=>x.channels).filter(ch=>ch.supplemental);
+ assert.equal(primary.length,15);assert.equal(extra.length,6);assert.equal(extra.filter(x=>x.feed).length,5);
+ const y=data.records.find(r=>r.id==='moon-rsi-20261229-youtube'),g=data.records.find(r=>r.id==='zomi-llmsys-kv-storage');
+ assert.equal(y.platform,'youtube');assert.equal(y.dateKind,'published');assert.equal(g.platform,'github');assert.equal(g.dateKind,'revision');assert.equal(g.publishedAt,undefined);
+ assert.ok(g.revisionAt&&g.date==='2026-12-29');
+});
+for(const [name,mutate] of [
+ ['supplemental channel masquerades as original',d=>{d.creators.find(x=>x.id==='zomi').channels.find(x=>x.platform==='github').supplemental=false}],
+ ['feed owner mismatch',d=>{d.creators.find(x=>x.id==='uncle-moon').channels.find(x=>x.platform==='youtube').feed='https://www.youtube.com/feeds/videos.xml?channel_id=UC-xBrVdLgHK3F5ughoEPULQ'}],
+ ['wrong revision date',d=>{d.records.find(x=>x.dateKind==='revision').date='2026-12-28'}],
+ ['revision treated as publication',d=>{d.records.find(x=>x.dateKind==='revision').publishedAt='2026-12-28T16:13:47Z'}],
+ ['same YouTube video duplicate',d=>{let r=d.records.find(x=>x.platform==='youtube');d.records.push({...r,id:'duplicate-youtube'})}],
+ ['same GitHub chapter another revision duplicate',d=>{let r=d.records.find(x=>x.dateKind==='revision');d.records.push({...r,id:'duplicate-chapter',url:r.url.replace(/\/blob\/[a-f0-9]{40}\//,'/blob/'+'f'.repeat(40)+'/')})}],
+ ['YouTube channel not original video',d=>{d.records.find(x=>x.platform==='youtube').url='https://www.youtube.com/channel/UCojneWQvPkZuAHxB99oubzQ'}],
+ ['GitHub article unrelated repository',d=>{d.records.find(x=>x.dateKind==='revision').url='https://github.com/Other/Repo/blob/'+'f'.repeat(40)+'/main.md'}],
+])test('reject '+name,()=>{const d=structuredClone(data);mutate(d);assert.throws(()=>validateCreators(d))});
