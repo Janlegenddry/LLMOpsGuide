@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fieldPaths,judgeFieldQuiz} from '../src/lib/field-guide.ts';
+import {readFileSync} from 'node:fs';
+test('problem-driven pathways reference distinct existing evidence and specific reading tasks',()=>{
+  assert.deepEqual(fieldPaths.map(p=>p.id),['ttft','pd-handoff','kv-identity','rsi-gate']);
+  const radar=JSON.parse(readFileSync(new URL('../src/content/radar.json',import.meta.url),'utf8'));
+  const ids=new Map(radar.map(r=>[r.id,r]));
+  for(const p of fieldPaths){
+    assert.ok(p.first&&p.boundary&&p.evidence.length===3&&p.branches.length===2);
+    assert.deepEqual(p.links.map(l=>l.stage),['原理','公开案例','动手验证','补充反例']);
+    assert.equal(new Set(p.links.map(l=>l.href)).size,4);
+    for(const link of p.links){
+      assert.match(link.href,/^\/(?:[a-z0-9-]+\/)+(?:#[a-z0-9-]+)?$/);
+      assert.ok(link.task.length>8);
+      const report=link.href.match(/^\/radar\/([^/]+)\/#report-([a-z-]+)$/);
+      if(report) assert.ok(ids.get(report[1])?.report?.sections.some(s=>s.id===report[2]),link.href);
+    }
+  }
+});
+test('all answer choices have explicit reasoning, valid answers and a distinct no-evidence state',()=>{
+  for(const p of fieldPaths){
+    assert.equal(p.quiz.choices.length,3);
+    assert.equal(judgeFieldQuiz(p.quiz,null).state,'unanswered');
+    assert.equal(judgeFieldQuiz(p.quiz,Infinity).state,'unanswered');
+    for (let i=0;i<3;i++){const verdict=judgeFieldQuiz(p.quiz,i);assert.equal(verdict.state,i===p.quiz.correct?'correct':'incorrect');assert.equal(verdict.feedback,p.quiz.choices[i].feedback);}
+    assert.equal(judgeFieldQuiz(p.quiz,-1).state,'unanswered');
+    assert.equal(judgeFieldQuiz(p.quiz,3).state,'unanswered');
+  }
+});

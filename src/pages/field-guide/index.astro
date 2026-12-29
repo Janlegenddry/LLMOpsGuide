@@ -1,0 +1,110 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { withBase } from '../../paths';
+import { fieldPaths } from '../../lib/field-guide';
+---
+<BaseLayout title="推理排障路线 · Guanzhi Library" description="从首字变慢、P/D 交接、KV 归属到推理 RSI，按现象选择证据、公开案例、实验和判断练习。">
+  <div class="library-shell field-guide" id="field-top">
+    <header class="field-intro">
+      <p class="library-eyebrow">FIELD GUIDE / 现场问题研读</p>
+      <h1>从现象，到能判定的证据。</h1>
+      <p>不用先把整个知识库读一遍。如果你正在理解一个推理服务问题，选一条路径：先识别缺失的证据，再读真实案例、操作教学实验，最后检验自己的判断。</p>
+      <nav class="field-map" aria-label="选择排障现象">
+        {fieldPaths.map((path,i)=><a href={'#'+path.id} data-path-jump={path.id}><span class="field-number">0{i+1}</span><div><strong>{path.symptom}</strong><small>{path.question}</small></div><span class="field-arrow" aria-hidden="true">↓</span></a>)}
+      </nav>
+      <aside><strong>阅读边界：</strong>这些路径是根据公开案例整理的诊断与学习方法，不是实际生产 SOP。实验数据与作者报告的条件、版本、硬件各自标明；不得直接拿教学阈值执行线上调整。</aside>
+    </header>
+
+    {fieldPaths.map((path,i)=><section id={path.id} class="field-path" aria-labelledby={path.id+'-heading'}>
+      <div class="field-path-head"><div><p class="library-eyebrow">FIELD 0{i+1} / {path.short}</p><h2 id={path.id+'-heading'}>{path.symptom}</h2><p>{path.question}</p></div><a href="#field-top">切换现象 ↑</a></div>
+      <section class="field-evidence">
+        <h3>第一步：先对齐可观察的证据</h3><p>{path.first}</p>
+        <ol>{path.evidence.map((e,ei)=><li><span class="field-seq">0{ei+1}</span><div><strong>{e.name}</strong><p>{e.look}</p></div></li>)}</ol>
+      </section>
+      <div class="field-branches" aria-label="根据证据选择下一步">
+        {path.branches.map(branch=><div><span>若观察到</span><h3>{branch.condition}</h3><p><strong>下一步：</strong>{branch.next}</p></div>)}
+      </div>
+      <div class="field-read">
+        <h3>沿着问题读：知道每一步要找什么</h3>
+        <ol>{path.links.map((link,li)=><li><span class="field-stage">0{li+1} / {link.stage}</span><div><a href={withBase(link.href)} data-field-resource={link.stage}>{link.title} ↗</a><p>{link.task}</p></div></li>)}</ol>
+      </div>
+      <section class="field-practice" aria-labelledby={path.id+'-practice'}>
+        <div class="field-practice-title"><h3 id={path.id+'-practice'}>试着自己做一次判断</h3><span>假设算例 · 非实测</span></div>
+        <p>{path.quiz.context}</p>
+        <form data-field-quiz={path.id}>
+          <fieldset><legend>{path.quiz.question}</legend>
+            {path.quiz.choices.map((choice,ci)=><label class="field-choice"><input type="radio" name={'choice-'+path.id} value={ci}/><span>{choice.label}</span></label>)}
+          </fieldset>
+          <button class="field-check" type="submit" hidden data-check>核对判断</button>
+          <p class="field-feedback" data-feedback role="status" hidden></p>
+        </form>
+        <details class="field-answer"><summary>查看参考解释</summary><p><strong>{path.quiz.choices[path.quiz.correct].label}</strong> {path.quiz.choices[path.quiz.correct].feedback}</p></details>
+        <p class="field-boundary"><strong>证据边界：</strong>{path.boundary}</p>
+      </section>
+    </section>)}
+    <aside class="library-principle"><strong>如果现场和这里的例子不一致</strong><p>先保留原始观察、请求与版本信息，记录缺证据的阶段。不要为了套用某篇文章的根因，略过真实条件。<a href={withBase('/library/')}>回到知识导航继续查证 ↗</a></p></aside>
+  </div>
+</BaseLayout>
+<script>
+import { fieldPaths,judgeFieldQuiz } from '../../lib/field-guide';
+const paths=new Map(fieldPaths.map(path=>[path.id,path]));
+for(const form of document.querySelectorAll<HTMLFormElement>('[data-field-quiz]')){
+  const path=paths.get(form.dataset.fieldQuiz||'');if(!path)continue;
+  const button=form.querySelector<HTMLButtonElement>('[data-check]')!;
+  const feedback=form.querySelector<HTMLElement>('[data-feedback]')!;
+  button.hidden=false;
+  form.addEventListener('change',()=>{feedback.hidden=true;});
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const checked=form.querySelector<HTMLInputElement>('input:checked');
+    const result=judgeFieldQuiz(path.quiz,checked?Number(checked.value):null);
+    feedback.dataset.verdict=result.state;
+    feedback.textContent=(result.state==='correct'?'判断正确：':result.state==='incorrect'?'再核对证据：':'')+result.feedback;
+    feedback.hidden=false;
+  });
+}
+</script>
+<style>
+.field-guide{max-width:70rem}
+.field-intro{padding:clamp(.9rem,3vw,1.65rem);border:1px solid var(--hub-line);background:var(--hub-light);border-radius:12px}
+.field-intro h1{font-size:clamp(1.85rem,4vw,3rem);line-height:1.25;letter-spacing:-.05em;margin:.25rem 0 .8rem;overflow-wrap:anywhere}
+.field-intro>p:not(.library-eyebrow){color:var(--hub-quiet);line-height:1.75;max-width:72ch}
+.field-map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:1.2rem 0}
+.field-map a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.65rem;align-items:start;padding:.85rem;min-height:5.25rem;border:1px solid var(--hub-line);border-radius:8px;background:var(--color-surface);color:var(--hub-text);text-decoration:none}
+.field-map a:hover,.field-map a:focus-visible{border-color:var(--hub-brand);background:var(--hub-brand-soft)}
+.field-number,.field-seq{color:var(--hub-brand);font:600 .85rem/1.55 var(--font-mono)}
+.field-map strong{display:block;font-size:1rem;line-height:1.5}
+.field-map small{display:block;color:var(--hub-quiet);font-size:.78rem;line-height:1.55;margin-top:.3rem}
+.field-arrow{color:var(--hub-brand);font-size:1.1rem}
+.field-intro aside{border-left:3px solid var(--hub-brand);padding-left:.7rem;font-size:.79rem;line-height:1.65;color:var(--hub-quiet)}
+.field-path{margin:2.4rem 0;padding-top:1.25rem;border-top:1px solid var(--hub-line);scroll-margin-top:4.5rem}
+.field-path-head{display:flex;align-items:start;justify-content:space-between;gap:.8rem;margin-bottom:.9rem}
+.field-path-head h2{font-size:clamp(1.45rem,3vw,2rem);line-height:1.3;margin:.35rem 0}
+.field-path-head p:not(.library-eyebrow){font-size:.95rem;color:var(--hub-quiet);margin:0}
+.field-path-head a{flex:none;color:var(--hub-brand);font-size:.8rem;min-height:2.75rem;display:inline-flex;align-items:center}
+.field-evidence{padding:1rem;border:1px solid var(--hub-line);border-radius:8px;background:var(--color-surface)}
+.field-guide h3{font-size:1.08rem;margin:0 0 .55rem;line-height:1.45}
+.field-evidence>p,.field-practice>p{line-height:1.7;color:var(--hub-quiet);margin:.35rem 0 .9rem;font-size:.89rem}
+.field-evidence ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem;padding:0;margin:0;list-style:none}
+.field-evidence li{display:flex;gap:.55rem;padding:.7rem;background:var(--hub-light);border-radius:6px;min-width:0}
+.field-evidence li strong{font-size:.9rem}.field-evidence li p{font-size:.82rem;line-height:1.6;margin:.3rem 0 0;color:var(--hub-quiet)}
+.field-branches{display:grid;gap:.65rem;grid-template-columns:repeat(2,minmax(0,1fr));margin:.65rem 0 1rem}
+.field-branches>div{position:relative;padding:.85rem;border:1px solid var(--hub-line);border-left:3px solid var(--hub-brand);border-radius:6px}
+.field-branches span,.field-stage{font:600 .72rem/1.5 var(--font-body);color:var(--hub-brand)}
+.field-branches h3{font-size:.96rem;margin:.25rem 0}.field-branches p{font-size:.83rem;line-height:1.65;margin:.35rem 0;color:var(--hub-quiet)}
+.field-read{margin:1.2rem 0}.field-read ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--hub-line)}
+.field-read li{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:.65rem;align-items:start;border-bottom:1px solid var(--hub-line);padding:.65rem 0}
+.field-read a{font-weight:600;line-height:1.5;display:inline-flex;padding:.2rem 0;color:var(--hub-brand);text-underline-offset:3px}
+.field-read p{font-size:.83rem;line-height:1.6;margin:.2rem 0;color:var(--hub-quiet)}
+.field-practice{border:1px solid var(--hub-line);border-radius:8px;padding:1rem;background:var(--hub-light)}
+.field-practice-title{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem;flex-wrap:wrap}.field-practice-title>span{font-size:.72rem;color:var(--hub-quiet)}
+.field-practice fieldset{border:none;padding:0;margin:0;min-width:0}.field-practice legend{font-weight:650;font-size:.93rem;margin:.4rem 0 .7rem}
+.field-choice{display:flex;gap:.65rem;align-items:flex-start;padding:.65rem .85rem;min-height:2.75rem;border:1px solid var(--hub-line);border-radius:6px;background:var(--color-surface);margin:.35rem 0;font-size:.85rem;line-height:1.5;cursor:pointer}
+.field-choice:focus-within,.field-choice:has(input:checked){border-color:var(--hub-brand);background:var(--hub-brand-soft)}.field-choice input{accent-color:var(--hub-brand);flex:none;margin-top:.2rem}
+.field-check{background:var(--hub-brand);color:var(--color-accent-ink);border:none;border-radius:6px;font:600 .85rem var(--font-body);min-height:2.75rem;padding:.5rem .9rem;margin:.6rem 0;cursor:pointer}
+.field-feedback{border-left:3px solid var(--hub-brand);padding:.6rem .8rem;background:var(--color-surface);border-radius:4px;font-size:.85rem;line-height:1.65;margin:.4rem 0 .8rem}
+.field-feedback[data-verdict="incorrect"]{border-left-color:#ad6915}
+.field-answer summary{cursor:pointer;color:var(--hub-brand);font-size:.83rem;min-height:2.75rem;line-height:2.75rem}
+.field-answer p{font-size:.85rem;line-height:1.7;margin:0 0 .6rem}.field-boundary{border-top:1px solid var(--hub-line);padding-top:.8rem;margin:0!important}
+@media(max-width:750px){.field-map,.field-evidence ol,.field-branches{grid-template-columns:minmax(0,1fr)}.field-path-head{flex-direction:column;gap:.25rem}.field-read li{grid-template-columns:minmax(0,1fr);gap:.2rem}.field-map a{min-height:4.5rem}.field-evidence,.field-practice{padding:.8rem}.field-path{margin-top:1.8rem}.field-path-head a{min-height:2.3rem}}
+</style>

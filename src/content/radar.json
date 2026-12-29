@@ -531,6 +531,999 @@
   },
   {
     "schemaVersion": 1,
+    "id": "sglang-deepseek-default-thinking-json-contract",
+    "kind": "analysis",
+    "title": "HTTP 200 且 stop，为什么 JSON 答案仍为空？DeepSeek Thinking 与 Grammar 的双决策错位",
+    "summary": "SGLang #62325 暴露默认 thinking、Prompt、约束 Grammar 与 Reasoning Parser 未共享同一初始状态的接口故障。沿两次已合并变更 659aeee / 33d14cf 拆解触发、空答案、null 与 task 例外、DSV32 及 native Responses 待核实边界；提供 14 个本地 CPU 客户端验收反例与一对实际路由 matched fixture。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #62325 · 报告者的触发与环境",
+        "url": "https://github.com/sgl-project/sglang/issues/62325",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub issue 报告者",
+          "status": "attributed",
+          "note": "读取原文报告与复现说明；报告者的下游硬件观察及根因未经本站独立运行。Issue 中的 PR 状态段落历史化，合并状态以 PR 与固定提交为准。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #58819 · 首个修复 PR",
+        "url": "https://github.com/sgl-project/sglang/pull/58819",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang 固定合并提交 659aeee",
+        "url": "https://github.com/sgl-project/sglang/commit/659aeee4e6d986d33e600f7ffc76bc428b74b2f9",
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #62342 · 正交边界后续修复",
+        "url": "https://github.com/sgl-project/sglang/pull/62342",
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang 固定合并提交 33d14cf",
+        "url": "https://github.com/sgl-project/sglang/commit/33d14cfd8385f79639a6eec48a516f86b32dbd4a",
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #62439 · native endpoints cookbook 说明",
+        "url": "https://github.com/sgl-project/sglang/pull/62439",
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #62394 · Responses 独立默认 thinking helper 提案",
+        "url": "https://github.com/sgl-project/sglang/pull/62394",
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #59637 · Prompt 已结束 thinking 的相关提案",
+        "url": "https://github.com/sgl-project/sglang/pull/59637",
+        "publishedAt": "2026-12-19",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang v1.0.1 正式发行记录",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "报告者称默认 thinking 开启、请求未明确 thinking、结构化输出三条件同时命中时，HTTP 200 和 stop 仍可能伴随空 content；JSON 被 parser 归入 reasoning_content。报告者的下游 8×B300、TP8、P/D 观察不代表所有部署。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "两项 PR 均于 12 月 28 日合入 main：首项统一 DeepSeek recipe 与 scheduler 的 thinking 决策，后续项收口 null、替换 header 的 task 与 dsv32。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "核对时 #62439、#62394、#59637 仍为开放 PR；部分是文档、部分属于不同 helper 或初始已结束思考的边界，不能直接视作已修复。",
+        "sourceIndices": [
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "正式镜像与真实网关链路、完整 native Responses/Messages 的输出协议及 H20/昇腾结果尚未独立核实；本报告不代表生产故障已存在或已消除。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "客户端真正读取的最终答复字段是哪一个？",
+      "请求未指定 thinking 时，网关是否传空、传 false、转成其它字段，还是完整保留缺省？",
+      "镜像固定 commit 是否包含两次合并，recipe/parser 的组合与验证脚本是否一致？",
+      "现有准出是否已经覆盖正常终态、非空 final field、JSON schema 和期望值？"
+    ],
+    "related": [
+      {
+        "title": "流式交付与取消边界",
+        "path": "/radar/sglang-stream-delivery-cancellation-gate/"
+      },
+      {
+        "title": "Worker context budget 上线门禁",
+        "path": "/radar/sglang-worker-context-budget-release-gate/"
+      },
+      {
+        "title": "sgl-router 0.1.0 网关边界",
+        "path": "/radar/sgl-router-v0-1-0/"
+      },
+      {
+        "title": "vLLM Ascend 插件契约",
+        "path": "/radar/vllm-ascend-plugin-contract-upgrade/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29 从公开 issue、PR、两个固定合并 diff 与正式 release 记录核对。本地 Python 仅校验给定响应样本的客户端契约；未运行 SGLang、未调用任何模型服务、未读取线上或企业私有信息。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：生成过正确 JSON，不等于客户端收到正确答案",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果应用要求最终答复是一个 JSON 对象，那么成功不是“HTTP 200 + finish_reason=stop”，甚至不是“输出中出现过合法 JSON”。它必须从接口约定的最终答复字段里得到合法且有业务意义的对象，再确认终止满足契约。推理 parser 将正文和 reasoning 分开后，字段归属错误本身就是交付失败。"
+            },
+            {
+              "type": "callout",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "报告者在默认 Thinking 开启、客户端未传显式 thinking、且设置结构化输出时，观察到 content 为空，JSON 出现在 reasoning_content。其示例在下游 8×B300、TP8、P/D 部署复现，另有 main f85f186 的代码路径分析。这是作者观察，不代表所有 DeepSeek 服务都会发生。",
+              "title": "上游具体故障"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "两条 PR 于 12 月 28 日合入 main：#58819→659aeee、#62342→33d14cf。前者解决基础决策不一致，后者修正 null、task 与 dsv32 异常分支。上游 merge 不是形式发行或私有镜像证据；需要确认正在验证的实际 commit。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：四个不同的层次与三个触发条件",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一个结构化回答的完整链路：客户端请求 → 网关协议映射和默认值 → Chat template / recipe → scheduler grammar gate → 模型 token 输出 → reasoning parser → response envelope → client final-field 解析。结构化输出 Grammar 负责限定某个阶段的输出形状，不等于自动解释哪段是思考、哪段是最终答复。"
+            },
+            {
+              "type": "table",
+              "caption": "公开报告中的三个共同触发条件及对照；不是穷举所有 DeepSeek 异常。",
+              "columns": [
+                "变量",
+                "报告触发",
+                "匹配对照"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "服务程序默认值",
+                    "SGLANG_DEFAULT_THINKING=1",
+                    "同一镜像同一默认值，避免同时改变服务配置"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "请求 thinking",
+                    "chat_template_kwargs 未携带 thinking",
+                    "显式 thinking=true；报告者称该对照可恢复 content"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "结构化输出",
+                    "response_format 使用 json_object 或 json_schema",
+                    "同一 response_format、schema 与提示；不要取消 Grammar 作为“修复”"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "缺省不是 false，也不等同于 null。缺省需要读取服务默认，显式 false 应尊重客户端决定；显式 null 的行为要按当前协议和模型 recipe 验证，不能从业务直觉推断。快指令 task 可能改变实际渲染边界，即使默认开启 thinking。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：同一 thinking 决策必须与实际 prompt 边界相符",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "问题路径：Prompt 打开 Thinking，但 Grammar 抢在思考之前",
+              "caption": "原创因果图。示例 JSON 不直接等同于 tokenizer 切分，箭头表示初始状态传递和 parser 分流，不是 GPU 核函数时序；上半路径为报告者的错误行为，下半路径为两项修复目标。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "req-old",
+                  "label": "请求 / 缺省 thinking",
+                  "detail": "默认 env=true，structured output 开启，客户端没有显式 thinking。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "缺省请求",
+                  "subtitle": "default=1",
+                  "tone": "neutral"
+                },
+                {
+                  "id": "prompt-old",
+                  "label": "渲染 Prompt",
+                  "detail": "Recipe 读取 env，prompt 进入思考状态。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "Prompt <think>",
+                  "subtitle": "实际打开思考",
+                  "tone": "compute"
+                },
+                {
+                  "id": "gate-old",
+                  "label": "Grammar 初始状态",
+                  "detail": "旧 fallback 未采用同一 env，scheduler require_reasoning=false。",
+                  "column": 1,
+                  "row": 1,
+                  "shortLabel": "gate=False",
+                  "subtitle": "与 prompt 错位",
+                  "tone": "danger"
+                },
+                {
+                  "id": "gen-old",
+                  "label": "答案约束过早",
+                  "detail": "Grammar 从首个生成 token 生效，合法 JSON 可能生成于 thinking 段。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "JSON 提早输出",
+                  "subtitle": "仍在 thinking 中",
+                  "tone": "danger"
+                },
+                {
+                  "id": "parse-old",
+                  "label": "Reasoning Parser",
+                  "detail": "按思考分段，把 JSON 放入 reasoning_content，最终 content 为空。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "parser 分流",
+                  "subtitle": "JSON → reasoning",
+                  "tone": "control"
+                },
+                {
+                  "id": "client-old",
+                  "label": "应用读取最终字段",
+                  "detail": "HTTP 200 / stop 并不足够；应用读 content 得空，语义失败。",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "FAIL_FINAL",
+                  "subtitle": "不是模型推理必然错误",
+                  "tone": "danger"
+                },
+                {
+                  "id": "resolve-new",
+                  "label": "有效 Thinking + task",
+                  "detail": "共享 resolved boolean；task 替换 header 时 gate 应为 False。",
+                  "column": 1,
+                  "row": 2,
+                  "shortLabel": "统一判定",
+                  "subtitle": "符合 recipe 边界",
+                  "tone": "control"
+                },
+                {
+                  "id": "grammar-new",
+                  "label": "先思考再约束答案",
+                  "detail": "普通有效 thinking 请求，Reasoner 管理思考结束后再应用 answer Grammar。",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "Grammar 对齐",
+                  "subtitle": "reasoning → answer",
+                  "tone": "compute"
+                },
+                {
+                  "id": "client-new",
+                  "label": "应用读取合法 final",
+                  "detail": "只从最终答复读取 JSON，并验证 schema、期望值、terminal。",
+                  "column": 3,
+                  "row": 2,
+                  "shortLabel": "PASS 候选",
+                  "subtitle": "仍需完整合同检验",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req-old",
+                  "to": "prompt-old",
+                  "label": "env → recipe"
+                },
+                {
+                  "from": "req-old",
+                  "to": "gate-old",
+                  "label": "旧 fallback"
+                },
+                {
+                  "from": "prompt-old",
+                  "to": "gen-old",
+                  "label": "进入 thinking"
+                },
+                {
+                  "from": "gate-old",
+                  "to": "gen-old",
+                  "label": "首 token 约束"
+                },
+                {
+                  "from": "gen-old",
+                  "to": "parse-old",
+                  "label": "生成段落"
+                },
+                {
+                  "from": "parse-old",
+                  "to": "client-old",
+                  "label": "最终字段为空"
+                },
+                {
+                  "from": "req-old",
+                  "to": "resolve-new",
+                  "label": "修复后"
+                },
+                {
+                  "from": "resolve-new",
+                  "to": "grammar-new",
+                  "label": "同边界"
+                },
+                {
+                  "from": "grammar-new",
+                  "to": "client-new",
+                  "label": "最终答复候选"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "659aeee 的改动落在 serving_chat.py 的 _get_reasoning_from_request：DSV4/4.1 特定 recipe 使用与模板相同的 _thinking_requested(request)。原来的状态冲突由此收敛。测试固定 Flash-1214 tokenizer，比对 prompt 最后 token 与 require_reasoning，不等同真实客户已收到正文。"
+            },
+            {
+              "type": "diagram",
+              "title": "后续修复：缺省、null、task 与不同 encoder",
+              "caption": "原创状态决策图。普通 DSV4/4.1 请求默认 true 且无 task 时 gate 为 True；显式 null 在该代码路径被规范为 False；非 TASKS_AFTER_HEADER 的 task 替代思考 header 时也必须 False。DSV32 用同一个 bool 决议，但不把 DSV4 task 判定强套过去。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "input",
+                  "label": "请求与模型编码路径",
+                  "detail": "决定 encoder、显式 thinking 与 task 是否存在，默认使用 env。",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "kwargs + env",
+                  "subtitle": "dsv4/dsv41/dsv32",
+                  "tone": "neutral"
+                },
+                {
+                  "id": "resolve",
+                  "label": "规范 boolean",
+                  "detail": "_thinking_requested 对结果做 bool；显式 null → False。",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "resolve bool",
+                  "subtitle": "null ≠ omitted",
+                  "tone": "control"
+                },
+                {
+                  "id": "recipe4",
+                  "label": "DSV4 / DSV4.1",
+                  "detail": "查看 task 是否在保留 header 的集合内。",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "recipe path",
+                  "subtitle": "TASKS_AFTER_HEADER",
+                  "tone": "compute"
+                },
+                {
+                  "id": "recipe32",
+                  "label": "DSV3.2",
+                  "detail": "使用共享 bool，不套 DSV4/4.1 task 逻辑。",
+                  "column": 2,
+                  "row": 1,
+                  "shortLabel": "dsv32",
+                  "subtitle": "同 env 缺省语义",
+                  "tone": "compute"
+                },
+                {
+                  "id": "open",
+                  "label": "思考保持开启",
+                  "detail": "一般请求或 action 等 header 后 task，resolved=True 才要求 reasoning。",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "gate=True",
+                  "subtitle": "思考阶段需要结束",
+                  "tone": "kv"
+                },
+                {
+                  "id": "closed",
+                  "label": "Answer-only",
+                  "detail": "resolved=False，或 DSV4 task 替换原 header，如 title，query。",
+                  "column": 3,
+                  "row": 2,
+                  "shortLabel": "gate=False",
+                  "subtitle": "直接进入答案约束",
+                  "tone": "control"
+                },
+                {
+                  "id": "negative",
+                  "label": "旧 null 风险",
+                  "detail": "若未经 bool，None 漏到需要 bool 的 wire 字段。",
+                  "column": 0,
+                  "row": 2,
+                  "shortLabel": "None 泄漏",
+                  "subtitle": "类型契约不明确",
+                  "tone": "danger"
+                },
+                {
+                  "id": "test",
+                  "label": "断言一致性",
+                  "detail": "对每个具体输入，断言 prompt 尾部与 scheduler flag 一致，再用 client contract 检验输出。",
+                  "column": 1,
+                  "row": 3,
+                  "shortLabel": "matched checks",
+                  "subtitle": "两层测试不可互代",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "input",
+                  "to": "resolve",
+                  "label": "缺省与显式分离"
+                },
+                {
+                  "from": "input",
+                  "to": "negative",
+                  "label": "旧实现反例"
+                },
+                {
+                  "from": "resolve",
+                  "to": "recipe4",
+                  "label": "DSV4/4.1"
+                },
+                {
+                  "from": "resolve",
+                  "to": "recipe32",
+                  "label": "DSV3.2"
+                },
+                {
+                  "from": "recipe4",
+                  "to": "open",
+                  "label": "保留 header 且 true"
+                },
+                {
+                  "from": "recipe4",
+                  "to": "closed",
+                  "label": "替换 header 或 false"
+                },
+                {
+                  "from": "recipe32",
+                  "to": "open",
+                  "label": "true"
+                },
+                {
+                  "from": "recipe32",
+                  "to": "closed",
+                  "label": "false"
+                },
+                {
+                  "from": "negative",
+                  "to": "test",
+                  "label": "类型反例"
+                },
+                {
+                  "from": "closed",
+                  "to": "test",
+                  "label": "验收"
+                },
+                {
+                  "from": "open",
+                  "to": "test",
+                  "label": "验收"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4
+              ],
+              "text": "33d14cf 的固定 diff 在 serving_chat.py 5429–5434 将解析结果收敛为 bool；5455–5466 对 DSV4/4.1 再检查 task，DSV32 则复用 bool 决议。实际代码先处理未配置 reasoning parser 等路径；不能从这几个分支推导所有模型、模板均使用相同 gating。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "text": "native Messages 和 Responses 的 recipe prompt 路径据 #58819 作者说明也会跟随默认 thinking，#62439 用 f6e4f16c06 的三个入口/两种默认值做 header+flag 核对；它不证明 native Responses 的独立 helper 或每个序列化分支都已正确。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定代码变更与各自测试覆盖",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "从历史报告、合并记录、固定 diff 到开放提案。",
+              "columns": [
+                "证据",
+                "状态及日期",
+                "能证明",
+                "不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#62325 / f85f186",
+                    "2026-12-28 issue 报告",
+                    "报告者给出旧条件、错位及下游环境",
+                    "不是本站硬件复现；issue 内旧 PR 状态不再可靠"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#58819 / 659aeee",
+                    "2026-12-28 merged main",
+                    "固定 diff 中 DSV4/4.1 共享决策",
+                    "不等于 tag、生产镜像或所有 endpoint 成功"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62342 / 33d14cf",
+                    "2026-12-28 merged main",
+                    "bool(null)、task header 例外和 DSV32 映射",
+                    "不等于线上完整链路覆盖"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62439 / f6e4f16c06",
+                    "文档 PR 核对时 open",
+                    "作者 3 endpoint × 2 env 的 prompt/flag 验证",
+                    "文档尚未合并，非 API 测试"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62394 / 93ba7f7",
+                    "native Responses helper 提案，核对时 open",
+                    "另一路 thinking helper 的 default 处理仍有提案",
+                    "不能推断 #58819 修了整个 Responses"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "#59637",
+                    "核对时 open",
+                    "与已关闭 thinking 相关的不同问题仍有提案",
+                    "不能与 #62325 当成同一问题全部解决"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.0.1",
+                    "2026-12-22 正式 tag",
+                    "发布早于这两个 12-28 main 合并事件",
+                    "不排除特定镜像 backport；入口需 pin"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "text": "PR #58819 作者写明 tokenizer regression 对比 prompt header 不变、require_reasoning False→True。#62342 作者称 3 个回归在 CPU 上 pre-fix red / post-fix green（null、title/action、DSV32），固定 diff 可读出相应测试断言。PR 评论还显示 CPU job 及 GB300 TP2/EP2 GSM8K model-family rerun 成功；后者是模型族 smoke，不是 structured output 最终字段的端到端复现；合并时 #58819 显示 72/78 checks，#62342 显示 152/153 checks，不能写成全部 CI 都通过。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "边界：Grammar、parser、协议与质量评测应分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "修复不能简单理解为统一加一个 true：null 应成为 bool，快指令可能已经没有 thinking header，DSV32 的编码路径也不完全等同 DSV4。对普通默认开启的请求，强制 false 会绕过思考；对 title 等替换 header 的任务，强制 true 则可能让约束等待永远不会生成的关闭 marker。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "即使服务器确认 JSON 内容正确，网关仍可能因为协议转换、SSE 分块、客户端只接受 final-field 等原因造成语义交付失败。一条原样经过真实部署路由的检查比直接请求 worker 得到 200 更能说明服务接口的实际可用性。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这会把应区分的思考信息和最终答复混在一起，对客户合同和隐私边界不安全，还可能掩盖错误的状态机。应修正 gating 或协议适配并保留字段语义。",
+              "title": "不推荐“content 为空就拿 reasoning 当正文”"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不要为这一个 bug 再造广泛工具调用、重复率、模型能力评测平台。如果已有准出套件实际覆盖相同路由、默认缺省及最终字段，就复用其结果；只有证据缺口时补一个 matched fixture 给既有 reviewer。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产验证建议：最小对照，不增加重复平台",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "第一步把“问题左移”说具体：下次变更镜像、reasoning parser、chat template 或 API 映射时，先确认已存在基于真实 gateway + deployed default 的 JSON 测试。若覆盖已经足够，不再建设冗余检查。若缺少这一格，从现有确定性样本挑一个无敏感数据的 JSON 对象，确保 model/version/route/schema 不变。"
+            },
+            {
+              "type": "table",
+              "caption": "单一测试样本的一对 matched cells (示例，非生产配置)。",
+              "columns": [
+                "条件",
+                "触发组",
+                "对照组"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "镜像与模型",
+                    "同固定 revision / 相同 tokenizer 与 parser",
+                    "相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "默认值",
+                    "记录实际生效 SGLANG_DEFAULT_THINKING",
+                    "相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "API 路由、schema、采样",
+                    "真实调用入口；相同 sample",
+                    "相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "唯一变化",
+                    "不携带 thinking kwarg",
+                    "显式 thinking=true（若该路由已支持）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "结果",
+                    "客户端最终答复字段、JSON、schema、确定性值、正常 finish",
+                    "同一标准；两个结果与 server flags 配对"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不要把合成例子当模型能力分数，先按 client contract 检查；如果某入口不支持该结构化输出、默认 thinking 实际关闭或路由不适用，就标 NA，不把“不适用”算通过。只保留必要元数据、请求 ID 与脱敏状态；不用采集私有思考内容。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果漏掉真实接口的边界问题，由发布/运维把这个精确反例移交已有验收团队；是否由谁新写一个测试，取决于团队分工与当前套件，而不是上线后另建一层“评测系统”。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "离线复现实验：14 个客户端 contract 样本",
+          "blocks": [
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "以下纯 Python 单文件于本地运行，14 个合成响应均得到预期 verdict。只检查一个非流式 Chat Completions 的严格两字段样本，不实现整个 JSON Schema、SSE 或 native Responses；不验证 SGLang 修复的真实出参。",
+              "title": "实际 CPU 验证范围"
+            },
+            {
+              "type": "code",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "\"\"\"Offline teaching contract for one synthetic, non-streaming JSON response.\nNot SGLang, not a general schema validator, no network or GPU.\"\"\"\nimport json\n\ndef no_duplicates(pairs):\n    obj = {}\n    for k, v in pairs:\n        if k in obj:\n            raise ValueError(\"duplicate key\")\n        obj[k] = v\n    return obj\n\ndef reject_constant(value):\n    raise ValueError(\"non-JSON constant: \" + value)\n\ndef verdict(http_status, body):\n    if http_status is None or body is None:\n        return \"UNKNOWN_CAPTURE\"\n    if http_status != 200:\n        return \"FAIL_HTTP\"\n    try:\n        choice, = body[\"choices\"]\n        msg = choice[\"message\"]\n        final = msg.get(\"content\")\n    except (KeyError, TypeError, ValueError, AttributeError):\n        return \"FAIL_ENVELOPE\"\n    if choice.get(\"finish_reason\") != \"stop\":\n        return \"FAIL_TERMINAL\"\n    # Never substitute reasoning_content for the final answer.\n    if not isinstance(final, str) or not final.strip():\n        return \"FAIL_FINAL\"\n    try:\n        obj = json.loads(final, object_pairs_hook=no_duplicates,\n                         parse_constant=reject_constant)\n    except ValueError:\n        return \"FAIL_JSON\"\n    # Strict schema for this one sample: exact keys + types.\n    if (not isinstance(obj, dict) or set(obj) != {\"name\",\"active\"}\n        or type(obj[\"name\"]) is not str or type(obj[\"active\"]) is not bool):\n        return \"FAIL_SCHEMA\"\n    if obj != {\"name\":\"Alice\",\"active\":True}:\n        return \"FAIL_VALUE\"\n    return \"PASS\"\n\ndef body(final, reasoning=\"\", finish=\"stop\"):\n    return {\"choices\":[{\"message\":{\"content\":final,\n                                   \"reasoning_content\":reasoning},\n                        \"finish_reason\":finish}]}\n\nif __name__==\"__main__\":\n    good='{\"name\":\"Alice\",\"active\":true}'\n    cases = [\n        (\"correct-final\", 200, body(good, \"irrelevant reasoning\"), \"PASS\"),\n        (\"only-reasoning\", 200, body(\"\", good), \"FAIL_FINAL\"),\n        (\"null-content\", 200, body(None, good), \"FAIL_FINAL\"),\n        (\"wrong-type\", 200, body('{\"name\":\"Alice\",\"active\":\"true\"}'), \"FAIL_SCHEMA\"),\n        (\"numeric-boolean\", 200, body('{\"name\":\"Alice\",\"active\":1}'), \"FAIL_SCHEMA\"),\n        (\"wrong-value\", 200, body('{\"name\":\"Bob\",\"active\":true}'), \"FAIL_VALUE\"),\n        (\"extra-key\", 200, body('{\"name\":\"Alice\",\"active\":true,\"debug\":2}'), \"FAIL_SCHEMA\"),\n        (\"duplicate-key\", 200, body('{\"name\":\"Alice\",\"name\":\"Bob\",\"active\":true}'), \"FAIL_JSON\"),\n        (\"malformed-json\", 200, body('{\"name\":\"Alice\"'), \"FAIL_JSON\"),\n        (\"truncated-terminal\", 200, body(good, finish=\"length\"), \"FAIL_TERMINAL\"),\n        (\"missing-terminal\", 200, body(good, finish=None), \"FAIL_TERMINAL\"),\n        (\"http-error\", 503, body(good), \"FAIL_HTTP\"),\n        (\"missing-choice\", 200, {\"choices\":[]}, \"FAIL_ENVELOPE\"),\n        (\"not-captured\", None, None, \"UNKNOWN_CAPTURE\"),\n    ]\n    for label,status,response,expected in cases:\n        observed=verdict(status,response)\n        assert observed==expected,(label, observed, expected)\n        print(f\"{label:20} {observed}\")\n    print(f\"{len(cases)} synthetic cases passed; no model or production service used\")",
+              "language": "python"
+            },
+            {
+              "type": "table",
+              "caption": "合成样本的真实执行结果（CPU，不访问网络）。",
+              "columns": [
+                "样本",
+                "合同结果",
+                "为何"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "correct-final",
+                    "PASS",
+                    "同 final 对象 + stop + schema/值正确；reasoning 字段不参与验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "only-reasoning / null-content",
+                    "FAIL_FINAL ×2",
+                    "模式符合报告者症状；正确 JSON 只在 reasoning 不算最终回答"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "wrong-type / numeric-boolean / extra-key",
+                    "FAIL_SCHEMA ×3",
+                    "严格 schema：字段类型和集合不正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "wrong-value",
+                    "FAIL_VALUE",
+                    "schema 通过不表示任务正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "duplicate-key / malformed-json",
+                    "FAIL_JSON ×2",
+                    "严格教学 JSON 边界拒绝重复键及破损文法"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "truncated-terminal / missing-terminal",
+                    "FAIL_TERMINAL ×2",
+                    "对本样本要求 stop；length、无终态不算正常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "http-error / missing-choice",
+                    "FAIL_HTTP / FAIL_ENVELOPE",
+                    "传输与响应 envelope 错误分别判断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "not-captured",
+                    "UNKNOWN_CAPTURE",
+                    "证据不存在，不能宣称通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "复现上游机制仍需真正执行固定版本的 tokenizer regression、请求发送与 client response 检查。对于流式 API，按同一个 request/attempt 重新拼接约定的 final deltas，再验证正常终态；最后一个 SSE chunk 没有内容并不自动意味着错误，也不能只看 DONE。不要借用这份非流式 fixture 证明 native streaming 已正确。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：拿得到用户可用的结果才算成功",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小验证回执，优先并入现有 suite 的真实入口。",
+              "columns": [
+                "验收字段",
+                "通过标准",
+                "阻断或记录"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "适用性与证据",
+                    "真实 route、pinned revision、模型、template/parser 和默认条件确认",
+                    "未确认则 unknown / 不适用则 NA"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "transport + normal finish",
+                    "该样本 HTTP 200、正常 stop；流式按各 endpoint 契约",
+                    "状态错误、截断、缺 terminal"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "final field",
+                    "从客户端正式最终答复字段取得非空内容",
+                    "reasoning-only 或空 final，不可 fallback"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "JSON/Schema",
+                    "合法 JSON、按本样本的字段类型/必需集合检查",
+                    "格式、类型或对象结构错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "关键语义值",
+                    "预期 name 与 boolean 等确定性输出同样匹配",
+                    "语义值不同，不因 schema 通过而放行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同行 reviewer / next action",
+                    "复用或新增的现有 suite 证据；同 route/镜像的判定对应 release decision",
+                    "不可把抽象单测通过或 merged 当成整条接口通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若 matched 对照和触发组都失败，先定位是否模型正常生成、schema 支持或入口配置本身出问题，不可把结果直接归因 thinking bug。若明确只有缺省组失败，再结合 prompt/flag 和已知源码特征决定是否复测补丁。若双方通过，注明条件，不把它变成整个模型服务的 SLA 保证。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待核实：实际构建与端到端协议仍是最后一道证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "没有独立运行 659aeee 与 33d14cf 的 SGLang 构建，未验证真实 DeepSeek-V4.1-Flash-1214 在 H20、910 或任何具体网关下的 E2E 输出；上游 B300 作者报告与本站 CPU fixture 是两种完全不同证据。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "native Responses 的 #62394、已关闭 thinking 的 #59637、文档 #62439 均是待核实路径；不得根据一个 PR 合并或 cookbook 描述推断所有接口已修。后续正式 release 是否包含两个合并提交亦需按实际 artifact 核验。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "现有服务没有这个触发条件、准出团队已经有该合同测试，或接口不适用时，无需主动创建生产变更、监控系统或额外大规模评测。留一条可复用的精准反例即可。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-ascend-plugin-contract-upgrade",
     "kind": "analysis",
     "title": "vLLM Ascend 原生插件演进：为何 API 可用不等于升级兼容",
@@ -644,6 +1637,10 @@
       {
         "title": "负载侧：用 H20-3e/910C AgentX 对照识别路由收益边界",
         "path": "/radar/vllm-router-agent-program-scheduling/"
+      },
+      {
+        "title": "端到端反例：插件/镜像可用不能替代默认路由的 final schema 检查",
+        "path": "/radar/sglang-deepseek-default-thinking-json-contract/"
       }
     ],
     "report": {
@@ -1258,6 +2255,10 @@
       {
         "title": "vLLM Ascend 插件接口与版本治理",
         "path": "/radar/vllm-ascend-plugin-contract-upgrade/"
+      },
+      {
+        "title": "工具接口反例：客户端必须收到正确最终结构化答复",
+        "path": "/radar/sglang-deepseek-default-thinking-json-contract/"
       }
     ],
     "report": {
@@ -20014,7 +21015,12 @@
       "入口是否保留调用方未传输出上限的语义？",
       "同一个长度错误在直连与经过网关时如何呈现和归类？"
     ],
-    "related": [],
+    "related": [
+      {
+        "title": "上线门禁：固定默认 Thinking 和 Grammar 的实际接口条件",
+        "path": "/radar/sglang-deepseek-default-thinking-json-contract/"
+      }
+    ],
     "report": {
       "version": 1,
       "scope": "核对 2026-11-28 合入的主线 29e67c3、v0.5.23 发行记录、指定 AMD CI 评论和后续 Rust 冒烟修订。独立运行 Python AST 提取的 CPU 长度校验；未启动引擎，不代表 Rust、HTTP、网关或生产硬件实测。",
@@ -27647,6 +28653,10 @@
       {
         "title": "新架构对照：从请求路由到 Program 容量与工具间隔",
         "path": "/radar/vllm-router-agent-program-scheduling/"
+      },
+      {
+        "title": "协议边界：默认值转发与最终字段契约的端到端检查",
+        "path": "/radar/sglang-deepseek-default-thinking-json-contract/"
       }
     ],
     "report": {
@@ -30361,6 +31371,10 @@
       {
         "title": "跨引擎对照：排空已占 KV 的等待请求",
         "path": "/radar/vllm-pause-async-kv-drain/"
+      },
+      {
+        "title": "反例：HTTP 200 且 stop 仍可能没有最终结构化答复",
+        "path": "/radar/sglang-deepseek-default-thinking-json-contract/"
       }
     ],
     "report": {

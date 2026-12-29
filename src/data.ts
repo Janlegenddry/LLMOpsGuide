@@ -66,6 +66,7 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  { title: "推理排障路线：从现象到证据", description: "围绕 TTFT 首字变慢、P/D 交接阻塞、KV 命中异常、推理 RSI 晋级，沿证据、公开案例、机制实验和自测走完一次判断。", href: "/field-guide/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","可观测性","PD 分离","KV Cache","推理 RSI"], keywords: ["TTFT","首字慢","故障排查","KV 身份","SLO","推理稳定性","研读路线"] },
   { title: "KV 已经传完，为什么 Decode 还没接管？", description: "回放 P/D 交接，同一请求的四组 KV、控制信息、等待区间和模拟 Trace；可编辑反例。", href: "/handbooks/pd-handoff/", section: "推理服务", status: "已发布", updated: "2026-12-25", topics: ["推理服务", "PD 分离", "KV Cache", "可观测性"], keywords: ["交互手册", "Trace", "接管", "TTFT"] },
   {
     title: "加速卡与 R-Fork：硬件 3D 实验室",
