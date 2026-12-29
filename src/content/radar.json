@@ -4732,6 +4732,765 @@
   },
   {
     "schemaVersion": 1,
+    "id": "vllm-ascend-dsa-idle-dp-padded-slot-contract",
+    "kind": "analysis",
+    "title": "昇腾 DeepSeek-V4.1：空闲 DP Rank 为什么反而让 PIECEWISE 图崩溃？",
+    "summary": "12月29日公开#29344/#29346：逻辑1 token与512图承载不等价，旧DSA builder出现shape错误、SWA单slot广播及packed load边界风险。独立已合并#28849的8×910B3记录证实mixed active/idle阻塞；固定CPU函数负控与新候选的真实NPU待验分开。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "原始 #29344：idle DP dummy slot mapping 报错、最小CPU复现",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/29344",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Open #29346：Eager/Packed metadata 候选修复",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29346",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "已合并 #28849：真实8×910B3 Engram验证受 idle-DP 另一故障阻塞",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28849",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定合并3f890258a：独立Engram A/B/A与限制",
+        "url": "https://github.com/vllm-project/vllm-ascend/commit/3f890258a62f558a234ab4d8b8c9bd4c1223eb41",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定旧版 prepare_attn：logical 与 padded token 数",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/3f890258a62f558a234ab4d8b8c9bd4c1223eb41/vllm_ascend/worker/v2/model_states/default.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定旧版 _batch_swa_slots / _build_cache_slots",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/3f890258a62f558a234ab4d8b8c9bd4c1223eb41/vllm_ascend/attention/dsa_v41.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定旧版 packed Triton load / valid mask",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/3f890258a62f558a234ab4d8b8c9bd4c1223eb41/vllm_ascend/ops/triton/packed_cache_slot_mapping.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选9cddaf8 固定 Eager/SWA slots",
+        "url": "https://github.com/zabr1314/vllm-ascend/blob/9cddaf8f5538ae2ffc5d34d99494f656655c0906/vllm_ascend/attention/dsa_v41.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "候选9cddaf8 固定 packed load / clamp / grouping",
+        "url": "https://github.com/zabr1314/vllm-ascend/blob/9cddaf8f5538ae2ffc5d34d99494f656655c0906/vllm_ascend/ops/triton/packed_cache_slot_mapping.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend 项目 / PR作者",
+          "status": "attributed",
+          "note": "直接阅读原始作者公开报告或固定公开文件；不代表本站NPU实测。"
+        },
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "已合并#28849作者在独立A2实机mixed active/idle遇到DSA shape失败；不等于候选#29346已修。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定旧/新源码与独立NumPy shim验证短slice shape、广播和PAD尾及packed长度边界；满长脏producer不由eager候选修复。",
+        "sourceIndices": [
+          5,
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选Open、完整UT与真实NPU/Triton执行、正式tag和生产效果待验证。",
+        "sourceIndices": []
+      }
+    ],
+    "questions": [
+      "是否有针对mixed active/idle的独立图重放验收？",
+      "实际逻辑token、padded carrier、slot slice和实际输出分母是否区分？",
+      "候选已修短slice是否掩盖其他producer无效尾风险？"
+    ],
+    "related": [
+      {
+        "title": "昇腾稳定性路线图：版本/状态/容量合同",
+        "path": "/radar/vllm-ascend-q1-2027-roadmap-serving-contracts/"
+      },
+      {
+        "title": "共享KV：静默错误与观测边界",
+        "path": "/radar/sglang-kv-canary-observation-boundaries/"
+      },
+      {
+        "title": "真实设备长上下文准入",
+        "path": "/radar/qwen4-ascend-long-context-admission/"
+      },
+      {
+        "title": "故障域：共置MC2通信",
+        "path": "/radar/vllm-ascend-minimax-mc2-colocation-roce-admission/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "2026-12-29 固定原始issue/PR与源码；独立NumPy CPU AST fixture，未运行GPU/NPU/Triton或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：空闲DP rank 也不能跳过图执行的形状合同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                6
+              ],
+              "text": "DeepSeek-V4.1 在 vLLM-Ascend ModelRunner V2 的 PIECEWISE 图路径中，某一 DP rank 没有实际请求，仍可能以 dummy batch 参加共同执行。原始报告 #29344 指出，逻辑输入1 token、图承载512 token时，实际 slot_mapping 只有1项，旧构造器却以512项做位运算或拷贝。C2长KV分支报形状错，SWA分支可能将单个有效slot复制到全部padding行。固定源码证据是形状/索引错误，不等于每次真实运行必然破坏KV。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "另一已合并 PR #28849 的独立现场报告明确 8×910B3 的 mixed active+idle runtime dummy 在 _build_cache_slots 先于 Engram replay 就失败；这是实际验收阻塞点。#29346 仅开放候选，当前作者和本站均未验证修改后的真实设备端到端，不声称已修复上线。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：逻辑 token、图承载长度、物理 slot 是三种数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "DP 在此并不是 TP 切分；多个可独立承载请求的 DP rank 可能需要协调模型内操作和图执行，空闲 rank 用 dummy carrier 配合活跃 rank。图为固定形状或分段重放而 padding，不代表512个真实输入，也不代表512个有效缓存地址。旧 prepare_attn 在 FULL、PCP上下文或 PIECEWISE dummy 时取 num_tokens_after_padding，否则取 num_tokens；num_actual_tokens 始终为 input_batch.num_tokens。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "text": "DSA V4.1 元数据把原始槽地址变换为 (block,offset) 并保存 flat_slot。SWA使用原token坐标；long KV / index K compressed ratio2只在完成压缩组、有效位置上产生写地址；compressor state 使用 ring ownership 元数据、另一路。PAD=-1表示本行不产生缓存写入，0可以是有效地址，不可替换。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：先确定读入长度，再构造固定输出长度",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "一个活跃rank与一个空闲rank进入图",
+              "caption": "示意而非抓取时序。真实报告描述形状1/512；如果只测两个rank都满载，就可能绕过这个分支。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "active",
+                  "label": "活跃DP",
+                  "detail": "用户请求；正常token",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "idle",
+                  "label": "空闲DP",
+                  "detail": "dummy，逻辑1",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "graph",
+                  "label": "共同PIECEWISE",
+                  "detail": "padded carrier=512",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "slot",
+                  "label": "实际slot_mapping",
+                  "detail": "只有1项",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "bad",
+                  "label": "旧构造器",
+                  "detail": "按512做掩码/拷贝",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "候选构造器",
+                  "detail": "按真实slice计算，PAD尾",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "out",
+                  "label": "输出[512,2]+[512]",
+                  "detail": "地址稳定，尾部明确-1",
+                  "column": 2,
+                  "row": 3,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "active",
+                  "to": "graph",
+                  "label": "参与运行"
+                },
+                {
+                  "from": "idle",
+                  "to": "graph",
+                  "label": "dummy"
+                },
+                {
+                  "from": "graph",
+                  "to": "slot",
+                  "label": "保留真实地址"
+                },
+                {
+                  "from": "slot",
+                  "to": "bad",
+                  "label": "错误形状假设"
+                },
+                {
+                  "from": "slot",
+                  "to": "new",
+                  "label": "actual长度"
+                },
+                {
+                  "from": "new",
+                  "to": "out",
+                  "label": "补PAD"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "text": "旧代码切片 [:num_input_tokens] 不扩展长度，因此 slot_mapping=[130] 仍是1项；C2 valid 与 arange(512) 的原地 AND 不能将目标1行广播成512行，旧报错。SWA ratio1直接 copy_ 到512行，长度1可以广播，得到每行flat=130（静默危险）；长度3则不能广播，报错。候选将 active_tokens=实际slice长度，明确写[:active_tokens] 并将剩余全部填-1；C2还对短positions的尾段标false。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "text": "范围：Eager uncompressed / SWA 在输入本身已经是完整512行时仍依赖上游 producer 把无效行标PAD。候选只补短slice的缺失尾，不会修复一个已满长但错误填了有效slot的上游producer；必须单独检查全长脏尾。保留 persistent replay buffer views，不应临时换一份未绑定图的输出缓冲。"
+            },
+            {
+              "type": "diagram",
+              "title": "packed路径：掩码必须先于load，而非只在store前排除",
+              "caption": "原创示意；旧packed真实设备OOB尚未执行验证。load越界风险与nonpacked CPU shape故障不同。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "tokens",
+                  "label": "512行 carrier",
+                  "detail": "0..511，真实slots=1",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "oldload",
+                  "label": "旧 load mask",
+                  "detail": "所有512行读slot/pos",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "oldcheck",
+                  "label": "旧 valid mask",
+                  "detail": "随后仅第0行有效",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bounded",
+                  "label": "候选 bound",
+                  "detail": "min(actual,slotLen,posLen(C2))",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "newload",
+                  "label": "新 in_bounds",
+                  "detail": "仅合法slot/pos行读",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "publish",
+                  "label": "固定512行输出",
+                  "detail": "无效行flat/coords为-1",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "tokens",
+                  "to": "oldload",
+                  "label": "旧mask"
+                },
+                {
+                  "from": "oldload",
+                  "to": "oldcheck",
+                  "label": "之后才裁有效"
+                },
+                {
+                  "from": "oldcheck",
+                  "to": "publish",
+                  "label": "仍存在越界风险"
+                },
+                {
+                  "from": "tokens",
+                  "to": "bounded",
+                  "label": "真实长度"
+                },
+                {
+                  "from": "bounded",
+                  "to": "newload",
+                  "label": "先限制load"
+                },
+                {
+                  "from": "newload",
+                  "to": "publish",
+                  "label": "合法行/填PAD"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                6,
+                8
+              ],
+              "text": "Packed Triton旧 _build_packed_cache_slot_mapping_kernel 先以 tokens<num_tokens 加载slots，随后才算 valid_end=min(request_end,num_actual_tokens)，C2 positions也用旧mask。最后输出-1不能补救之前非法load。候选先计算有效范围再做load，并将 actual_tokens 限制在实际tensor长度内；C2额外夹紧positions长度。batch_key使用 effective_actual_tokens，flush 批量kernel参数也用该值，以免不同真实长度的group错误共用一个边界。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：真实设备阻塞、作者CPU复现、本站CPU反例必须分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原始来源与验证范围",
+              "columns": [
+                "证据",
+                "实际结论",
+                "不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#28849作者，A2 8×910B3，nightly-main Ascend c3b219ee0、vLLM0.35，局部Engram补丁",
+                    "DP2/TP4/EP8 host shared Engram并发A/B/A正确；PP2 TP4 DP1 smoke正确；mixed active+idle进入DSA slot builder失败（512 vs1）",
+                    "不能说明混合active/idle成功或实际跨DP集体通信通过；HBM Engram每rank51.29GiB后再需11.45GiB、只余约9.2GiB而OOM"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "#29344作者 origin/main 3f890258a CPU",
+                    "长KV r2 len1→512报shape；SWA r1 slot130→512静默广播；len3报shape；batch SWA (2,1)得到(2,1,2)",
+                    "CPU复现不等于每种真实NPU产生KV覆盖；packed OOB为源码风险"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#29346作者 9cddaf8 Open",
+                    "AST旧/新方法负控，新增len0/1/3/512、短positions、batch buffer和effective_actual_tokens测试",
+                    "作者无torch_npu/vllm；完整UT及NPU待CI；无吞吐实测"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "本站独立NumPy shim（fixture.py）",
+                    "实际旧/新Python AST函数，compressed_slot_mapping、slot builder/SWA/bounds；9个PASS组",
+                    "shim不是torch设备语义或Triton执行，不是线上环境、真实缓存内存或端到端输出验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "12/29 #28849已合并3f890258a，解决另一问题：breakable PIECEWISE 复用消费者图之前没有刷新uncapturable Engram lookup，导致旧buffer内容。作者A1/B1/A2对照及80个测试支持该局部机制；但合并记录明写闲置rank路径被DSA shape阻塞。不能把前者已合并写成#29346 已发布，亦不能把所有A/B/A结果归给后者。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：修正确认图形状，不是把padding撤掉或删除掩码",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                7
+              ],
+              "text": "固定512载体用于图重放，不能为了避免报错而随意改成1行，可能破坏图参数、其他rank同步或已捕获地址。Eager复制时 tail.fill_(-1)只发生真实slice短于图长度；作者声称正常满长hot path不增加 tail 操作，未发布NPU性能对照。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                6,
+                8
+              ],
+              "text": "Packed分支改前置load mask而非只修输出；group key加入有效长度可能改变批处理聚合，需比较真实batch数、kernel次数、图重放地址及延迟。SWA full-width时如果producer将旧slot误标有效，候选仍可能接收；本站负控保留此情况。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产诊断：为 idle rank 单独做准出后的容量和错误域检查",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "保留 exact image digest、Ascend/core版本、设备型号/驱动、DP/TP/EP、实际ACL graph模式、是否dummy；每rank实际token/图padding/token mapping长度、输出形状及tail PAD计数。若某rank退出，不能只看网关HTTP；核对同一请求rank错误、engine core退出/剩余rank进度、在途状态和恢复。不得通过取消dummy或强制全并行来掩盖源问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果模型有真实host Engram或跨DP collective，再单独比较 lookup刷新、A/B/A正确性与故障传播；如果没通过 idle DP，首先退回诊断。A2记录与 A5 packed kernel是不同路径，必须按设备实际选择的backend验收。H20 GPU没有此Ascend实现，不可直接照搬配方。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：固定实际Python方法+NumPy兼容shim，三个负控不可省",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7,
+                8
+              ],
+              "text": "CPU fixture.py 从旧3f890258a与候选9cddaf8源提取 compressed_slot_mapping、DecodeReplayPrefixViews、_build_cache_slots、_batch_swa_slots 和 _bounded_actual_tokens，以NumPy模拟本地tensor/shape广播与视图。不导入torch/vllm，不执行设备kernel。9组PASS如下。"
+            },
+            {
+              "type": "table",
+              "caption": "实际函数执行和算术教学结果",
+              "columns": [
+                "输入",
+                "旧路径",
+                "候选路径"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "C2 [-1], positions512, carrier512",
+                    "in-place shape失败",
+                    "512个PAD"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWA [130], carrier512",
+                    "512项130",
+                    "首flat=130、坐标(2,2)，511尾PAD（page64）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWA [130,131,132]",
+                    "长度3不能广播",
+                    "正确3项+509 PAD"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "C2 [131,133,135] 但positions仅[1]；另输入slot空",
+                    "旧同样shape风险",
+                    "首flat65，后续及空输入PAD"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWA第2group与尾部；重复调用",
+                    "形状(2,1,2)",
+                    "(2,512,2)，重复调用共享原buffer，尾PAD"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "满长512、合法；满长但实际1且尾130",
+                    "均接收",
+                    "合法控制保持；脏producer尾依然130，限定修复范围"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "packed读取索引算术与bound helper",
+                    "512读中511个超过len1",
+                    "合法1项，其余不读；short positions C2 clamp为1、空slots clamp为0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "packed 511个越界索引是由公开mask公式计算出的访问域，不运行实际 NPU Triton。没有测硬件对未映射地址的行为，也未观测真实KV cross-request破坏。真实torch前后比较由作者给出，本站shim仅说明条件和合同。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：测试两个rank都有活跃任务不够",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议最小隔离验收矩阵，未运行真实服务",
+              "columns": [
+                "验证",
+                "输入与观测",
+                "停止判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "mixed active+idle",
+                    "同模型镜像 DP2 仅一个活跃rank，对照两rank均活跃；真实PIECEWISE dummy graph",
+                    "全部rank不退出，图重放一致、输出完整且符合eager基线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "形状/地址负控",
+                    "slot slice len0/1/3/full；位置短；carrier512；填非PAD sentinels",
+                    "所有无效行均PAD；active head精确；满长脏producer tail应被诊断或隔离"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "packed A5 与非packed A2/A3",
+                    "实际backend、C2/ratio1、多group有效长度与不同地址；测试graph前后padding和group dispatch",
+                    "无越界读写或错误组复用；真实设备工具/轨迹支持；CPU fixture不代替设备"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "故障域与资源回收",
+                    "单rank异常、其它rank状态及请求终态、旧实例重建后一批新流量",
+                    "不能接受假Ready/HTTP成功掩盖断流；错误域与恢复时间明确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回归及性能",
+                    "匹配负载、相同图mode/并行度；正常非dummy与mixed分别测TTFT、TPOT、goodput、尾延迟",
+                    "correctness及SLO门均通过才放量；无样本不通过结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：候选仍Open，上游Engram合并不等于DSA 修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "截至12月29日，#29346仍Open（9cddaf8），作者CPU验证未完成完整UT/NPU；#28849合入main解决Engram lookup，但混合idle rank DSA路径仍曾阻塞。未核实候选进入任何正式版本、生产镜像或真实设备端到端结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "另待核实正常满长输入 producer PAD、实际packed设备load安全、不同DP/TP/PP和恢复协议、性能及端到端正确性。未操作用户环境或生产。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "vllm-ascend-minimax-mc2-colocation-roce-admission",
     "kind": "analysis",
     "title": "MiniMax-M3.1-Flash：两台 910B3 的 MC2 启动失败，为什么 ping 通也不够？",

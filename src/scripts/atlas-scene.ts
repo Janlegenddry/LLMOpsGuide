@@ -31,7 +31,7 @@ export class AtlasScene{
   this.controls=new OrbitControls(this.camera,this.renderer.domElement);this.controls.target.copy(this.targetPoint);this.controls.enablePan=false;this.controls.enableDamping=false;this.controls.minDistance=5;this.controls.maxDistance=20;this.controls.maxPolarAngle=Math.PI*.48;this.controls.enabled=false;
   this.controls.addEventListener('change',()=>{if(this.orbit&&!this.disposed)this.renderer.render(this.scene,this.camera);});
   this.observer=new ResizeObserver(()=>{this.resize();this.draw(this.last,this.orbit);});this.observer.observe(host);
-  this.renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();this.onLost();});
+  this.renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!this.disposed)this.onLost();});
  }
  standard(c:number,metalness=.2,roughness=.45,emissive=0,intensity=0){return new T.MeshStandardMaterial({color:c,metalness,roughness,emissive,emissiveIntensity:intensity});}
  makeMaterials(){const m=this.mats;
