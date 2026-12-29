@@ -15,6 +15,6 @@ export function mountLogitsSampling(root:HTMLElement){
  seek.addEventListener('input',()=>jump(Number(seek.value)));q('[data-play=prev]').addEventListener('click',()=>jump(frame-1));q('[data-play=next]').addEventListener('click',()=>jump(frame+1));
  toggle.addEventListener('click',()=>{playing=!playing;if(playing&&frame===10)frame=0;render();sync()});q('[data-play=restart]').addEventListener('click',()=>{frame=0;playing=!media.matches;render();sync()});
  new IntersectionObserver(([e])=>{visible=e.isIntersecting;sync()},{threshold:.05}).observe(q('[data-board]'));
- document.addEventListener('visibilitychange',sync);window.addEventListener('pagehide',pause);media.addEventListener('change',()=>{if(media.matches){pause();frame=10;render()}});
+ document.addEventListener('visibilitychange',sync);window.addEventListener('pagehide',pause);media.addEventListener('change',()=>{if(media.matches&&playing){pause();frame=10;render()}});
  if(playing)frame=0;render();
 }

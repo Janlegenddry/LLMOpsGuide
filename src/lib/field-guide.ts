@@ -393,6 +393,58 @@ export const fieldPaths: FieldPath[] = [
     boundary:'GLM-5.4公开作者H20个案、Qwen4 Ascend不同NPU配置及教学RDMA路径均非本站真实生产复现。此路线不授权线上改卡数、通信环境变量、重试或阈值；以实际部署证据和既有变更流程为准。',
   },
 
+  {
+    id:'running-kv-reclaim',short:'运行中KV不足',symptom:'服务已Ready，Decode 报回收后仍 OOM；先来的请求反而失败',question:'当前持有 KV 的对象是否已进入调度器的可回收集合，其生命周期是否真的结算？',
+    first:'对齐同一实例、rank、请求世代、终态与实际 KV allocator 水位。分别记录 running_batch、停驻 chunked_req、缓存树的已完成但仍锁定对象、在途复制/ACK 与可驱逐/可分配数量。不要只看总 GPU 显存、HTTP200 或“request finished”日志。',
+    evidence:[
+      {name:'容量账与预算',look:'同一时刻 allocator free / 已分配 / 可逐出 / 被锁住 slot、每请求已持与未来需求、页大小及准入预算；区别当前物理占用与未来投影。'},
+      {name:'两类对象归属',look:'尚未完成的长 prompt 是否停在 chunked_req 且不在 decode retract 范围；已经完成的请求是否有 write-through D2H copy 的锁未 ACK、未变可驱逐。需要不同对象状态与时间证据。'},
+      {name:'业务终态与真正结算',look:'关联同一请求全流帧，识别HTTP/SSE内部错误，直到目标输出完成、请求结束、ACK/锁释放、可驱逐和 allocator可用值逐项验证；等待的延迟代价需独立实测。'},
+    ],
+    branches:[
+      {condition:'后来的未完成 prefill 已占物理 KV，却无法继续且不在 retract 集合',next:'复核连续分块预算与整请求投影是否一致，记录 A/B 入场、park 与首个失败。用可续段及刚好不足的负控检查候选，而非仅增加全局显存或重试。'},
+      {condition:'后来请求已完成，write-through copy/ACK 所持锁仍阻止回收',next:'核对在途备份、锁的实际所有者、ACK与驱逐/分配前后差异。局部阻塞drain并不证明多rank调度安全；等待有界、协同及控制面SLO另行验证。'},
+    ],
+    links:[
+      {stage:'原理',title:'KV容量：逻辑、page与每rank物理账',href:'/labs/kv-capacity/',task:'核对模型架构、KV dtype、SWA及每rank真实剩余预算；不要把理想打包当引擎准入。'},
+      {stage:'公开案例',title:'HiCache：B已结束却持有回收锁，H20的A报错',href:'/radar/sglang-hicache-backup-lock-last-decode-oom/#report-evidence',task:'查看作者真实A6000/H20配对数据，辨别普通EOS负控、已关闭未合并的drain候选、HTTP200末事件500。'},
+      {stage:'动手验证',title:'Chunked Prefill 停驻 KV：池内有B、回收集合无B',href:'/labs/parked-prefill/',task:'比较默认缺503 slots与小chunk不缺槽、续段合法、一slot边界等教学对照。'},
+      {stage:'补充反例',title:'P/D 空 Decode 池却队首阻塞',href:'/radar/sglang-pd-decode-head-of-line-reserve/#report-mechanism',task:'判断空池下队首未入场与已经占池的B导致A中止是不同故障，不将等待和用户500混为同一根因。'},
+    ],
+    quiz:{context:'教学：B已返回正常EOS、仍有write-through备份ACK在途，锁住的KV足以覆盖A缺槽。A流HTTP200，但末事件abort/500，当前allocator仍无余量。没有观察到chunked_req持有B。',question:'哪项判断最有依据？',choices:[
+      {label:'B已结束，说明其KV必然已经可分配；A的500应忽略。',feedback:'完成、备份ACK、锁释放、可驱逐与实际可分配是不同状态，流末错误不能由HTTP200掩盖。'},
+      {label:'应立即套用parked chunk准入候选并认为所有OOM都修复。',feedback:'此处B已完成，而parked chunk是未完成、已占KV且不在retract集合，机制不同。'},
+      {label:'核对ACK/解锁/驱逐后allocator是否真的恢复，再与有界等待和请求完整性门禁对照。',feedback:'正确：已有回收锁线索，不等于回收已完成；还需实际容量与完整输出、控制面和多rank一致性证据。'},
+    ],correct:2},
+    boundary:'本路线来自公开单H20/A6000/H200等作者各自测试和本站局部CPU/教学推演，非同一硬件、非本站生产复测。#59992开放、#60600已关闭未合并；不得直接当作正式版本修复或将某个示例slot数、延迟阈值外推到生产。',
+  },
+
+  {
+    id:'shutdown-host-reclaim',short:'关停Host残留',symptom:'模型升级 / 扩缩后旧进程已退，Host pinned 内存却越来越多',question:'真正的分配所有者、在途传输、设备Reset与资源释放先后是否都已结算？',
+    first:'围绕同一次带流量的受控生命周期，保存启动前、启动后、请求后、关停后等待固定时间的Host和NPU资源账，关联实际 worker/connector owner、各rank调用日志和退出状态。不要把进程退出或Pod删除当作 pinned 内存已归还。',
+    evidence:[
+      {name:'生命周期差额',look:'同条件 start→请求→graceful stop，单轮after-down减before-up，记实际MemAvailable及作者hidden估算、设备/Host allocator各自统计；避免把baseline不同的实验直接减绝对值。'},
+      {name:'释放顺序与异常',look:'分离KV offload、PLE/Engram、Mooncake/AscendStore等不同owner；找in-flight event/sync、ACL unpin/free的返回值、设备reset先后与teardown错误。失败必须保留owner用于核对，日志“清理完成”不证实每个分配已释放。'},
+      {name:'连续稳定性',look:'重复受控轮次并观察pinned/host水位斜率，记录旧流完整输出、优雅退出时限、rank异常及后续实例Ready。单次成功和残留减少不等于不再泄漏。'},
+    ],
+    branches:[
+      {condition:'某个owner未释放或在设备Reset后才释放',next:'核对实际版本、connector依赖和释放回执；先离线对照有/无相关owner、正常/失败路径，再按已有批准流程验收目标镜像，不以局部patch等同全部资源归还。'},
+      {condition:'部分owner已确认释放，但Host总残留仍不下降到可接受水平',next:'继续分解PLE/Engram或其它pinned来源与driver teardown。不要把两个不同拓扑、不同启动基线的实验改善量直接相加或从配置预算推算实际归还。'},
+    ],
+    links:[
+      {stage:'原理',title:'请求终态与资源结算：HiCache写入ACK',href:'/radar/sglang-hicache-backup-lock-last-decode-oom/#report-mechanism',task:'区分请求完成、备份ACK、锁解开、可驱逐和实际自由资源；不将GPU KV问题等同Host pinned泄漏。'},
+      {stage:'公开案例',title:'910B4 P/D关停：63.432→44.556 GiB估算残留',href:'/radar/vllm-ascend-pinned-host-shutdown-accounting/#report-evidence',task:'逐项重算作者不同before基线的单轮残留；区分75 buffers的每rank合计与另一TP8单实例实验。'},
+      {stage:'动手验证',title:'KV归属实验：持有者和身份必须明确',href:'/labs/kv-identity/',task:'用教学身份错配理解“名称相同不代表owned state相同”；这不是实际ACL释放、Host账或NPU性能测试。'},
+      {stage:'补充反例',title:'Ascend NPU故障协调恢复的边界',href:'/radar/vllm-ascend-v035rc1-recovery-boundaries/#report-acceptance',task:'对齐故障检测、请求终态、实例恢复与资源结算门禁，不把进程恢复直接当设备/内存回收完成。'},
+    ],
+    quiz:{context:'公开数据启发的教学：两个受控1P1D轮次的before-up不同，修复前与候选单轮hidden增量分别63.432和44.556 GiB；4个Decode rank日志声称全部75 buffers释放，仍有teardown错误。候选PR尚开放。',question:'当前可下什么结论？',choices:[
+      {label:'每轮残留降低约18.876 GiB，但仍有未结算；核对不同owner、错误及匹配版本多轮结果。',feedback:'正确。残留降低不是清零；先核对实际释放返回与归属，不能把不同拓扑或日志单位拼成完整内存账。'},
+      {label:'设备卡内存和进程已退出，Host残留必然来自系统正常缓存。',feedback:'没有owner与释放证据无法判断；pinned内存与普通page cache、HBM不同。'},
+      {label:'把其它单实例实验19.46 GiB改善相加，就得到本P/D服务的总收益。',feedback:'两组拓扑、基线、候选及负载不同，不能合并成一次实际收益。'},
+    ],correct:0},
+    boundary:'910B4作者报告是固定设备、软件、配置与单轮对照；#26350/#26389 仍开放，原teardown错误及其它泄漏未解决；任何NPU/driver释放时机、生产关停顺序和容器操作需按现有授权流程验收。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

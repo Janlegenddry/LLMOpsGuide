@@ -59,5 +59,5 @@ export function mountMechanismReplay(root:HTMLElement){
  seek.addEventListener('input',()=>jump(Number(seek.value)/1000*scenes[scene].edges.length));
  root.dataset.ready='true';installPlaybackControls(root);q('[data-replay-live]').removeAttribute('hidden');q('[data-replay-scenes]').removeAttribute('hidden');q('[data-replay-narration]').removeAttribute('hidden');q<HTMLDetailsElement>('[data-replay-static]').open=false;
  if(reduced.matches)position=scenes[scene].edges.length;render();
- const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting;sync();},{threshold:.18});io.observe(q('.animation-viewport'));document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',()=>{if(reduced.matches){playing=false;position=scenes[scene].edges.length;}render();sync();});
+ const io=new IntersectionObserver(([e])=>{visible=e.isIntersecting;sync();},{threshold:.18});io.observe(q('.animation-viewport'));document.addEventListener('visibilitychange',sync);reduced.addEventListener('change',()=>{if(reduced.matches&&playing){playing=false;position=scenes[scene].edges.length;}render();sync();});
 }

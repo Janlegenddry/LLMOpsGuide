@@ -1,3 +1,4 @@
+import {visibleLabClock} from './visible-lab-clock';
 import {defaultRouting,compareRouting,routingFrame,routingBreakdown,routingStage,type RoutingConfig,type PolicyRun} from '../lib/agent-routing-lab';
 const phaseLabels:Record<string,string>={'not-arrived':'未到达','gateway':'网关等待','p-queue':'P 等待','prefill':'P 计算','transfer':'KV 传输','d-queue':'D 等待','decode':'D 首次计算','first-token':'已出首 token / 槽仍占用','released':'完成 / 归还槽'};
 const slotLabels:Record<string,string>={free:'可用',background:'背景运行',reserved:'在途预留',decoding:'首次计算',output:'已出首 token'};
@@ -6,7 +7,7 @@ export function mountAgentRouting(root:HTMLElement){
   const configFields=[...root.querySelectorAll<HTMLSelectElement>('[data-config]')];
   const follow=lookup<HTMLSelectElement>('[data-follow]'),timeline=lookup<HTMLInputElement>('[data-time]'),toggle=lookup<HTMLButtonElement>('[data-player="toggle"]');
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
-  let config={...defaultRouting},sim=compareRouting(config),tick=0,selected='A',timer:number|null=null,hold=0;
+  let config={...defaultRouting},sim=compareRouting(config),tick=0,selected='A',hold=0;
   const text=(scope:Element,selector:string,value:string|number)=>{const n=scope.querySelector<HTMLElement>(selector);if(n&&n.textContent!==String(value))n.textContent=String(value);};
   const chips=(node:HTMLElement,items:{id:string;label:string}[],empty:string)=>{
     const sig=JSON.stringify(items)+'|'+empty;
@@ -55,8 +56,9 @@ export function mountAgentRouting(root:HTMLElement){
     renderBoard(lookup('[data-policy="prefix"]'),sim.prefix);renderBoard(lookup('[data-policy="aware"]'),sim.aware);
     root.querySelectorAll<HTMLElement>('[data-arrivals] [data-request-id]').forEach(el=>el.toggleAttribute('data-selected',el.dataset.requestId===selected));
   }
-  function pause(){if(timer!==null)window.clearInterval(timer);timer=null;toggle.textContent='播放';toggle.setAttribute('aria-pressed','false');}
-  function play(){if(timer!==null)return;hold=0;toggle.textContent='暂停';toggle.setAttribute('aria-pressed','true');timer=window.setInterval(()=>{if(tick>=sim.maxTick){if(++hold<3)return;tick=0;hold=0;}else tick++;render();},480);}
+  function pause(){clock.pause();toggle.textContent='播放';toggle.setAttribute('aria-pressed','false');}
+  const clock=visibleLabClock(root.querySelectorAll('[data-policy]'),()=>{if(tick>=sim.maxTick){if(++hold<3)return;tick=0;hold=0;}else tick++;render();},480,()=>{pause();tick=sim.maxTick;render()},pause);
+  function play(){if(clock.playing)return;hold=0;if(tick>=sim.maxTick){tick=0;render()}toggle.textContent='暂停';toggle.setAttribute('aria-pressed','true');clock.play();}
   function refreshArrivals(){
     follow.replaceChildren();
     const group=lookup('[data-arrivals]');group.replaceChildren();
@@ -80,13 +82,11 @@ export function mountAgentRouting(root:HTMLElement){
   for(const el of root.querySelectorAll<HTMLElement>('fieldset[data-routing-config], [data-player], [data-time], [data-follow], [data-preset]'))el.removeAttribute('disabled');
   for(const field of configFields)field.addEventListener('change',recalc);
   follow.addEventListener('change',()=>{selected=follow.value;render();});
-  toggle.addEventListener('click',()=>timer===null?play():pause());
+  toggle.addEventListener('click',()=>!clock.playing?play():pause());
   for(const [name,step] of [['prev',-1],['next',1]] as const)lookup('[data-player="'+name+'"]').addEventListener('click',()=>{pause();tick=Math.max(0,Math.min(sim.maxTick,tick+step));render();});
   lookup('[data-player="reset"]').addEventListener('click',()=>{pause();tick=0;render();if(!motion.matches)play();});
   lookup('[data-player="first"]').addEventListener('click',()=>{pause();tick=Math.max(sim.prefix.requests.find(r=>r.id===selected)!.first,sim.aware.requests.find(r=>r.id===selected)!.first);render();});
   timeline.addEventListener('input',()=>{pause();tick=Number(timeline.value);render();});
   for(const button of root.querySelectorAll<HTMLButtonElement>('[data-preset]'))button.addEventListener('click',()=>setPreset(button.dataset.preset||''));
-  motion.addEventListener('change',()=>{if(motion.matches)pause();});
-  window.addEventListener('pagehide',pause);
-  refreshArrivals();render();root.dataset.ready='true';if(!motion.matches)play();
+  refreshArrivals();if(motion.matches)tick=sim.maxTick;render();root.dataset.ready='true';if(!motion.matches)play();
 }

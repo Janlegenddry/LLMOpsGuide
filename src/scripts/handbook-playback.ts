@@ -34,7 +34,7 @@ export function playbackClock(root: HTMLElement, viewport: HTMLElement, paint: (
   function toggle() { if (playing) playing = false; else { if (position === 1) position = held = 0; playing = true; } draw(); sync(); }
   const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); }, { threshold: .12 });
   observer.observe(viewport); document.addEventListener('visibilitychange', sync);
-  reduced.addEventListener('change', () => { if (reduced.matches) seek(1); else draw(); });
+  reduced.addEventListener('change', () => { if (reduced.matches && playing) seek(1); else draw(); });
   installPlaybackControls(root); draw();
   return { seek, replay, toggle, draw, get position() { return position; } };
 }
