@@ -31,7 +31,7 @@ const format=(r)=>r.publishedAt?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/
     </div>
     <p class="creator-count" id="creator-count" aria-live="polite">{creatorRecords.length} 条精选 · 按发布时间倒序</p>
     <noscript><p>无脚本模式保留所有精选与原始链接；筛选需要 JavaScript。</p></noscript>
-    {['recent','history'].map(kind=><section class="creator-group" data-creator-group={kind}><div class="creator-group-header"><h3>{kind==='recent'?'近期更新':'历史精选'}</h3><span>{kind==='recent'?'近阶段新收录的发布内容':'往期仍值得学习的内容，非今日发布'}</span></div><div class="creator-card-grid">{creatorRecords.filter(r=>r.kind===kind).map(r=>{const c=creatorById.get(r.creatorId);const gs=(r.guests||[]).map(id=>creatorById.get(id));return <article class="creator-card" data-creator-record id={r.id} data-domain={c.domain} data-author={[c.id,...(r.guests||[])].join(' ')} data-type={r.type} data-platform={r.platform} data-kind={kind} data-search={[r.title,r.summary,r.why,c.name,...gs.map(g=>g.name),domains[c.domain],platforms[r.platform]].join(' ').toLowerCase()}>
+    {['recent','history'].map(kind=><section class="creator-group" data-creator-group={kind}><div class="creator-group-header"><h3>{kind==='recent'?'近期更新':'历史精选'}</h3><span>{kind==='recent'?'近阶段新收录的发布内容':'往期仍值得学习的内容，非今日发布'}</span></div><div class="creator-card-grid">{creatorRecords.filter(r=>r.kind===kind).map(r=>{const c=creatorById.get(r.creatorId);const gs=(r.guests||[]).map(id=>creatorById.get(id));return <article class="creator-card" data-creator-record id={r.id} tabindex="-1" data-domain={c.domain} data-author={[c.id,...(r.guests||[])].join(' ')} data-type={r.type} data-platform={r.platform} data-kind={kind} data-search={[r.title,r.summary,r.why,c.name,...gs.map(g=>g.name),domains[c.domain],platforms[r.platform]].join(' ').toLowerCase()}>
       <div class="creator-card-meta"><span class="creator-tag">{domains[c.domain]}</span><span>{types[r.type]} · {platforms[r.platform]}</span><time datetime={r.publishedAt||r.date}>{format(r)}</time></div>
       <p class="creator-byline">{c.name}{gs.length>0&&<span> · 嘉宾 {gs.map(g=>g.name).join('、')}</span>}</p><h4>{r.title}</h4><p class="creator-summary">{r.summary}</p>
       <div class="creator-reason"><strong>推荐阅读原因</strong><p>{r.why}</p></div>
@@ -48,17 +48,15 @@ const format=(r)=>r.publishedAt?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/
 </div>
 </BaseLayout>
 <script>
+import {mountDigestFilter} from "../../scripts/digest-filter";
 const root=document.querySelector('[data-creators]');
 if(root){
  const query=root.querySelector<HTMLInputElement>('#creator-query')!;
  const filters=Object.fromEntries(['domain','author','type','platform','kind'].map(k=>[k,root.querySelector<HTMLSelectElement>('#creator-'+k)!]));
  const cards=[...root.querySelectorAll<HTMLElement>('[data-creator-record]')];
  const groups=[...root.querySelectorAll<HTMLElement>('[data-creator-group]')];
- const filter=()=>{let n=0;const q=query.value.trim().toLowerCase();for(const card of cards){const ok=(!q||card.dataset.search!.includes(q))&&Object.entries(filters).every(([k,v])=>v.value==='all'||(k==='author'?card.dataset.author!.split(' ').includes(v.value):card.dataset[k]===v.value));card.hidden=!ok;if(ok)n++;}for(const g of groups)g.hidden=![...g.querySelectorAll<HTMLElement>('[data-creator-record]')].some(c=>!c.hidden);root.querySelector('#creator-count')!.textContent=n+' 条精选 · 按发布时间倒序';(root.querySelector('#creator-empty') as HTMLElement).hidden=n!==0;};
- const reset=()=>{query.value='';Object.values(filters).forEach(v=>v.value='all');};
- query.addEventListener('input',filter);Object.values(filters).forEach(v=>v.addEventListener('change',filter));
- root.querySelector('#creator-reset')?.addEventListener('click',()=>{reset();filter();query.focus();});
- root.querySelectorAll<HTMLButtonElement>('[data-filter-author]').forEach(btn=>btn.addEventListener('click',()=>{reset();filters.author.value=btn.dataset.filterAuthor!;filter();root.querySelector('#creator-feed')?.scrollIntoView();filters.author.focus({preventScroll:true});}));
+ const controller=mountDigestFilter({query,selects:filters,cards,groups,recordSelector:'[data-creator-record]',count:root.querySelector<HTMLElement>('#creator-count')!,empty:root.querySelector<HTMLElement>('#creator-empty')!,reset:root.querySelector<HTMLButtonElement>('#creator-reset'),countLabel:n=>n+' 条精选 · 按发布时间倒序'});
+ root.querySelectorAll<HTMLButtonElement>('[data-filter-author]').forEach(btn=>btn.addEventListener('click',()=>{controller.setFilters({author:btn.dataset.filterAuthor!});root.querySelector('#creator-feed')?.scrollIntoView();filters.author.focus({preventScroll:true});}));
  const svg=root.querySelector<SVGSVGElement>('.creators-orbit svg');const motion=window.matchMedia('(prefers-reduced-motion: reduce)');const sync=()=>{if(svg&&typeof svg.pauseAnimations==='function')motion.matches?svg.pauseAnimations():svg.unpauseAnimations()};sync();motion.addEventListener('change',sync);
 }
 </script>

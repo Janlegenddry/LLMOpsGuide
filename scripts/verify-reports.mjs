@@ -59,6 +59,7 @@ for (const record of records) {
     contains(section.title);
     for (const block of section.blocks) {
       for(const i of block.sourceIndices||[])expectedCitationCounts.set(i,(expectedCitationCounts.get(i)||0)+1);
+      if(block.type==='table')for(const row of block.rows)for(const i of row.sourceIndices||[])expectedCitationCounts.set(i,(expectedCitationCounts.get(i)||0)+1);
       if (block.text) {
         contains(block.text);
         for (const part of splitInternalLinks(block.text)) if (part.path) assert.ok(html.includes(`href="/LLMOpsGuide${part.path}"`), `${record.id} missing base-aware internal link`);
