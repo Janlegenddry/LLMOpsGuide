@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { rankSearch } from '../src/lib/library-filter.ts';
-import {matchGlossary} from '../src/lib/glossary-search.ts';
+import {matchGlossary,glossaryComparison} from '../src/lib/glossary-search.ts';
 import {evidenceWanted,matchChapterEvidence,mergeDiscovery} from '../src/lib/chapter-symbol-search.ts';
 
 test('title affinity ranks actual titles before incidental mentions, preserving date order for ties',()=>{
@@ -43,7 +43,7 @@ test('shared search lazy loads once, supports keyboard, safe text, retry, query 
   const requests=[];
   const fetch=url=>new Promise(resolve=>requests.push({url,resolve}));
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
-  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,evidenceWanted,matchChapterEvidence,mergeDiscovery,matchGlossary,fetch,window:{setTimeout:fn=>fn()}});
+  vm.runInNewContext(stripTypeScriptTypes(source),{document,HTMLElement:Element,rankSearch,evidenceWanted,matchChapterEvidence,mergeDiscovery,matchGlossary,glossaryComparison,fetch,window:{setTimeout:fn=>fn()}});
   assert.equal(requests.length,0);
   function key(value,mod=false){const event=new Event('keydown',{cancelable:true});Object.assign(event,{key:value,ctrlKey:mod,metaKey:false});document.dispatchEvent(event);return event;}
   key('k',true);assert.ok(elements['#search-dialog'].open);assert.equal(active,elements['#search-input']);assert.ok('inert' in frame.attributes);

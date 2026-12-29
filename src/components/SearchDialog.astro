@@ -11,14 +11,14 @@ import { withBase } from '../paths';
       </svg>
       <div class="search-dialog__control">
         <label for="search-input" id="search-title">搜索全部知识</label>
-        <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="search-results" aria-expanded="false" aria-describedby="search-count" autocomplete="off" placeholder="例如：RadixCache 或前缀树" />
+        <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="search-results" aria-expanded="false" aria-describedby="search-count" autocomplete="off" placeholder="例如：TTFT/TPOT 或 RadixCache" />
       </div>
       <button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
     <div class="search-dialog__scope" role="group" aria-label="搜索范围"><button type="button" id="search-scope-all" aria-pressed="true">全部知识</button><button type="button" id="search-scope-chapters" aria-pressed="false">白皮书章节</button></div>
     <p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p>
     <div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div>
-    <p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p>
+    <p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可尝试单个术语、源码符号或从知识导航开始。</p>
     <div class="search-dialog__recovery" hidden id="search-recovery"><p>部分检索索引暂不可用；已加载的结果仍可查看。</p><button type="button" id="search-retry">重试</button> <a href={withBase('/library/')}>直接浏览知识导航 ↗</a></div>
     <a class="search-dialog__browse" href={withBase('/glossary/')}>直接浏览推理术语 ↗</a>
     <a class="search-dialog__browse" id="search-browse" href={withBase('/library/')}>在知识导航中浏览馆藏 ↗</a>
@@ -32,7 +32,7 @@ import { withBase } from '../paths';
 
 <script>
   import { rankSearch } from '../lib/library-filter';
-  import {matchGlossary,type GlossaryEntry} from '../lib/glossary-search';
+  import {matchGlossary,glossaryComparison,type GlossaryEntry} from '../lib/glossary-search';
   import { evidenceWanted,matchChapterEvidence,mergeDiscovery,type DiscoveryEntry } from '../lib/chapter-symbol-search';
   import type { ChapterEvidenceRecord } from '../lib/chapter-symbol-index';
   const dialog = document.querySelector<HTMLDialogElement>("#search-dialog");
@@ -74,9 +74,14 @@ import { withBase } from '../paths';
   let filtered: DiscoveryEntry[] = [];
   let lastOpenButton: HTMLElement | null = null;
 
+  // Only known glossary comparisons change catalog matching; source-only
+  // queries retain their precise spelling and chapter-scope semantics.
+  function catalogQuery(query:string){return scope==='all'?glossaryComparison(glossaryData,query)?.query||query:query;}
+
   function render(query = "") {
     if (!results || !count || !empty) return;
-    if (browse) { browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : ''); browse.hidden = scope === 'chapters'; }
+    const effectiveQuery=catalogQuery(query);
+    if (browse) { browse.href = browseBase + (effectiveQuery.trim() ? '?query='+encodeURIComponent(effectiveQuery.trim()) : ''); browse.hidden = scope === 'chapters'; }
     const sameView=query===lastQuery&&scope===lastScope;
     const preserveHref=restoreTarget||(sameView&&selectionTouched?filtered[activeIndex]?.href:null);
     if(!sameView&&!restoreTarget)selectionTouched=false;
@@ -84,17 +89,17 @@ import { withBase } from '../paths';
     const hadOptionFocus=[...document.querySelectorAll<HTMLAnchorElement>('.search-result')].includes(document.activeElement as HTMLAnchorElement);
     const wantsChapters = Boolean(query.trim()) || scope === 'chapters';
     const wantsCatalog = scope === 'all';
-    const wantsSymbols=evidenceWanted(query,scope,chapterData);
+    const wantsSymbols=evidenceWanted(effectiveQuery,scope,chapterData);
     const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed) || (wantsSymbols && symbolFailed);
     const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed) || (wantsSymbols && !symbolData && !symbolFailed);
 
     if(recovery) recovery.hidden = !unavailable;
-    const topMatches = wantsCatalog ? rankSearch(searchData || [],query) : [];
-    const chapterMatches = wantsChapters ? rankSearch(chapterData || [],query) : [];
-    const proof=wantsSymbols&&chapterData&&symbolData?matchChapterEvidence(chapterData,symbolData,query):[];
+    const topMatches = wantsCatalog ? rankSearch(searchData || [],effectiveQuery) : [];
+    const chapterMatches = wantsChapters ? rankSearch(chapterData || [],effectiveQuery) : [];
+    const proof=wantsSymbols&&chapterData&&symbolData?matchChapterEvidence(chapterData,symbolData,effectiveQuery):[];
     const termMatches=wantsCatalog?matchGlossary(glossaryData,query):[];
     const termResults:DiscoveryEntry[]=termMatches.map(t=>({title:t.term,description:t.definition,href:t.href,section:"术语速查 · "+t.category,search:[t.term,...t.aliases].join(" ")}));
-    const ranked=[...termResults,...mergeDiscovery(topMatches,chapterMatches,proof,query)];
+    const ranked=[...termResults,...mergeDiscovery(topMatches,chapterMatches,proof,effectiveQuery)];
     const extra=proof.filter(r=>!chapterMatches.some(c=>c.href===r.href)).length;
 
     // Cap DOM work for broad queries; actual counts remain untruncated.
@@ -174,6 +179,7 @@ import { withBase } from '../paths';
       } finally {
         pending = null;
         render(input?.value);
+        if(chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
       }
     })();
     return pending;
@@ -197,7 +203,7 @@ import { withBase } from '../paths';
       } finally {
         chapterPending = null;
         render(input?.value);
-        if(chapterData&&evidenceWanted(input?.value||'',scope,chapterData)&&!symbolFailed)void loadSymbols();
+        if(chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
       }
     })();
     return chapterPending;
@@ -224,7 +230,7 @@ import { withBase } from '../paths';
   function loadWanted() {
     if(scope === 'all' && !failed) void loadIndex();
     if((scope === 'chapters' || input?.value.trim()) && !chapterFailed) void loadChapters();
-    if(evidenceWanted(input?.value||'',scope,chapterData)&&!symbolFailed)void loadSymbols();
+    if(evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
   }
   function chooseScope(next: 'all' | 'chapters',restoring=false) {
     if(!restoring){restoreTarget=null;selectionTouched=false;}
@@ -280,7 +286,7 @@ import { withBase } from '../paths';
   input?.addEventListener("input", () => { restoreTarget=null;selectionTouched=false;render(input.value); loadWanted(); });
   allScope?.addEventListener("click",()=>chooseScope('all'));
   chapterScope?.addEventListener("click",()=>chooseScope('chapters'));
-  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(input?.value||'',scope,chapterData))void loadSymbols(); });
+  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(catalogQuery(input?.value||''),scope,chapterData))void loadSymbols(); });
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) closeSearch();
   });
