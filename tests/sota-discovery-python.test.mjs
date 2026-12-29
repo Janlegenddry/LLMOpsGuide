@@ -37,6 +37,20 @@ for link in ["<https://other.example/api/models?author=Owner&sort=createdAt&dire
  except ValueError: pass
  else: raise AssertionError("unexpected continuation allowed")
 assert d.collect("Owner","createdAt",2,1,lambda _: (200,[],None))["status"]=="complete-directory"
+# ModelScope results are provider order, with reported total and no inferred release.
+def msrow(name):
+ return {"Path":"Tencent-Hunyuan","Name":name,"CreatedTime":1797948731,"LastUpdatedTime":1798099642}
+def msget(owner,page,limit):
+ rows=[msrow("A"),msrow("B")] if page==1 else [msrow("C")]
+ return 200,{"Code":200,"Success":True,"Data":{"TotalCount":3,"Models":rows}}
+mp=d.collect_ms("Tencent-Hunyuan",2,1,msget);assert mp["status"]=="partial-directory" and mp["reportedTotal"]==3
+mc=d.collect_ms("Tencent-Hunyuan",2,2,msget);assert mc["status"]=="complete-directory" and mc["pages"]==2 and len(mc["observations"])==3 and mc["sort"]=="provider-order"
+assert mc["observations"][0]["lastModified"].endswith("+00:00") and mc["observations"][0]["createdAt"]!=mc["observations"][0]["lastModified"]
+empty=d.collect_ms("Tencent-Hunyuan",2,2,lambda a,p,l:(200,{"Code":200,"Success":True,"Data":{"TotalCount":0,"Models":None}}));assert empty["status"]=="complete-directory" and empty["pages"]==1
+badtotal=d.collect_ms("Tencent-Hunyuan",2,2,lambda a,p,l:(200,{"Code":200,"Data":{"TotalCount":3 if p==1 else 4,"Models":[msrow("A"),msrow("B")]}}));assert badtotal["status"]=="partial-error" and badtotal["pages"]==1
+missing=d.collect_ms("Tencent-Hunyuan",2,1,lambda a,p,l:(200,{"Code":200,"Data":{"TotalCount":128,"Models":None}}));assert missing["status"]=="unavailable"
+dups=d.collect_ms("Tencent-Hunyuan",2,2,lambda a,p,l:(200,{"Code":200,"Data":{"TotalCount":3,"Models":[msrow("A"),msrow("B")] if p==1 else [msrow("B")]}}));assert dups["status"]=="partial-error"
+assert all(x["releaseStatus"]=="unverified-candidate" for x in d.merge([mc]))
 print("discovery checks passed")`;
  const result=spawnSync('python3',['-c',code,script],{encoding:'utf8'});
  assert.equal(result.status,0,result.stderr||result.error?.message);
