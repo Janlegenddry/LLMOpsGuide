@@ -4,10 +4,14 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
  const toolbar=desk.querySelector<HTMLElement>('[data-reading-toolbar]')!,note=desk.querySelector<HTMLElement>('[data-reading-note]')!;
  const savedSearch=desk.querySelector<HTMLInputElement>('[data-saved-search]')!;
  const savedToggle=desk.querySelector<HTMLButtonElement>('[data-saved-toggle]')!,savedPanel=desk.querySelector<HTMLElement>('[data-saved-panel]')!,savedList=desk.querySelector<HTMLOListElement>('[data-saved-list]')!,savedEmpty=desk.querySelector<HTMLElement>('[data-saved-empty]')!,filters=[...desk.querySelectorAll<HTMLButtonElement>('[data-read-filter]')];
- const items=new Map<HTMLElement,ReadingItem>();
+ const template=desk.querySelector<HTMLTemplateElement>('[data-reading-action-template]')!;
+ const items=new Map<HTMLElement,ReadingItem>();const mountedRows=new Set<HTMLElement>();
  for(const row of allRows){
-  const entry={key:row.dataset.key||'',day:row.dataset.itemDay||'',title:row.dataset.itemTitle||'',category:row.dataset.categoryLabel||'',href:row.querySelector('a')?.getAttribute('href')||''};
-  if(validReadingItem(entry,base)){items.set(row,entry);row.querySelector<HTMLElement>('[data-reading-actions]')!.hidden=false}
+  const link=row.querySelector<HTMLAnchorElement>('.daily-row-main a');
+  // One semantic source of truth: the link, date panel and category badge.
+  const title=link?[...link.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent||'').join('').trim():'';
+  const entry={key:row.dataset.key||'',day:row.closest<HTMLElement>('[data-panel]')?.dataset.panel||'',title,category:row.querySelector('.daily-badge')?.textContent?.trim()||'',href:link?.getAttribute('href')||''};
+  if(validReadingItem(entry,base))items.set(row,entry);
  }
  let state:ReadingState=emptyReadingState(),storage:Storage|null=null,filter:'all'|'unread'|'read'=initialFilter;
  let persistent=true;const defaultNote='仅保存在当前浏览器，不上传、不跨设备；打开链接不会自动标为已读。';
@@ -50,18 +54,29 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   // Saving an older day uses the latest known version of that same content.
   const actionItem=kind==='save'?(refreshSaved({version:1,read:[],saved:[{...item,savedAt:''}]},[...items.values()]).saved[0]):item;
   state=kind==='save'?toggleSaved(state,actionItem,new Date().toISOString()):toggleRead(state,item);
+  const containingRow=button.closest<HTMLElement>('[data-update-row]');
   persist();rerender();
   // The selected filter may have removed a row, or the saved panel may have
   // regenerated its DOM. Keep keyboard focus on logical action or filter.
   if(button.dataset.savedAction){
    const replacement=[...savedList.querySelectorAll<HTMLElement>('[data-saved-key]')].find(r=>r.dataset.savedKey===item.key)?.querySelector<HTMLButtonElement>('[data-saved-action="'+kind+'"]');
    (replacement||savedToggle).focus({preventScroll:true});
-  }else if(button.closest<HTMLElement>('[data-update-row]')?.hidden){
+  }else if(containingRow?.hidden){
    const active=filters.find(b=>b.dataset.readFilter===filter);active?.focus({preventScroll:true});
   }
  }
- for(const [row,item] of items)for(const button of row.querySelectorAll<HTMLButtonElement>('[data-read-action]')){
-  const kind=button.dataset.readAction as 'save'|'read';button.addEventListener('click',()=>change(item,kind,button));
+ // Mount at most the current visible rows. Every existing day/record remains
+ // a real HTML link, including no-JS and dates outside the current filter.
+ desk.addEventListener('click',event=>{
+  const button=(event.target as Element|null)?.closest<HTMLButtonElement>('[data-read-action]');
+  if(!button||!desk.contains(button))return;
+  const row=button.closest<HTMLElement>('[data-update-row]'),item=row&&items.get(row);
+  if(item)change(item,button.dataset.readAction as 'save'|'read',button);
+ });
+ function renderRow(row:HTMLElement,item:ReadingItem){
+  if(!matchesRead(state,item,filter))return;
+  if(!row.querySelector('[data-reading-actions]')){row.append(template.content.cloneNode(true));mountedRows.add(row);}
+  for(const button of row.querySelectorAll<HTMLButtonElement>('[data-read-action]'))setButton(button,item,button.dataset.readAction as 'save'|'read');
  }
  for(const button of filters)button.addEventListener('click',()=>{filter=button.dataset.readFilter as typeof filter;rerender();onFilterChange()});
  savedSearch.addEventListener('input',renderSaved);
@@ -76,9 +91,9 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   isFiltered:()=>filter!=='all',
   getFilter:()=>filter,
   render:(categoryRows:HTMLElement[])=>{
-   for(const [row,item] of items){
-    for(const button of row.querySelectorAll<HTMLButtonElement>('[data-read-action]'))setButton(button,item,button.dataset.readAction as 'save'|'read');
-   }
+   const visibleRows=new Set(categoryRows.filter(row=>{const item=items.get(row);return item&&matchesRead(state,item,filter);}));
+   for(const row of mountedRows)if(!visibleRows.has(row)){row.querySelector('[data-reading-actions]')?.remove();mountedRows.delete(row);}
+   for(const row of visibleRows){const item=items.get(row);if(item)renderRow(row,item);}
    for(const button of filters){const choice=button.dataset.readFilter as typeof filter;button.setAttribute('aria-pressed',String(choice===filter));button.querySelector('[data-read-count]')!.textContent=String(categoryRows.filter(row=>{const item=items.get(row);return item?matchesRead(state,item,choice):choice!=='read'}).length);}
    renderSaved();
   }
