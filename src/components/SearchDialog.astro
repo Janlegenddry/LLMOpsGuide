@@ -1,10 +1,8 @@
 ---
-import { library, librarySearch, libraryTypes } from '../library';
-import { knowledgeHref } from '../lib/library-taxonomy';
-const searchEntries = library.map(item => ({ title: item.title, description: item.description, href: knowledgeHref(item.href, import.meta.env.BASE_URL), section: `${libraryTypes[item.type]} / ${item.topics.join(' / ')}`, search: librarySearch(item) }));
+import { withBase } from '../paths';
 ---
 
-<dialog class="search-dialog" id="search-dialog" aria-labelledby="search-title">
+<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} aria-labelledby="search-title">
   <div class="search-dialog__panel">
     <div class="search-dialog__field">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
@@ -20,6 +18,8 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
     <p class="search-dialog__meta" id="search-count" aria-live="polite">输入关键词，或选择最近更新</p>
     <div class="search-dialog__results" id="search-results" role="listbox" aria-label="搜索结果"></div>
     <p class="search-dialog__empty" id="search-empty" hidden>没有找到相关内容。可以换一个关键词，或从知识导航开始。</p>
+    <div class="search-dialog__recovery" hidden id="search-recovery"><p>暂时无法加载检索索引。</p><button type="button" id="search-retry">重试</button> <a href={withBase('/library/')}>直接浏览知识导航 ↗</a></div>
+    <a class="search-dialog__browse" id="search-browse" href={withBase('/library/')}>在知识导航中查看与筛选全部结果 ↗</a>
     <div class="search-dialog__footer" aria-hidden="true">
       <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
       <span><kbd>Enter</kbd> 打开</span>
@@ -28,10 +28,8 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
   </div>
 </dialog>
 
-<script is:inline type="application/json" id="search-data" set:html={JSON.stringify(searchEntries).replaceAll('<', '\\u003c')}></script>
-
 <script>
-  import { normalizeSearch } from '../lib/library-filter';
+  import { rankSearch } from '../lib/library-filter';
   const dialog = document.querySelector<HTMLDialogElement>("#search-dialog");
   const openButtons = document.querySelectorAll<HTMLButtonElement>("[data-search-open]");
   const closeButton = document.querySelector<HTMLButtonElement>("#search-close");
@@ -39,20 +37,30 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
   const results = document.querySelector<HTMLDivElement>("#search-results");
   const count = document.querySelector<HTMLParagraphElement>("#search-count");
   const empty = document.querySelector<HTMLParagraphElement>("#search-empty");
-  const dataNode = document.querySelector<HTMLScriptElement>("#search-data");
-  const searchData = dataNode ? JSON.parse(dataNode.textContent || "[]") : [];
+  const recovery = document.querySelector<HTMLElement>("#search-recovery");
+  const retry = document.querySelector<HTMLButtonElement>("#search-retry");
+  const browse = document.querySelector<HTMLAnchorElement>("#search-browse");
+  const browseBase = browse?.getAttribute('href') || '';
+  type Entry = {title:string;description:string;href:string;section:string;search:string};
+  let searchData: Entry[] | null = null;
+  let pending: Promise<void> | null = null;
+  let failed = false;
   let activeIndex = 0;
-  let filtered = searchData;
+  let filtered: Entry[] = [];
   let lastOpenButton: HTMLElement | null = null;
 
   function render(query = "") {
     if (!results || !count || !empty) return;
-    const needles = query.trim().split(/\s+/).map(normalizeSearch);
-    filtered = query.trim()
-      ? searchData.filter((entry: { search: string }) =>
-          needles.every(needle => normalizeSearch(entry.search).includes(needle)),
-        )
-      : searchData;
+    if (browse) browse.href = browseBase + (query.trim() ? '?query='+encodeURIComponent(query.trim()) : '');
+    if (!searchData) {
+      results.innerHTML = "";
+      empty.hidden = true;
+      if(recovery) recovery.hidden = !failed;
+      count.textContent = failed ? '索引暂不可用' : '正在加载馆藏检索索引…';
+      return;
+    }
+    if(recovery) recovery.hidden = true;
+    filtered = rankSearch(searchData, query);
     activeIndex = 0;
     results.innerHTML = "";
     empty.hidden = filtered.length > 0;
@@ -75,6 +83,29 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
     });
   }
 
+  function loadIndex() {
+    if (searchData || pending) return pending;
+    failed = false;
+    render(input?.value);
+    pending = (async () => {
+      try {
+        const url = dialog?.dataset.searchIndex;
+        if(!url) throw new Error('Missing search index');
+        const response = await fetch(url);
+        if(!response.ok) throw new Error('Search index unavailable');
+        const data = await response.json();
+        if(data.schemaVersion !== 1 || !Array.isArray(data.records)) throw new Error('Search index format');
+        searchData = data.records;
+      } catch {
+        failed = true;
+      } finally {
+        pending = null;
+        render(input?.value);
+      }
+    })();
+    return pending;
+  }
+
   function updateActive(next: number) {
     const items = [...document.querySelectorAll<HTMLAnchorElement>(".search-result")];
     if (!items.length) return;
@@ -92,6 +123,7 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
     lastOpenButton = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     render(input.value);
     dialog.showModal();
+    void loadIndex();
     document.querySelector(".site-frame")?.setAttribute("inert", "");
     window.setTimeout(() => input.focus(), 0);
   }
@@ -106,6 +138,7 @@ const searchEntries = library.map(item => ({ title: item.title, description: ite
   openButtons.forEach((button) => button.addEventListener("click", () => openSearch(button)));
   closeButton?.addEventListener("click", closeSearch);
   input?.addEventListener("input", () => render(input.value));
+  retry?.addEventListener("click", () => { input?.focus(); void loadIndex(); });
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) closeSearch();
   });

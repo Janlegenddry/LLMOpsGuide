@@ -31,7 +31,12 @@ function meaningful(value,category){
  if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().filter(k=>!ignored.has(k)&&!(category==='creators'&&k==='kind')).map(k=>[k,meaningful(value[k],category)]));
  return value;
 }
-export const significantDigest=(r,category)=>JSON.stringify(meaningful(r,category));
+// Related reading is a navigation field; edits alone do not announce a technical
+// report revision. A new ID or a changed summary, evidence or report still appears.
+export const significantDigest=(r,category)=>{
+ const content=category==='radar'?Object.fromEntries(Object.entries(r).filter(([key])=>key!=='related')):r;
+ return JSON.stringify(meaningful(content,category));
+};
 export function beijingDay(iso){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(iso));}
 const rowKey=(category,id)=>category+':'+id;
 function specFor(path){

@@ -1,6 +1,17 @@
 export type LibraryFilter = { query: string; domain: string; type: string; topic: string; state: string };
 export const emptyLibraryFilter: LibraryFilter = { query: '', domain: 'all', type: 'all', topic: 'all', state: 'all' };
 export const normalizeSearch = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, '');
+export function rankSearch<T extends {title:string;search:string}>(items: T[], query: string): T[] {
+  const normalized = normalizeSearch(query.trim());
+  if (!normalized) return items.slice();
+  const words = query.trim().split(/\s+/).map(normalizeSearch);
+  const score = (title: string) => {
+    const key = normalizeSearch(title);
+    return key === normalized ? 4 : key.startsWith(normalized) ? 3 : key.includes(normalized) ? 2 : words.every(w=>key.includes(w)) ? 1 : 0;
+  };
+  return items.filter(item => words.every(word => normalizeSearch(item.search).includes(word)))
+    .sort((a,b) => score(b.title)-score(a.title));
+}
 export function matchesLibrary(record: { search: string; domain: string; type: string; topics: string[]; state: string }, filter: LibraryFilter): boolean {
   return (filter.domain === 'all' || filter.domain === record.domain) &&
     (filter.type === 'all' || filter.type === record.type) &&

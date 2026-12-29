@@ -7,11 +7,28 @@ import { verifyInfraSites } from './verify-infra-sites.mjs';
 const root = fileURLToPath(new URL('../',import.meta.url)), dist = join(root,'dist');
 const read = path => readFileSync(join(dist,path),'utf8');
 const home = read('index.html'), directory = read('library/index.html'), papers = read('knowledge/index.html');
-const index = html => JSON.parse(html.match(/<script[^>]*id="search-data"[^>]*>([\s\S]*?)<\/script>/)[1]);
-const catalog = index(directory);
-assert.deepEqual(index(home),catalog); assert.deepEqual(index(papers),catalog);
+const searchIndexPath = '/LLMOpsGuide/api/search-index.json';
+const index = JSON.parse(read('api/search-index.json'));
+assert.equal(index.schemaVersion, 1);
+const catalog = index.records;
+for (const html of [home,directory,papers]) {
+  assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
+  assert.ok(!html.includes('id="search-data"'),'Search index is embedded again');
+}
 assert.equal(new Set(catalog.map(item => item.href)).size,catalog.length,'Search duplicates a catalog item');
 assert.equal((directory.match(/data-library-record(?:\s|>)/g)||[]).length,catalog.length);
+const parsedCards=[];
+const walk=node=>{if(node.attrs?.some(a=>a.name==='data-library-record'))parsedCards.push(node);node.childNodes?.forEach(walk);};walk(parse(directory));
+const cardLinks=parsedCards.map(card=>{
+  const links=[];const walk=n=>{if(n.tagName==='a')links.push(n.attrs.find(a=>a.name==='href')?.value);n.childNodes?.forEach(walk);};walk(card);return links[0];
+});
+assert.deepEqual(cardLinks,catalog.map(item=>item.href),'Library directory and quick search are out of sync');
+for(const [name,records,links] of [
+  ['SOTA',JSON.parse(readFileSync(join(root,'src/content/sota.json'),'utf8')),catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/sota/#'))],
+  ['AIHOT',JSON.parse(readFileSync(join(root,'src/content/aihot.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/aihot/#'))],
+  ['Creators',JSON.parse(readFileSync(join(root,'src/content/creators.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/creators/#'))],
+  ['Animations',JSON.parse(readFileSync(join(root,'src/content/animation-references.json'),'utf8')).records,catalog.filter(r=>r.href.startsWith('/LLMOpsGuide/labs/harnessworld/')||r.href.startsWith('/LLMOpsGuide/labs/#xhs-'))],
+]) assert.equal(links.length,records.length,name+' search coverage mismatch');
 assert.ok(home.includes('Guanzhi Library') && home.includes('id="notes"') && home.includes('id="path"'));
 assert.ok(home.includes('action="/LLMOpsGuide/library/"'));
 const knowledge = JSON.parse(readFileSync(join(root,'src/content/knowledge.json'),'utf8'));
@@ -36,6 +53,7 @@ function inspect(folder) {
         assert.ok(!/<script[^>]*\bsrc\s*=/i.test(html),'Unexpected external script in authored edition');
         assert.ok(!/<(?:iframe|object|embed)\b/i.test(html),'Unexpected embedded external frame in authored edition');
       } else {
+      assert.ok(html.includes('data-search-index="'+searchIndexPath+'"'));
       const marks = [...html.matchAll(/<img\b[^>]*src="\/LLMOpsGuide\/brand\/guanzhi-library-mark\.png"[^>]*>/g)];
       assert.equal(marks.length,2,`Missing sidebar or mobile brand: ${path}`);
       for (const mark of marks) assert.ok(/\balt=""/.test(mark[0]),'Brand image must be decorative alongside accessible text');

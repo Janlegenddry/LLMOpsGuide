@@ -21,6 +21,15 @@ test('routine checks do not masquerade as additions; substantive changes remain 
  assert.equal(recordChanges([row(r)],[row({...same,status:'closed'})])[0].change,'updated');
  assert.equal(recordChanges([],[row(r)])[0].change,'new');
 });
+test('curated Radar navigation does not bury real technical updates in the daily feed',()=>{
+ const r={id:'a',title:'Report',summary:'Original',related:[],report:{version:1,sections:[]}};
+ const crosslinked={...r,related:[{title:'Counterexample',path:'/radar/b/'}]};
+ const row=x=>({key:'radar:a',digest:significantDigest(x,'radar')});
+ assert.deepEqual(recordChanges([row(r)],[row(crosslinked)]),[]);
+ assert.equal(recordChanges([],[row(crosslinked)])[0].change,'new');
+ assert.equal(recordChanges([row(r)],[row({...crosslinked,summary:'New finding'})])[0].change,'updated');
+ assert.equal(recordChanges([row(r)],[row({...crosslinked,report:{version:1,sections:[{id:'new',title:'Evidence'}]}})])[0].change,'updated');
+});
 test('history and pre-commit dispatch both populate the daily feed, using actual submission day rather than old source date',()=>{
  const cwd=mkdtempSync(join(tmpdir(),'home-feed-'));
  const git=(args,at)=>execFileSync('git',args,{cwd,stdio:'pipe',env:{...process.env,...(at?{GIT_AUTHOR_DATE:at,GIT_COMMITTER_DATE:at}:{})}});
