@@ -75,14 +75,36 @@ npm run dev
 浏览器打开终端显示的 `/LLMOpsGuide/` 地址，检查首页目录、文章链接、搜索和深色模式。提交前再运行：
 
 ```bash
+npm test
 npm run build
 npm run library:verify
-npm run jobs:verify
 npm run content:verify
+npm run jobs:verify
+npm run events:verify
+npm run aihot:verify
+npm run harness:verify
+npm run creators:verify
 git diff --check
 ```
 
 构建前后均执行文本编码检查（也可单独运行 `npm run encoding:verify`）。导入 HTML / SVG 时必须显式按 UTF-8 严格解码，再解析文档；不要让解析器猜测编码，也不要在解码前归一化空白。动画节点与场景名称须逐项和原 SVG 对照。检测到乱码会阻断发布。
+
+### 浏览器与证据回归
+
+离线浏览器测试使用真实构建文件和同一份内容记录，不依赖外部站点是否可访问。已有 Playwright 与 Chromium 的环境可运行：
+
+```bash
+# 可用项目自己的 Playwright 安装；或使用已安装模块的绝对路径。
+PLAYWRIGHT_MODULE=/path/to/playwright CHROMIUM_PATH=/path/to/chromium \
+  node --experimental-strip-types scripts/verify-ui.mjs --output artifacts/verify-ui
+# 增加全部白皮书、归档章节与报告的逐页浏览（页面多，需等待完成）。
+PLAYWRIGHT_MODULE=/path/to/playwright CHROMIUM_PATH=/path/to/chromium \
+  node --experimental-strip-types scripts/verify-ui.mjs --all --output artifacts/verify-ui-all
+```
+
+Chrome/WebGL 环境不可用时应明确哪些交互未实测，不把静态构建通过等同浏览器通过。全量检查输出 observations.json；有失败时核对实际页面与用户旅程，不删除旧的真实反例来制造通过。每日更新保留原始记录，默认合并仅限明确同事件或已确认的历史状态同步；栏目、搜索、未读与已读仍可分别访问。
+
+公开外部证据需另做抽查：优先固定源码/原厂公告、具体制品和许可证；HTTP 200 只说明可达，动态渲染、登录要求、内容身份、版本适用性仍需区分。403/429/超时不能当失效或无新增；真正404/410才调查发布方的精确迁移链接。负载或性能报告必须区分作者实测、本站CPU/教学复验与待真机验证。
 
 ## 5. 提交并发布
 
@@ -92,7 +114,7 @@ git commit -m "docs: add <文章主题>"
 git push origin main
 ```
 
-推送后可以在仓库的 `Actions` 页面查看发布进度。工作流成功后，访问：
+推送前确认独立工作目录与远端当前提交一致，不覆盖他人未提交修改或强制推送。推送后在仓库的 `Actions` 页面核对本次提交的构建和 Pages 部署均成功；不要仅凭本地构建或队列排队宣称已经上线。实际打开入口、关键新详情页及数据接口，确认新版本可达、主要控件可操作后再交付：
 
 <https://janlegenddry.github.io/LLMOpsGuide/>
 

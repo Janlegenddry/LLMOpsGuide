@@ -9,7 +9,8 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
  for(const row of allRows){
   const link=row.querySelector<HTMLAnchorElement>('.daily-row-main a');
   // One semantic source of truth: the link, date panel and category badge.
-  const title=link?[...link.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent||'').join('').trim():'';
+  const rawTitle=link?[...link.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent||'').join('').trim():'';
+  const title=[rawTitle,row.dataset.apiProvider].filter(Boolean).join(' · ');
   const entry={key:row.dataset.key||'',day:row.closest<HTMLElement>('[data-panel]')?.dataset.panel||'',title,category:row.querySelector('.daily-badge')?.textContent?.trim()||'',href:link?.getAttribute('href')||''};
   if(validReadingItem(entry,base))items.set(row,entry);
  }
@@ -50,19 +51,34 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
    const actions=document.createElement('div');actions.className='daily-saved-actions';actions.append(makeBtn(item,'read'),makeBtn(item,'save'));row.append(main,actions);savedList.append(row);
   }
  }
+ // Never leave keyboard focus on a filtered-out control or an offscreen toolbar.
+ function focusVisible(target:HTMLElement|undefined|null){
+  if(!target)return;
+  target.focus({preventScroll:true});
+  const rect=target.getBoundingClientRect(),header=document.querySelector<HTMLElement>('.mobile-header');
+  const headerBottom=header&&header.getClientRects().length?Math.max(0,header.getBoundingClientRect().bottom):0;
+  if(rect.top<headerBottom||rect.bottom>window.innerHeight)target.scrollIntoView({block:'center',behavior:'instant'});
+ }
  function change(item:ReadingItem,kind:'save'|'read',button:HTMLButtonElement){
   // Saving an older day uses the latest known version of that same content.
   const actionItem=kind==='save'?(refreshSaved({version:1,read:[],saved:[{...item,savedAt:''}]},[...items.values()]).saved[0]):item;
   state=kind==='save'?toggleSaved(state,actionItem,new Date().toISOString()):toggleRead(state,item);
   const containingRow=button.closest<HTMLElement>('[data-update-row]');
+  const panelRows=containingRow?[...containingRow.closest('[data-panel]')!.querySelectorAll<HTMLElement>('[data-update-row]')]:[];
+  const oldIndex=containingRow?panelRows.indexOf(containingRow):-1;
   persist();rerender();
   // The selected filter may have removed a row, or the saved panel may have
   // regenerated its DOM. Keep keyboard focus on logical action or filter.
   if(button.dataset.savedAction){
    const replacement=[...savedList.querySelectorAll<HTMLElement>('[data-saved-key]')].find(r=>r.dataset.savedKey===item.key)?.querySelector<HTMLButtonElement>('[data-saved-action="'+kind+'"]');
-   (replacement||savedToggle).focus({preventScroll:true});
+   focusVisible(replacement||savedToggle);
   }else if(containingRow?.hidden){
-   const active=filters.find(b=>b.dataset.readFilter===filter);active?.focus({preventScroll:true});
+   // Continue the reading list in source order; use the previous visible item
+   // only when there is no following item, and the active filter only if empty.
+   const neighbors=[...panelRows.slice(oldIndex+1),...panelRows.slice(0,oldIndex).reverse()];
+   const next=neighbors.filter(r=>!r.hidden).map(r=>r.querySelector<HTMLButtonElement>('[data-read-action="'+kind+'"]')).find(Boolean);
+   const active=filters.find(b=>b.dataset.readFilter===filter);
+   focusVisible(next||active);
   }
  }
  // Mount at most the current visible rows. Every existing day/record remains

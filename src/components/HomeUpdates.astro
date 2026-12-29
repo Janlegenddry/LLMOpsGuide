@@ -14,6 +14,8 @@ const time=(at:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai
 const stamp=feed.today+' '+time(feed.generatedAt);
 const todayRows=feed.records.filter(r=>r.day===feed.today);
 const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records});
+// Provider disambiguates distinct hosted API events without rewriting their ledger titles.
+const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'+r.id,r.publisher]));
 ---
 <section class="daily-desk" id="today" aria-labelledby="daily-title" data-daily-desk data-site-base={withBase("/")} data-build-generated-at={feed.generatedAt} data-build-day={feed.today} data-build-at={stamp}>
   <header class="daily-head">
@@ -39,7 +41,7 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
     <label>日期<select data-mobile-day aria-label="按日期查看">{dates.map((day,i)=><option value={day} selected={i===0}>{i===0?'今天':i===1?'昨天':day.slice(5)} · {feed.records.filter(r=>r.day===day).length}</option>)}</select></label>
     <label>栏目<select data-mobile-cat aria-label="按栏目筛选"><option value="all" data-label="全部">全部 · {todayRows.length}</option>{updateCategories.map(([id,label])=><option value={id} data-label={label}>{label} · {todayRows.filter(r=>r.category===id).length}</option>)}</select></label>
   </div>
-  <div class="daily-query" data-query-toolbar hidden><label for="daily-query">标题查找</label><input type="search" id="daily-query" data-daily-query maxlength="160" placeholder="SGLang、DSpark、KV…" autocomplete="off"/><button type="button" data-query-clear hidden>清除</button></div>
+  <div class="daily-query" data-query-toolbar hidden><label for="daily-query">标题 / 渠道查找</label><input type="search" id="daily-query" data-daily-query maxlength="160" placeholder="SGLang、KV、OpenRouter…" autocomplete="off"/><button type="button" data-query-clear hidden>清除</button></div>
   <div class="daily-reading-toolbar" data-reading-toolbar hidden>
     <div class="daily-read-filters" role="group" aria-label="按阅读状态筛选">
       <button type="button" data-read-filter="all" aria-pressed="true">全部阅读 <b data-read-count></b></button>
@@ -51,7 +53,7 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
   <p class="daily-local-note" data-reading-note hidden>仅保存在当前浏览器，不上传、不跨设备；打开链接不会自动标为已读。</p>
   <aside class="daily-saved-panel" id="daily-saved-panel" data-saved-panel hidden aria-labelledby="daily-saved-title">
     <div class="daily-saved-head"><h3 id="daily-saved-title">本机稍后读</h3><span>不受近 7 天筛选限制 · 按保存顺序</span></div>
-    <label class="daily-saved-search">查找稍后读 <input type="search" data-saved-search placeholder="标题、栏目或日期" autocomplete="off"/></label>
+    <label class="daily-saved-search">查找稍后读 <input type="search" data-saved-search placeholder="标题、渠道、栏目或日期" autocomplete="off"/></label>
     <ol class="daily-saved-list" data-saved-list></ol>
     <p class="daily-empty" data-saved-empty>还没有稍后读的内容。点任意条目的「稍后读」即可保存到本机。</p>
   </aside>
@@ -72,9 +74,9 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
       </aside>
       <div class="daily-result-nav" data-result-nav hidden><span data-result-summary></span><a href="#daily-filter-controls" data-back-filters>返回筛选 ↑</a></div>
       <ol class="daily-list" id={'daily-all-'+day}>
-        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
+        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-api-provider={apiProviders.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
           <div class="daily-row-meta"><time datetime={r.at}>{time(r.at)}</time><span class="daily-badge" data-tone={r.category}>{categoryMap.get(r.category)}</span><span class="daily-change" data-kind={r.change}>{r.change==='updated'?'更新':r.sourceDate&&r.sourceDate<r.day?'补录':'新增'}</span></div>
-          <div class="daily-row-main"><a href={withBase(r.href)}>{r.title} <span aria-hidden="true">↗</span></a>{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':r.category==='aihot'?'最早原帖日期':'原始日期'} {r.sourceDate}</small>}{pairs.filter(pair=>pair.primaryKey===r.key).map(pair=>{const alias=records.find(x=>x.key===pair.aliasKey)!;return <small data-related-event={pair.aliasKey} hidden><a href={withBase(alias.href)}>{pair.kind==='aihot'?'亦见 AIHOT 原帖观察':'关联状态同步（'+alias.title+'）'} ↗</a></small>})}</div>
+          <div class="daily-row-main"><a href={withBase(r.href)} aria-label={apiProviders.has(r.key)?r.title+' · '+apiProviders.get(r.key):undefined}>{r.title} <span aria-hidden="true">↗</span></a>{apiProviders.has(r.key)&&<small class="daily-api-provider">渠道：{apiProviders.get(r.key)}</small>}{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':r.category==='aihot'?'最早原帖日期':'原始日期'} {r.sourceDate}</small>}{pairs.filter(pair=>pair.primaryKey===r.key).map(pair=>{const alias=records.find(x=>x.key===pair.aliasKey)!;return <small data-related-event={pair.aliasKey} hidden><a href={withBase(alias.href)}>{pair.kind==='aihot'?'亦见 AIHOT 原帖观察':'关联状态同步（'+alias.title+(apiProviders.has(alias.key)?' · '+apiProviders.get(alias.key):'')+'）'} ↗</a></small>})}</div>
 
         </li>)}
       </ol>
@@ -136,7 +138,7 @@ if(desk){
  mobileDay.addEventListener('change',()=>selectDay(mobileDay.value));mobileCat.addEventListener('change',()=>selectCat(mobileCat.value));
  queryInput.addEventListener('input',()=>{query=queryInput.value.slice(0,160);render();saveView()});
  queryClear.addEventListener('click',()=>{query='';queryInput.value='';render();saveView();queryInput.focus()});
- const title=(r:HTMLElement)=>r.querySelector('.daily-row-main a')?.textContent||'';
+ const title=(r:HTMLElement)=>[r.querySelector('.daily-row-main a')?.textContent||'',r.dataset.apiProvider||''].join(' ');
  function exposeAnchor(){
   const linked=anchorDay();if(!linked)return;
   if(day!==linked){day=linked;cat='all';query='';queryInput.value='';reading.setFilter('all');render();saveView()}
@@ -185,7 +187,7 @@ if(desk){
     }
    }
    const nav=panel.querySelector<HTMLElement>('[data-result-nav]')!;nav.hidden=count<=6;nav.querySelector('[data-result-summary]')!.textContent=(mobileCat.selectedOptions[0]?.dataset.label||'全部')+' · '+count+' 条';
-   const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?(categoryRows.length?'此阅读状态暂无内容。':terms?'当前标题关键词与栏目没有匹配。':'该栏目当天暂无更新。'):'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
+   const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?(categoryRows.length?'此阅读状态暂无内容。':terms?'当前标题或渠道关键词与栏目没有匹配。':'该栏目当天暂无更新。'):'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
   }
   desk.querySelector<HTMLElement>('[data-stale-day]')!.hidden=Boolean(panel);
   desk.querySelector('[data-day-label]')!.textContent=day;
