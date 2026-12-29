@@ -662,6 +662,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#60798 已合入开发主干，不代表正式v1.0.1已支持新增模拟功能；公开4×H20 Decode-only测量和本站局部CPU断言都不是用户 H20/910 或线上服务实测。',
   },
 
+
+  {
+    id:'cache-failure-domain',short:'L3缓存故障域',symptom:'Mooncake Store 某段不可用，仍有大量缓存对象，但连续前缀命中骤降',
+    question:'当前读到了多少物理对象？真正可连续恢复多少逻辑页？业务是否完整且满足SLO？',
+    first:'先冻结正式版本、模型/缓存身份、每页物理对象布局、各rank及副本的实际落点；用只读收据比较故障域和首缺边界。授权隔离环境才做故障演练，不在生产直接断开segment。',
+    evidence:[
+      {name:'对象与连续前缀',look:'记录有效物理对象、完整逻辑页、首个缺失页及实际连续加载成功量；MHA的K/V、分片rank、混合池状态均须满足其布局条件。'},
+      {name:'放置与故障域',look:'核对实际host/segment身份、可用容量、显式preferred和副本约束。LOCAL_FIRST有条件地优先writer host，并非保证同一segment或自动复制。'},
+      {name:'业务回退与终态',look:'按统一请求身份比较命中后实际读取、其他层恢复/重算、首token、完整正确终态和SLO合格吞吐；记录失败和超时，不能只报cache hit。'},
+    ],
+    branches:[
+      {condition:'对象总体存活但首个逻辑页存在缺失',next:'按首缺边界与完整状态判断连续前缀；对缺失数据使用已核实的重新计算或可验证副本，不假装哈希重新选点会恢复数据。'},
+      {condition:'LOCAL_FIRST已启用且writer、store同host',next:'核实同host多个segment、分配容量和跨rank布局，不能从同host推断同段或业务恢复达标。候选PR已关闭未合并，不启用其未发布参数。'},
+    ],
+    links:[
+      {stage:'原理',title:'HiCache/Mooncake：物理对象存活与连续前缀',href:'/radar/hicache-mooncake-prefix-placement-failure-domain/#report-mechanism',task:'比较同样存活16/24个对象但连续前缀0或8页，辨别宿主机优先与段级放置。'},
+      {stage:'公开案例',title:'B300作者单次失败域试验及已关闭候选',href:'/radar/hicache-mooncake-prefix-placement-failure-domain/#report-evidence',task:'核对0→39.5%为原作者候选一次实验，不是LOCAL_FIRST实测；检查control时延与缺失重复样本。'},
+      {stage:'动手验证',title:'固定batch_exists的合成布局反例',href:'/radar/hicache-mooncake-prefix-placement-failure-domain/#report-experiments',task:'比较首缺页、单host多segment、K/V拆分和完整终态负控；不访问真实服务。'},
+      {stage:'补充反例',title:'P/D与HiCache恢复共识',href:'/radar/sglang-pd-hicache-restore-consensus/#report-mechanism',task:'从缓存状态延伸至两端恢复证据，区分读取完成与独立业务准入。'},
+    ],
+    quiz:{context:'教学：12个逻辑页，每页2个必需对象，单副本；故障后16/24对象仍在，但第一页只有K存在、V丢失。',question:'可确认的连续可恢复前缀和业务结论是什么？',choices:[
+      {label:'可复用8页，因2/3的对象仍在。',feedback:'物理对象的存活比例不是连续前缀边界；第一页已经不完整。'},
+      {label:'连续前缀为0页；另测重算、副本恢复和业务终态，不能从命中率宣布请求失败。',feedback:'正确。对象存活、完整页、连续前缀和业务成功是四个独立证据。'},
+      {label:'开启LOCAL_FIRST即可确保不发生此问题。',feedback:'LOCAL_FIRST是有条件的host优先，不保证同segment、复制或无损恢复。'},
+    ],correct:1},
+    boundary:'Mooncake #6070 和 SGLang #55072 已关闭未合并；正式v0.3.14/v1.0.1源码局部检查及CPU教学不证明真实H20/910、网络或生产故障恢复能力。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

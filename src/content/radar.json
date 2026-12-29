@@ -57612,6 +57612,866 @@
   },
   {
     "schemaVersion": 1,
+    "id": "hicache-mooncake-prefix-placement-failure-domain",
+    "kind": "analysis",
+    "title": "HiCache / Mooncake：丢失一个段后，为什么对象仍在却读不到连续前缀？",
+    "summary": "12/4 roadmap项实际证据：B300单次丢段后连续L3命中0%→39.5%，但两份亲和实现已关闭未合并；拆解正式LOCAL_FIRST host优先、段局部性、混合池和合格业务终态的边界。",
+    "publishedAt": "2026-12-04",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "HiCache #55312：单segment丢失后的连续前缀路线提案",
+        "url": "https://github.com/sgl-project/sglang/issues/55312",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor alphabetc1",
+          "status": "attributed",
+          "note": "单项路线提案和作者一次对照，条目状态未同步到后续关闭PR；不是总路线或生产验证。"
+        },
+        "publishedAt": "2026-12-04",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake #6070：候选设计、作者测试及12月11日关闭说明",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/6070",
+        "publishedAt": "2026-12-03",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #55072：作者测试、hybrid分支讨论、12月14日关闭",
+        "url": "https://github.com/sgl-project/sglang/pull/55072",
+        "publishedAt": "2026-12-03",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang 关闭候选固定514e49e：Mooncake writer",
+        "url": "https://github.com/sgl-project/sglang/blob/514e49ec6decb345781e21d0b7d46e60b746b60b/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_store.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang v1.0.1 固定48602b7：batch_exists / batch_exists_v2",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/mem_cache/storage/mooncake_store/mooncake_store.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake 关闭候选固定500c180",
+        "url": "https://github.com/kvcache-ai/Mooncake/commit/500c1801c8fe1b2a6d2f9bdf532e4f7348361f7c",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake v0.3.14 正式版本 e1ea5d3，含明确host identity支持",
+        "url": "https://github.com/kvcache-ai/Mooncake/releases/tag/v0.3.14",
+        "publishedAt": "2026-11-03",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake v0.3.14：MasterService分配与writer_host_id",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.14/mooncake-store/src/master_service.cpp",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake v0.3.14：BuildHostOrderedSegments",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.14/mooncake-store/src/segment.cpp",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Mooncake v0.3.14：AllocationStrategy",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.14/mooncake-store/include/allocation_strategy.h",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "confirmed",
+        "text": "正式Mooncake v0.3.14依据writer host排序段；host内部依每key hash选起点，且master单副本条件。",
+        "sourceIndices": [
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "confirmed",
+        "text": "固定SGLang正式版batch_exists遇第一个缺对象即按每页对象数返回连续页边界。",
+        "sourceIndices": [
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者单次B300实验候选亲和使连续L3命中从0%变39.5%；该候选随后被关闭未合并，不能当正式能力。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "现有LOCAL_FIRST能否复现作者数据、跨节点混合布局及真实完整请求未验证。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为什么物理key存活比例无法推算连续prefix？",
+      "LOCAL_FIRST究竟保证host还是segment？",
+      "混合池与TP rank如何改变可恢复边界？",
+      "缓存失效时如何保持请求完整性、正确性和SLO？"
+    ],
+    "related": [
+      {
+        "title": "Mooncake RDMA故障边界",
+        "path": "/radar/mooncake-rdma-failure-containment/"
+      },
+      {
+        "title": "HiCache L3身份与TP布局",
+        "path": "/radar/sglang-hicache-l3-namespace-tp-identity/"
+      },
+      {
+        "title": "HiCache Linker跨host",
+        "path": "/radar/sglang-hicache-linker-pd-cross-host/"
+      },
+      {
+        "title": "P/D+HiCache恢复共识",
+        "path": "/radar/sglang-pd-hicache-restore-consensus/"
+      },
+      {
+        "title": "请求级SLO与goodput",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开历史候选关闭状态、正式源码、作者单次B300对照及独立CPU纯函数/合成反例；不复现实际故障或访问服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：L3还剩三分之二对象，不代表三分之二前缀可用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "12月4日#55312讨论一个独立的可靠性问题：缓存对象放在哪个故障域，会改变可连续读取的前缀长度。作者提出按写批次亲和放置；Mooncake#6070于12月11日关闭且未合并，SGLang#55072于12月14日关闭且未合并。旧路线仍Backlog/Open不说明功能正在发布，更不是SGLang 2027总体路线。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6,
+                7,
+                8,
+                4
+              ],
+              "text": "Mooncake v0.3.14已有LOCAL_FIRST机制；它优先writer所在host，不保证同一prefix或批次同一segment，不保证跨host多rank一致，更不是复制或数据恢复。SGLang正式v1.0.1的Mooncake writer无colocate_write_batches或placement_affinity_ids字段。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "真正值得作为2027稳定性方向沉淀的是：失去缓存故障域后，业务请求还能完整、正确、满足SLO地完成多少；需要将对象可读、连续前缀恢复、回退重算成本与请求终态分开。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "对象存活、页连续性、请求资格是三个层次",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4
+              ],
+              "text": "固定SGLang v1.0.1的batch_exists：按模型布局展开物理Key；MLA可为每页一个对象，MHA按K/V、split-head等展开，unified布局可能为多个chunk。一旦任何必需物理对象返回非1，就返回i整除每页对象数得到的连续页数，而非所有尚存对象的比例。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                4
+              ],
+              "text": "batch_exists_v2进一步计算可恢复边界集合：ALL_PAGES需连续；BLOCK_GROUPS只允许完整块边界；TRAILING_PAGES检查末端窗口，可形成不连续集合。混合池和跨rank需共同满足边界；仅命中一个KV物理对象不代表整个页可恢复。probe存在性也不是已经完成读取、验证内容或模型请求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在简化的独立均匀单副本模型中，丢失1/N segment时f=1/N；若每页落在一个segment，连续可读页数的无限长度期望为(1-f)/f。这不是N个真实服务器、真实模型的定律：一页多个对象、不同副本、容量溢出、热点及跨rank布局都会改变概率。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "亲和候选与现有LOCAL_FIRST：供给顺序不是持久化承诺",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同样剩16/24个对象，连续可读长度为何不同？",
+              "caption": "原创12页、每页两对象、单副本、3段合成反例；灭失B不恢复数据，不能按对象存活率推服务可用性。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "req1",
+                  "label": "布局1：逐页分散",
+                  "detail": "B A C B A C B A C B A C",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "loss1",
+                  "label": "B不可用",
+                  "detail": "4页丢失，8页仍存",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "stop1",
+                  "label": "P0即缺失",
+                  "detail": "后8页存在却不可直接恢复",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "hit1",
+                  "label": "连续可恢复0/12",
+                  "detail": "需重算或从其他层获取",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "req2",
+                  "label": "布局2：按4页成组",
+                  "detail": "A A A A C C C C B B B B",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "loss2",
+                  "label": "B不可用",
+                  "detail": "同样4页丢失",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "stop2",
+                  "label": "P8首次缺失",
+                  "detail": "P0–P7保持连续",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "hit2",
+                  "label": "连续可恢复8/12",
+                  "detail": "仍需恢复尾段或重算",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gate",
+                  "label": "共同请求门禁",
+                  "detail": "身份、完整终态、正确性、SLO",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req1",
+                  "to": "loss1",
+                  "label": "相同数据量"
+                },
+                {
+                  "from": "loss1",
+                  "to": "stop1",
+                  "label": "首缺边界"
+                },
+                {
+                  "from": "stop1",
+                  "to": "hit1",
+                  "label": "连续数"
+                },
+                {
+                  "from": "req2",
+                  "to": "loss2",
+                  "label": "相同数据量"
+                },
+                {
+                  "from": "loss2",
+                  "to": "stop2",
+                  "label": "首缺边界"
+                },
+                {
+                  "from": "stop2",
+                  "to": "hit2",
+                  "label": "连续数"
+                },
+                {
+                  "from": "hit1",
+                  "to": "gate",
+                  "label": "服务验证"
+                },
+                {
+                  "from": "hit2",
+                  "to": "gate",
+                  "label": "服务验证"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                7,
+                8,
+                9
+              ],
+              "text": "v0.3.14的MasterService准备put时仅在LOCAL_FIRST或prefer_alloc_in_same_node开启且memory replica_num等于1时解析writer_host_id，优先config.host_id否则已登记host。AllocateReplicas先保留显式preferred段，再附加按writer host排序的段列表；分配器逐候选处理容量与排除约束。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                8,
+                7
+              ],
+              "text": "BuildHostOrderedSegments从writer host开始环绕有序host列表；若writer host不存在则从lower_bound（必要时绕回）。重要细节：每个host内部按std::hash(key)取模选择起始segment。因此同host多个segment，相关页仍可能散在不同segment；同一host容量不足可后续远程分配，显式偏好也能领先。它是有条件的host locality，不是段级批次原子性。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2,
+                5,
+                3
+              ],
+              "text": "被关闭Mooncake#6070的设计则让相同非空placement-affinity ID对合格段产生同一rendezvous顺序，显式preferred优先，ID的顺序在原分配策略前使用，并绕过LOCAL_FIRST host顺序。候选配置每key一个ID、旧master可忽略兼容字段，旧client不发送。SGLang候选将写批首次tagged page作为ID，缺少包字段则告警并关闭开关。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                3
+              ],
+              "text": "SGLang候选v1/v2只给缺失对象执行put，已存在对象不重写迁移；v2以transfers[0].keys的首key做anchor。即使候选配置打开，既有对象、不同批次划分、segment容量及跨rank局部anchor仍可能破坏关联合并。"
+            },
+            {
+              "type": "diagram",
+              "title": "真实LOCAL_FIRST：本地优先而非固定segment",
+              "caption": "固定正式版本源码抽象；对单副本、host identity成立的写入，首选段仍按key变化。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "write",
+                  "label": "writer host H1",
+                  "detail": "单副本 / host身份有效",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "pref",
+                  "label": "显式preferred",
+                  "detail": "先于host顺序",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "local",
+                  "label": "H1的segment A1/A2",
+                  "detail": "每key hash决定起点",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "room",
+                  "label": "有容量与可分配",
+                  "detail": "成功才算本段驻留",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "other",
+                  "label": "跨host或无本地段",
+                  "detail": "环绕其他host",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "spill",
+                  "label": "溢出/不合格",
+                  "detail": "后续候选或失败",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "old",
+                  "label": "旧对象位置",
+                  "detail": "已经存在不自动迁移",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "meta",
+                  "label": "存储/元数据存活",
+                  "detail": "需独立可读性检查",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "verify",
+                  "label": "请求完整终态/SLO",
+                  "detail": "不能由locality推出",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "write",
+                  "to": "pref",
+                  "label": "身份"
+                },
+                {
+                  "from": "pref",
+                  "to": "local",
+                  "label": "候选顺序"
+                },
+                {
+                  "from": "local",
+                  "to": "room",
+                  "label": "有余量"
+                },
+                {
+                  "from": "local",
+                  "to": "other",
+                  "label": "不满足"
+                },
+                {
+                  "from": "other",
+                  "to": "spill",
+                  "label": "再分配"
+                },
+                {
+                  "from": "old",
+                  "to": "meta",
+                  "label": "既有布局"
+                },
+                {
+                  "from": "room",
+                  "to": "meta",
+                  "label": "实际落点"
+                },
+                {
+                  "from": "spill",
+                  "to": "meta",
+                  "label": "记录异常"
+                },
+                {
+                  "from": "meta",
+                  "to": "verify",
+                  "label": "读与业务验证"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实对照：收益只来自一轮放置候选试验，不是LOCAL_FIRST实测",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "作者报告：MiniMax-M3.1-Flash，1个8×B300节点（引擎TP2），3个100GB Mooncake Store client、RDMA、page128、write-through、40个约101k-token sessions；每组重新启动使device/host cache为空，20个control、另20个在单段丢失后读取。两组Mooncake build相同，后组传批次affinity。它没有测试用户设备、跨节点读、混合池完整性或LOCAL_FIRST替代效果。"
+            },
+            {
+              "type": "table",
+              "caption": "同一次公开实验的分母分开：对象、连续L3命中、会话数、prefetch时延",
+              "columns": [
+                "条件",
+                "丢失后keys / 总keys",
+                "Control L3 hit",
+                "丢失后L3 hit / 有命中会话",
+                "Control prefetch p50 / p90"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "默认放置",
+                    "188547/281171（约67.06%）",
+                    "98.95%",
+                    "0.0% / 0/20",
+                    "0.126 /0.305s"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选批次亲和",
+                    "197642/281171（约70.29%）",
+                    "98.95%",
+                    "39.5% /17/20",
+                    "0.133 /0.516s"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "暖态后segment用量最大/最小比1.00→1.23，单次control p90 prefetch从0.305s→0.516s，不能证明因果或稳定分布。作者估计约7写批时，期望连续前缀约27%；只跑一次的39.5%并非理论值或所有故障的承诺。未提供重复试验/置信区间、完整请求质量、goodput等。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "按七个等长、彼此独立批次且单副本的教学模型，生存概率q=2/3，期望连续可读比例为(Σ q^i, i=1..7)/7=26.8992%。这个计算解释为何作者约27%，不尝试复刻真实批容量、端点、混合KV或真实测量。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "原方案没合并的原因与仍未覆盖的工程缺口",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Mooncake作者12/11关闭#6070的理由：原本目标是colocated inference writer，既有LOCAL_FIRST可优先同host。因此不应继续把#6070当即将上线的新功能；#55072随后12/14关闭。这个理由是目标范围内的判断，不等价该实验的39.5%由LOCAL_FIRST取得。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "在#55072固定514e49e讨论，有贡献者报告hybrid writer的260页：indexer单次put，主KV分128、128、4三次，只有前128页的placement ID对齐；另96页案例的trailing Mamba state与主KV不同段。独立候选补丁声称改成全260页及末端状态同段并通过8个layout tests，但不是已合并正式修复。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "另一个#55312讨论指出direct linker的KV sharded round-robin使各rank锚点可能独立。K个独立锚点对同一失段的生存概率按简化模型为q^K；N=3时K=2约44.4%，K=4约19.8%；若共享anchor则为q。但这是依赖独立性和不溢出的分析，不是全请求可用性，也不是当前版本验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Mooncake候选作者报告多项x86 CPU单元测试（allocation 108、master service 132等，另有原有skips）；未跑完整测试、Python wheel、RDMA/NVLink-only测试。SGLang作者36项指定单元测试通过，draft CI跳过。候选对分配、group/metadata或旧master兼容的设计仍未进入正式发布。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "实际生产可复用的可靠性指标，而非上线开关",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "故障域与验收口径",
+              "columns": [
+                "指标",
+                "最小证据",
+                "为什么不能替代其他项"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "物理对象/副本",
+                    "真实段、host、rank、可读校验、epoch",
+                    "key计数可能遮住prefix hole、旧身份、坏内容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "连续可恢复页",
+                    "每个请求的最大合格边界、各pool/rank交集",
+                    "总hit率掩盖首缺位置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "故障成本",
+                    "需要重算的token、prefetch wait、TTFT分位数、资源占用",
+                    "同命中率的cache miss回退预算不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "业务服务资格",
+                    "同工作负载的终态、正确性、完整性、SLO-qualified goodput",
+                    "缓存全miss也可正确服务，缓存全hit也可能断流或错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议先建立单副本/多副本、单host多segment、跨host、同segment容量及故障域图的只读收据；故障影响分析采用经授权隔离样本，不从route label直接提生产变更。不使用本报告未验证的候选参数。若已有LOCAL_FIRST，应明确实际host identity、显式偏好、分配结果和溢出比例；不能从writer与store共宿主证明全部页同段。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU反例：执行固定正式版batch_exists纯函数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站从固定SGLang v1.0.1 mooncake_store.py AST抽取正式batch_exists，只用自有虚拟Key→segment映射和mock _batch_exist/nullcontext。未执行引擎、真实存储、RDMA网络或设备，无真实故障配置、没有下载权重。"
+            },
+            {
+              "type": "table",
+              "caption": "局部函数/合成计算实际结果",
+              "columns": [
+                "Case",
+                "存活对象",
+                "连续页/结论"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "12页分散，虚拟B段丢失",
+                    "16/24",
+                    "0/12"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "12页成组，同一B段丢失",
+                    "16/24",
+                    "8/12"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "4页首个K/V分放 A/B",
+                    "7/8",
+                    "0/4"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同host两个segment的页部分丢失",
+                    "6/8",
+                    "0/4：local host非segment保证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "七个等长独立批次",
+                    "q=2/3",
+                    "期望26.8992%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "副本与终态独立负控",
+                    "每必需对象任一有效副本存活",
+                    "必须另外验实际读与请求；0缓存+正确及时重算可合格，完整缓存但终态失败不合格"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "该验证只证明当前源代码如何计算连续页数以及简化数学关系，未执行LOCAL_FIRST C++真实分配器、故障检测/元数据恢复、跨rank同步或候选源码。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "上线前/故障后可执行验证矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议使用隔离合成流量、匹配版本和模型；下表只定义验收，不指导实际故障注入。",
+              "columns": [
+                "维度",
+                "配对条件",
+                "检查和停止判据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正常布局",
+                    "固定模型、写批、rank及pool，观察默认与已支持的locality",
+                    "逐对象位置与连续可恢复边界；实际不一致时停止推广"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "故障域区分",
+                    "host、segment、元数据服务、传输故障视作不同假设",
+                    "分别记录可发现/可读/内容校验，不把segment删除表述成master恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "已存在对象",
+                    "新写与旧键重用、相同模型身份/不同epoch",
+                    "身份不符或数据无法校验禁止使用，不能靠placement修复旧KV"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "混合池/跨rank",
+                    "同page范围，全部必要物理对象与边界交集",
+                    "任一required component失配需降低边界或安全回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "业务终态",
+                    "同到达、长短请求分布及客户端时钟",
+                    "请求完整正确、TTFT/TPOT和goodput达标；否则不晋级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "代价分布",
+                    "匹配段容量、负载及重复次数",
+                    "prefetch P90/P99与最满段、回退重算额外成本不能只看均值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "恢复成功应指失去缓存后仍能安全重新计算或读取验证过的有效副本并达到明确服务目标；不应声称丢失单副本的内容可以靠重新选择哈希位置无损恢复。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "未验证范围：任何故障都不可直接外推",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                6
+              ],
+              "text": "当前未发现两份关闭PR进入正式发行；没有证明LOCAL_FIRST在原B300实验中能复制39.5%，没有完成真实跨节点读、混合池、segment数扩展、重复置信区间或用户H20/910适配。后续master/元数据故障与同时失去writer/store不是该单segment作者实验。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "后续如有正式替代实现，先复核固定commit、release和目标拓扑实际语义，只更新本专题事实，不将12月4日旧提案重新当作今天发布。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "rsinfer-cold-rebuild-release-gate",
     "kind": "analysis",
     "title": "推理 RSI：暖态调优通过，为什么还要独立冷启动？",
