@@ -2929,6 +2929,10 @@
       {
         "title": "P/D 配对兼容性",
         "path": "/radar/sglang-pd-pair-contract-isolation/"
+      },
+      {
+        "title": "昇腾 QSA/HCCL 首次通信：顺序和旧 HDK 故障边界",
+        "path": "/radar/sglang-ascend-gbsa-hccl-initialization-order/"
       }
     ],
     "report": {
@@ -5638,6 +5642,1089 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "真正指标包括错误摘流时长、漏摘率、正常请求成功率、SLO-qualified goodput、重试放大、恢复后首批请求恢复时间。仅有HTTP200、Pod Ready、或健康计数归零，均不等于已验证请求可用性。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-ascend-gbsa-hccl-initialization-order",
+    "kind": "analysis",
+    "title": "Qwen4 / Ascend 910B2：第一次 HCCL all-reduce 如何让下一次 GBSA metadata 失败",
+    "summary": "12月28日 SGLang #62469：4×910B2、CANN9.3.0/旧24.1.rc2.1驱动中，先构建稀疏注意力metadata再初始化TP通信导致后续metadata报错，纯eager也可复现。固定 #62508候选/父提交解释每个device group预热、同步与捕获期guard；独立CPU教学22项断言。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-29",
+    "topics": [
+      "SGLang",
+      "NPU/昇腾",
+      "GPU 通信",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #62469：4×910B2作者实测与两rank最小复现",
+        "url": "https://github.com/sgl-project/sglang/issues/62469",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub",
+          "status": "attributed",
+          "note": "公开 issue/PR；硬件实验与修复状态按作者及公开源码记录。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang #62508：候选预热修复，仍Open",
+        "url": "https://github.com/sgl-project/sglang/pull/62508",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang GitHub",
+          "status": "attributed",
+          "note": "公开 issue/PR；硬件实验与修复状态按作者及公开源码记录。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选父提交：GBSAMetadata原始路径",
+        "url": "https://github.com/LightRadiance/sglang/blob/0302d6a3b91c551682d2db21ed98b19d098bff95/python/sglang/srt/hardware_backend/npu/attention/qsa.py",
+        "review": {
+          "category": "blog",
+          "publisher": "LightRadiance/sglang",
+          "status": "attributed",
+          "note": "公开候选分支固定提交，不是已合并正式版本。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选提交：HCCL预热与schedule顺序",
+        "url": "https://github.com/LightRadiance/sglang/blob/85c061cd5d4df36ae598da71f44b426d9cc64d21/python/sglang/srt/hardware_backend/npu/attention/qsa.py",
+        "review": {
+          "category": "blog",
+          "publisher": "LightRadiance/sglang",
+          "status": "attributed",
+          "note": "公开候选分支固定提交，不是已合并正式版本。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选提交：mock单元测试",
+        "url": "https://github.com/LightRadiance/sglang/blob/85c061cd5d4df36ae598da71f44b426d9cc64d21/test/registered/kernels/ops/attention/qsa/test_qsa.py",
+        "review": {
+          "category": "blog",
+          "publisher": "LightRadiance/sglang",
+          "status": "attributed",
+          "note": "公开候选分支固定提交，不是已合并正式版本。"
+        },
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang v1.0.1正式Release（12月22日）",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定正式tag源码树（NPU attention目录）",
+        "url": "https://github.com/sgl-project/sglang/tree/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/hardware_backend/npu/attention",
+        "accessedAt": "2026-12-29"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "作者实测4×910B2 TP4 Decode ACLGraph在首个TP all-reduce前后出现顺序依赖；两rank无图复现表明并非仅graph捕获。标题字面与正文有歧义，以真实复现顺序为准。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选每个TP device_group先1个BF16零值的all_reduce再device synchronize，成功后登记WeakSet。未初始化/TP1/缺group/已warm/可检测的capture状态跳过。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "v1.0.1正式tag可读，但本地固定树无该NPU qsa.py，也无该metadata符号；不能说v1.0.1包含该修复或遭遇同一代码路径。",
+        "sourceIndices": [
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "CANN与旧HDK组合内部原因、较新HDK复现、候选在目标4×910B2真实硬件结果及其他平台适用性待验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "为何首个metadata成功，但同一算子第二次失败？",
+      "为什么关闭glue graph仍可能无法捕获？",
+      "预热的身份与完成边界为何是device_group和同步而非全局布尔？",
+      "怎样区分引擎候选patch、作者单独workaround和正式Release？"
+    ],
+    "related": [
+      {
+        "title": "Ready与业务形态覆盖",
+        "path": "/radar/inference-ready-first-request-warmup-coverage/"
+      },
+      {
+        "title": "Ascend 910B长上下文准入",
+        "path": "/radar/qwen4-ascend-long-context-admission/"
+      },
+      {
+        "title": "Ascend HDK/Decode KV Pool角色门",
+        "path": "/radar/vllm-ascend-decode-kv-pool-hdk-role-gate/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "截至2026-12-29 UTC，公开#62469和#62508均未见目标设备上候选复测；PR仍Open。固定候选85c061cd5d4df36ae598da71f44b426d9cc64d21及父0302d6a3b91c551682d2db21ed98b19d098bff95；作者main具体SHA未给出。正式v1.0.1=48602b700b00aab999a28a1925c8012bec4c604a源码树检查不含目标文件/符号。作者NPU实验、PR作者mock测试与本站纯CPU独立状态示意分开。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：这个例子错在初始化顺序，不是某个batch size本身",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "12月28日 #62469作者发现Qwen/Qwen4-35B-A3B在4张Ascend 910B2上进行TP4 Decode ACLGraph捕获失败，第一次稀疏注意力metadata可用，首个TP通信之后再次调用报AICPU参数错误。仅调整glue graph开关不能消除作者观察的故障。"
+            },
+            {
+              "type": "callout",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "适配新模型时，启动路径有多个动态初始化点。某个算子单独测试通过、通信进程组创建成功、第一个batch捕获成功，仍不能证明同进程随后形态正常。验收必须覆盖执行顺序、不同batch捕获、实际业务首请求和后续重入。",
+              "title": "为什么重要"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "该证据不是vLLM-Ascend生产事故，也不是H20错误。候选修复先暖HCCL再建metadata，但目标硬件复测尚未回传。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：GBSA metadata和TP通信为什么可能在启动交错",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "QSA的GBSAMetadata准备页面表、长度与按query块数分配的工作计划，各层共享该schedule。固定父提交按visible整除compress_ratio并限制topk生成schedule_counts，先构造块ID模板，再调用metadata算子；图刷新时更新原缓冲地址中的长度/计数/schedule。它不是最终注意力计算本身。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "TP组建立后，计算需要all-reduce聚合分片。作者认为第一次实际HCCL all-reduce触发了hccp_service及相关设备资源的延迟初始化，但具体AICPU/HCCL内部冲突未有独立底层源码或厂商确认。"
+            },
+            {
+              "type": "table",
+              "caption": "作者环境",
+              "columns": [
+                "字段",
+                "值",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "设备",
+                    "4×Ascend 910B2 64GB, arch22, HCCS",
+                    "并非910C/H20"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "软件",
+                    "CANN9.3.0 P253 / cann_ops_transformer；驱动24.1.rc2.1",
+                    "旧驱动与新版本组合，需要支持矩阵确认"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Torch",
+                    "2.10.0 / torch_npu2.10.0.post7",
+                    "仅该实验环境"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "SGLang",
+                    "作者main 0.5.24.dev；未给确切SHA",
+                    "候选父提交不能冒充作者复现SHA"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "模型路径",
+                    "Qwen4-35B-A3B / TP4 / use_npu_qsa_block_path=True",
+                    "不能泛化其它注意力后端或所有Qwen4镜像"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6
+              ],
+              "text": "本地只读固定tag v1.0.1显示NPU attention目录未包含该qsa.py，SRT中也未找到GenericBlockSparseAttentionMetadata或对应Python符号。正式release列有Qwen4但不表示此较新NPU路径已经存在。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：初始化事件必须在算子首次调用之前完成",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "原失败与作者顺序对照",
+              "caption": "两个方向的设备实际结果由报告者给出；中间初始化冲突是作者解释，不是独立已证实底层根因。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "init",
+                  "label": "进程组创建",
+                  "detail": "TP/HCCL group存在",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "Init",
+                  "subtitle": "尚未首次通信",
+                  "tone": "control"
+                },
+                {
+                  "id": "meta1",
+                  "label": "META batch16",
+                  "detail": "metadata成功",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "META16",
+                  "subtitle": "首次通过",
+                  "tone": "compute"
+                },
+                {
+                  "id": "comm",
+                  "label": "首个HCCL all-reduce",
+                  "detail": "作者认为延迟初始化设备资源",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "HCCL",
+                  "subtitle": "顺序切换",
+                  "tone": "communication"
+                },
+                {
+                  "id": "err",
+                  "label": "后续META batch12",
+                  "detail": "errcode:1 / sync507018",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "META12",
+                  "subtitle": "失败",
+                  "tone": "danger"
+                },
+                {
+                  "id": "init2",
+                  "label": "新进程组",
+                  "detail": "重新创建独立环境",
+                  "column": 0,
+                  "row": 2,
+                  "shortLabel": "Init",
+                  "subtitle": "对照",
+                  "tone": "control"
+                },
+                {
+                  "id": "pre",
+                  "label": "先HCCL + sync",
+                  "detail": "首次metadata之前",
+                  "column": 1,
+                  "row": 2,
+                  "shortLabel": "Warm",
+                  "subtitle": "完成栅栏",
+                  "tone": "communication"
+                },
+                {
+                  "id": "m16",
+                  "label": "META16",
+                  "detail": "成功",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "META16",
+                  "subtitle": "先warm",
+                  "tone": "compute"
+                },
+                {
+                  "id": "m12",
+                  "label": "再通信后 META12",
+                  "detail": "eager或NPUGraph路径通过",
+                  "column": 3,
+                  "row": 2,
+                  "shortLabel": "META12",
+                  "subtitle": "作者通过",
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "init",
+                  "to": "meta1",
+                  "label": "先metadata"
+                },
+                {
+                  "from": "meta1",
+                  "to": "comm",
+                  "label": "模型forward"
+                },
+                {
+                  "from": "comm",
+                  "to": "err",
+                  "label": "后metadata"
+                },
+                {
+                  "from": "init2",
+                  "to": "pre",
+                  "label": "先通信"
+                },
+                {
+                  "from": "pre",
+                  "to": "m16",
+                  "label": "完成后"
+                },
+                {
+                  "from": "m16",
+                  "to": "m12",
+                  "label": "继续"
+                }
+              ]
+            },
+            {
+              "type": "diagram",
+              "title": "候选的per-group guard：为什么不是仅有全局warm=true",
+              "caption": "仅未warm的有效多rank组在可检测非capture状态执行；所有rank一致顺序是运维必要验证，不是本地WeakSet保证。",
+              "basis": "inference",
+              "sourceIndices": [],
+              "nodes": [
+                {
+                  "id": "entry",
+                  "label": "_build_schedule",
+                  "detail": "任一构造/refresh",
+                  "column": 0,
+                  "row": 0,
+                  "shortLabel": "Schedule",
+                  "subtitle": "入口",
+                  "tone": "control"
+                },
+                {
+                  "id": "guard",
+                  "label": "检查group和分布式",
+                  "detail": "已初始化、TP>1、device_group非空",
+                  "column": 1,
+                  "row": 0,
+                  "shortLabel": "Gate",
+                  "subtitle": "条件",
+                  "tone": "control"
+                },
+                {
+                  "id": "known",
+                  "label": "WeakSet已登记？",
+                  "detail": "同一device_group对象",
+                  "column": 2,
+                  "row": 0,
+                  "shortLabel": "Identity",
+                  "subtitle": "重入幂等",
+                  "tone": "kv"
+                },
+                {
+                  "id": "capture",
+                  "label": "检测capture中？",
+                  "detail": "仅有可调用检测时",
+                  "column": 3,
+                  "row": 0,
+                  "shortLabel": "Capture",
+                  "subtitle": "避免图内预热",
+                  "tone": "control"
+                },
+                {
+                  "id": "skip",
+                  "label": "跳过预热",
+                  "detail": "不是全部设备已ready证明",
+                  "column": 3,
+                  "row": 1,
+                  "shortLabel": "Skip",
+                  "subtitle": "guard",
+                  "tone": "neutral"
+                },
+                {
+                  "id": "reduce",
+                  "label": "BF16零值标量",
+                  "detail": "该TP组all_reduce",
+                  "column": 0,
+                  "row": 2,
+                  "shortLabel": "Reduce",
+                  "subtitle": "各rank同序",
+                  "tone": "communication"
+                },
+                {
+                  "id": "sync",
+                  "label": "device synchronize",
+                  "detail": "等待实际完成",
+                  "column": 1,
+                  "row": 2,
+                  "shortLabel": "Sync",
+                  "subtitle": "完成栅栏",
+                  "tone": "control"
+                },
+                {
+                  "id": "mark",
+                  "label": "WeakSet.add",
+                  "detail": "同步完成才登记",
+                  "column": 2,
+                  "row": 2,
+                  "shortLabel": "Mark",
+                  "subtitle": "本地身份",
+                  "tone": "kv"
+                },
+                {
+                  "id": "meta",
+                  "label": "构建GBSA schedule",
+                  "detail": "既有metadata算子",
+                  "column": 3,
+                  "row": 2,
+                  "shortLabel": "META",
+                  "subtitle": "调用",
+                  "tone": "compute"
+                },
+                {
+                  "id": "new",
+                  "label": "重建新device_group",
+                  "detail": "不同对象，应重新warm",
+                  "column": 0,
+                  "row": 3,
+                  "shortLabel": "New group",
+                  "subtitle": "独立身份",
+                  "tone": "control"
+                },
+                {
+                  "id": "fail",
+                  "label": "通信/同步报错",
+                  "detail": "不得登记成功或宣告Ready",
+                  "column": 1,
+                  "row": 3,
+                  "shortLabel": "Failure",
+                  "subtitle": "独立核实",
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "entry",
+                  "to": "guard",
+                  "label": "检查"
+                },
+                {
+                  "from": "guard",
+                  "to": "known",
+                  "label": "有效组"
+                },
+                {
+                  "from": "guard",
+                  "to": "skip",
+                  "label": "无/单卡"
+                },
+                {
+                  "from": "known",
+                  "to": "capture",
+                  "label": "首次"
+                },
+                {
+                  "from": "known",
+                  "to": "skip",
+                  "label": "已登记"
+                },
+                {
+                  "from": "capture",
+                  "to": "skip",
+                  "label": "是"
+                },
+                {
+                  "from": "capture",
+                  "to": "reduce",
+                  "label": "否"
+                },
+                {
+                  "from": "reduce",
+                  "to": "sync",
+                  "label": "完成"
+                },
+                {
+                  "from": "sync",
+                  "to": "mark",
+                  "label": "成功"
+                },
+                {
+                  "from": "mark",
+                  "to": "meta",
+                  "label": "继续"
+                },
+                {
+                  "from": "skip",
+                  "to": "meta",
+                  "label": "继续原路径"
+                },
+                {
+                  "from": "new",
+                  "to": "reduce",
+                  "label": "新身份"
+                },
+                {
+                  "from": "sync",
+                  "to": "fail",
+                  "label": "失败"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3
+              ],
+              "text": "固定85c061c新增_prewarm_gbsa_hccl，在_build_schedule调用metadata前执行。BF16零值元素每rank仅2字节有效payload，但通信初始化、协议及device synchronize耗时不可从数据量推断。WeakSet绑定device_group对象；refresh不重复，新组重新warm；同步异常则不会执行add。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "这个候选的函数并未按CANN或驱动版本gate；捕获guard只在device_module具备可调用is_current_stream_capturing且为true时生效。仅本地记忆不能证明其它rank也走了同样路径；不同rank的collective顺序错误仍可能阻塞。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实验证据：关闭graph并不足以消除顺序问题",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者报告的比较（非本站实测）",
+              "columns": [
+                "组合",
+                "观察",
+                "结论边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "4卡TP4，glue graph=1",
+                    "在bs16主图捕获后glue graph调用失败",
+                    "不是只在第一张主图capture"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "4卡TP4，glue graph=0",
+                    "bs16捕获后bs12 metadata构造失败",
+                    "关闭glue graph仍失败"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "两rank独立eager：META16→首次HCCL→META12",
+                    "失败，errcode:1 execute kernel param invalid",
+                    "不依赖完整SGLang或NPUGraph"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "两rank独立eager：HCCL→META16→HCCL→META12",
+                    "通过",
+                    "作者顺序对照，不知重复次数"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "两rank：HCCL→META16→NPUGraph(HCCL)→META12→NPUGraph(HCCL)",
+                    "通过",
+                    "作者公开表格；未独立运行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "4卡作者临时一次dummy all_reduce",
+                    "各batch捕获和glue=1通过",
+                    "不是候选#62508真实部署复测"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62508 PR作者本地测试",
+                    "82 passed / 266 skipped；16个NPU测试全跳过；compileall通过",
+                    "没有910B2+CANN9.3实验环境，未验证真实修复"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者正文和具体最小复现显示第一条META本身PASS，首次通信后第二条META才FAIL；标题中的“if called before first”是触发顺序描述，不能误读为首条调用立即失败。实际错误设备AICPU errcode1/0x2a，主机stream synchronize507018，栈展示的是同步报错地点，不能单凭它定位参数值坏了。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "PR仍Open，作者向原报告者请求4×910B2双glue开关复测；未取得回复。固定父提交只包含原路径的直接调用，未证明它就是报告者main SHA。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：启动时多一次通信，有条件地交换确定性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "候选不改变现有metadata的参数/输出接口；代价是首次构建schedule之前每个有效device_group多一次all-reduce与一次设备同步。新增同步可能增加首次启动时间，当前未给性能测量。后续相同组调用依靠WeakSet跳过，不等于在所有并发重入、设备异常恢复或图捕获路径都已验证。"
+            },
+            {
+              "type": "table",
+              "caption": "选择与风险",
+              "columns": [
+                "方案",
+                "已知",
+                "待验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者关闭glue graph",
+                    "仍失败",
+                    "只改变捕获形式，非顺序修复"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "禁用全部graph",
+                    "两rank无图也能重现",
+                    "不能把禁图作为可靠修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "每次metadata都warm",
+                    "可能重复collective/同步",
+                    "违反每组仅一次目标，增加开销与集体顺序风险"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "候选按组预热",
+                    "源码及mock guard证据",
+                    "所有rank同序、冷启动耗时、实际CANN/HDK兼容及正确性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "更换驱动/CANN候选组合",
+                    "作者使用旧HDK",
+                    "需厂商支持矩阵和受控匹配复验；不可盲升"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "若某rank先在capture里跳过warm，另一个rank先执行warm，两条集体序列可能不一致。这是独立安全验收的反例，不是已有作者事故。真实实现的捕获状态与分布式初始化一致性需要在具体部署拓扑中验证。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "排障手册：不要被同步错误栈和首次成功误导",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "见到AICPU参数非法与ACL synchronize507018，先冻结模型、后端路径、CANN/torch_npu/HDK、镜像SHA、卡型与TP组。用同一进程/组的操作序号记录首次metadata、第一次真正TP通信所有rank完成及后续metadata；区分首batch和下一batch的初始化阶段。若无同路径同错误，停止套用此根因。"
+            },
+            {
+              "type": "table",
+              "caption": "证据采集与停止判据",
+              "columns": [
+                "检查",
+                "判据",
+                "下一步"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本与路由",
+                    "qsa.py目标路径、use_npu_qsa_block_path、实际TP",
+                    "无目标路径时不要归因本bug"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "顺序",
+                    "首META成功、首次HCCL及下一META触发错误",
+                    "独立同条件顺序A/B，若均失败先查算子输入/版本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "集体调用",
+                    "所有rank参与同组按相同顺序完成",
+                    "有差异先查拓扑、初始化约定和超时"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "graph分形态",
+                    "bs16及bs12、多batch、glue=0/1和无图",
+                    "若只有特定shape失败，不直接归因HCCL"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务完成",
+                    "组件Ready之外，相同业务请求完整终止且内容正确",
+                    "失败不放量；记录启动预算与steady阶段SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "不允许仅凭已合并的模型支持或本地mock宣称升级可用。真实变更前应保留已验证版本；候选仍Open，需由既有测试/发布责任方在授权环境验收。这里只提供证据路径，不提供实际设备操作。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU教学：顺序、身份与guard的22项断言",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "order-contract.py为独立纯Python事件账本，用“首次metadata早于首次通信并完成”的布尔历史模拟作者观察结果；不模拟CANN/AICPU，并不能证明内部失效机理。真实的组初始化失败、设备错误或异步行为需要硬件复验。"
+            },
+            {
+              "type": "table",
+              "caption": "教学负控与对照",
+              "columns": [
+                "场景",
+                "观察",
+                "含义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "META→reduce→sync→META",
+                    "第一成功、第二失败",
+                    "再现公开顺序关系的抽象"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "warm reduce→sync→META及refresh",
+                    "成功，同组reduce只1次",
+                    "验证事件先后与幂等"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "新组对象",
+                    "再执行warm",
+                    "全局布尔会漏新组"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "TP1/无组/distributed未初始化",
+                    "不登记、不预热",
+                    "跳过不表示设备健康"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "首次调用已在capture",
+                    "不预热，未有完成证据",
+                    "不能假设组已热"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "注入sync失败",
+                    "不登记，下次可复验",
+                    "账本不允许虚假完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "四rank同序 vs 一rank漏warm/反序",
+                    "同序通过，不匹配拒绝",
+                    "仅教学序列审计，非真实collective验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "22项实际断言全部本地CPU通过。上游PR的测试直接mock metadata、all_reduce和synchronize，验证顺序/重复refresh/新组/TP1/capture；本站另加未初始化、group为空、sync错误和rank序列反例。实际NPU测试为16个skip。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "目标设备验收矩阵：用最小硬件隔离逐级推进",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待授权硬件验证，非已完成",
+              "columns": [
+                "阶段",
+                "配对条件",
+                "停止或通过"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "独立最小复现",
+                    "同一设备、同CANN与驱动、同输入，新进程各跑两种顺序",
+                    "记录各rank真实结果及错误；只有顺序改变结果才支持该假设"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "平台对照",
+                    "厂商认可的HDK/CANN配套组合，与原作者组合分别固定",
+                    "不把不同硬件/镜像同时改变的结果归因预热"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "引擎改动",
+                    "候选实际SHA、同TP4、两种glue配置、多batch捕获",
+                    "候选未通过全部必要形态不得推全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "组生命周期",
+                    "独立冷启动、重复刷新、新group重建及合法不同TP",
+                    "同一组一次完成；新组独立；各rankcollective顺序一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务与SLO",
+                    "首条完整业务请求、后续请求、冷态与暖态分布",
+                    "Ready和捕获成功均非最终通过；完整输出、退出及恢复都验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "负控",
+                    "TP1、其它后端、不触发错误的版本、真实故障路径",
+                    "防止预热误触发或被误当万能修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议记录每个阶段关键信号的时间、首次失败位置、capture形态和最终服务请求完整性。测量新初始化时延需与相同版本/形态配对；不能从2字节输入直接假定零代价。未测指标标未知。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待确认：驱动配套、目标候选与主干归属",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "截至核验PR仍Open，未见报告者对85c061c进行4×910B2+CANN9.3真实复验；旧驱动与指定CANN的正式支持状态、较新HDK上的最小复现、底层AICPU为何在HCCL之后拒绝metadata仍未知。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                5,
+                6
+              ],
+              "text": "正式v1.0.1没有该固定路径，未来是否合并及后续正式tag包含情况需跟踪。不同910B代际、910C、vLLM-Ascend、其他Attention、H20不做迁移性结论。"
             }
           ]
         }
@@ -10297,6 +11384,10 @@
       {
         "title": "排查：冷启动瞬态内存和服务驻留空间为何分开",
         "path": "/radar/vllm-extensible-kv-startup-memory-lifetimes/"
+      },
+      {
+        "title": "昇腾 QSA/HCCL 首次通信：顺序和旧 HDK 故障边界",
+        "path": "/radar/sglang-ascend-gbsa-hccl-initialization-order/"
       }
     ],
     "report": {
@@ -11834,6 +12925,10 @@
       {
         "title": "昇腾 Decode KV pool：HDK 版本与角色准入",
         "path": "/radar/vllm-ascend-decode-kv-pool-hdk-role-gate/"
+      },
+      {
+        "title": "昇腾 QSA/HCCL 首次通信：顺序和旧 HDK 故障边界",
+        "path": "/radar/sglang-ascend-gbsa-hccl-initialization-order/"
       }
     ],
     "report": {

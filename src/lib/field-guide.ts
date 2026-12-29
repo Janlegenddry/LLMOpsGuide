@@ -109,6 +109,237 @@ export const fieldPaths: FieldPath[] = [
     ],correct:1},
     boundary:'推理 RSI 是可递归改进的推理服务与验证闭环，不等同单一 InferRSI 项目或自动调参。真实生产放量必须走既有批准路径。',
   },
+  {
+    "id": "ready-first-request",
+    "short": "Ready 后首慢",
+    "symptom": "Pod Ready、健康检查成功，但第一条业务请求明显慢",
+    "question": "热过的是进程、设备、业务形态，还是恰好相同的前缀？",
+    "first": "固定同一启动轮次、实际镜像与实例，记录启动/探针结束、业务请求进入和首个有效响应；配对相同形态不同前缀、相同前缀不同 schema、同条件重复请求。不要先认定 kernel 未预热。",
+    "evidence": [
+      {
+        "name": "启动与探针",
+        "look": "区分 HTTP Ready/health、实际执行设备探针、启动 warmup 使用的请求及 graph capture 形态；记录是否跳过或降级。"
+      },
+      {
+        "name": "首慢的阶段",
+        "look": "同一请求对齐网关/引擎入口、grammar 编译等待、首次模型入批、图重放或 eager 路径、前缀命中及首个有效输出。"
+      },
+      {
+        "name": "匹配反例",
+        "look": "独立重启轮次、同长度不同前缀、同前缀不同 schema、同形态重复；保留是否完整成功及冷/热组分布，不能用两个请求代表P95。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "差异只随首个新 schema、前缀或特定 graph 形态出现",
+        "next": "仅对该变量做隔离对照，检查对应缓存、编译或 eager 路径，匹配证据后才定位；不因Ready或第二次快就改GPU参数。"
+      },
+      {
+        "condition": "冷/热均慢，或请求尚未到达引擎，或没有可对齐的观测",
+        "next": "转回网关/入队与持续慢的排查；若不能重置状态或缺足量样本，停止定因并标为证据不足。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "Ready、Warmup 与业务形态覆盖",
+        "href": "/radar/inference-ready-first-request-warmup-coverage/#report-mechanism",
+        "task": "对照 SGLang v1.0.1/vLLM v0.36.0 健康探针、初始化和请求路径分别做了什么。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "Qwen4-35B-A3B Ascend 长上下文准入",
+        "href": "/radar/qwen4-ascend-long-context-admission/#report-evidence",
+        "task": "区分初始化未完成与真正Ready后的请求；一条长请求完成也不证明并发SLO。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "首慢反例的轻量 CPU 配对矩阵",
+        "href": "/radar/inference-ready-first-request-warmup-coverage/#report-experiments",
+        "task": "复算同长度不同prefix、不同schema、持续eager与网关等待的教学案例，各自提出可反驳的观察。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "Pod Ready 不等于扩容生效",
+        "href": "/radar/llmd-prefix-affinity-ready-to-goodput/#report-evidence",
+        "task": "区分新实例持有计算能力与实际获得有效流量、满足SLO，避免把冷端未收到流量认成GPU慢。"
+      }
+    ],
+    "quiz": {
+      "context": "教学数据：服务Ready后，第一条schema A请求TTFT 900ms，第二条同shape不同prefix的A请求110ms，第三条首次schema B请求920ms。各组均为cache miss；相同模型执行路径与排队时间可对齐，CPU grammar编译仅A/B首次出现。",
+      "question": "下一步最有区分力的验证是什么？",
+      "choices": [
+        {
+          "label": "GPU一定没预热，扩大CUDA Graph捕获范围。",
+          "feedback": "不同schema均只在首次变慢，且已有编译线索；没有形态相关GPU路径证据，不能直接改graph。"
+        },
+        {
+          "label": "固定前缀、形态和路径，独立冷启动重复A/B顺序及编译观察。",
+          "feedback": "正确。当前证据支持schema编译假设，独立重置和反序对照用于区分首次编译与其它冷状态；尚不能宣布生产根因。"
+        },
+        {
+          "label": "第二条快，说明全业务已经完成warmup。",
+          "feedback": "首次B仍慢，证明该判断被反例击穿；一个热形态不代表所有请求。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "固定版本源码显示不同探针/初始化路径，并非证明所有模型必遇grammar首次开销；教学数据不来自真实服务，实际冷态分布需匹配流量与硬件独立复测。"
+  },
+  {
+    "id": "503-endpoint-ejection",
+    "short": "503 后误摘流",
+    "symptom": "503 突增后，健康推理实例被摘流，流量集中到剩余实例",
+    "question": "503 是输入拒绝、临时过载、上游连接失败，还是引擎真故障？",
+    "first": "按单个请求、路由决策、attempt、选中实例及发生阶段串联客户端错误、网关响应来源与引擎日志。先区别请求失败和实例故障，再看摘流结果。",
+    "evidence": [
+      {
+        "name": "响应来源",
+        "look": "确认HTTP或gRPC、upstream响应耗时头、响应码/错误内容、是否由中间层合成；P/D分别找真正失败阶段，不能一律归给Decode。"
+      },
+      {
+        "name": "实例证据",
+        "look": "核对占用槽位与准入条件、设备/进程状态、合法短请求是否成功，识别输入过大拒绝和真的无法服务。"
+      },
+      {
+        "name": "摘流与负载",
+        "look": "固定路由/引擎版本和健康过滤参数，观察该实例的连续失败计数、摘流时点、剩余容量/流量分布，以及恢复后低负载独立请求。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "拒绝只由超限输入或明确过载触发，匹配合法对照仍正常",
+        "next": "先检查准入错误映射和健康过滤的来源归因；验证失败计数及其它请求是否被波及，不将请求错误直接当实例故障。"
+      },
+      {
+        "condition": "合法独立对照也失败，或响应归属/阶段不清楚",
+        "next": "以独立健康与引擎证据排查真故障；无来源或无对照则停止定因，不能为避免误摘流而关闭健康保护。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "SLO 分母：请求失败、重试和合格吞吐",
+        "href": "/radar/inference-request-level-slo-goodput-contract/#report-mechanism",
+        "task": "区分用户逻辑请求和实际attempt，两类失败账本不要混用。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "llm-d/vLLM 503 错误归因公开反例",
+        "href": "/radar/llmd-vllm-503-endpoint-ejection-attribution/#report-evidence",
+        "task": "核对真实EPP/Envoy但替代引擎的20次请求实验及固定vLLM准入条件，避免扩大到所有GPU。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "错误归因与摘流的 CPU 教学负控",
+        "href": "/radar/llmd-vllm-503-endpoint-ejection-attribution/#report-experiments",
+        "task": "复算超限输入、队列满和连接拒绝的503分类，对照502/gRPC及间歇200，记录误摘流影响。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "冷回流与二次过载：llm-d 恢复边界",
+        "href": "/radar/llmd-cold-recovery-prefix-cascade/#report-evidence",
+        "task": "理解已恢复实例再接流量为何仍可雪崩；先核对可用容量与缓存冷热再谈流量恢复。"
+      }
+    ],
+    "quiz": {
+      "context": "教学状态：A、B两个实例平时均可服务合法短请求。A一个客户端连续发送5次远超约定上限的请求，每次503，合法短请求直连仍成功；网关摘掉A后，另一组新请求全部跑到B。未核实当前健康过滤版本及真实503来源。",
+      "question": "现在最优先做什么？",
+      "choices": [
+        {
+          "label": "503数量足够，已经证明A的GPU损坏。",
+          "feedback": "连续拒绝与设备损坏不是同一证据。合法请求仍成功，需要查入参拒绝、来源及路由计数。"
+        },
+        {
+          "label": "永久关闭健康过滤，避免任何503触发摘流。",
+          "feedback": "这样可能放过真实服务故障。公开修复也有响应来源、协议和阶段条件，不是禁止摘流。"
+        },
+        {
+          "label": "固定请求对照及版本，核对503来源、失败计数和A/B流量变迁。",
+          "feedback": "正确。可以先怀疑请求级错误污染实例健康判断，但仍需要来源、版本与对照证据；若合法基线也失败，应改走真故障路径。"
+        }
+      ],
+      "correct": 2
+    },
+    "boundary": "llm-d主干修复与vLLM v0.36.0 证据有版本/协议条件；某些真实引擎503也可能被该修复视作上游响应，不是健康保证。P/D与gRPC需独立核实。教学不得直接用于生产过滤或放量。"
+  },
+  {
+    "id": "stream-final-contract",
+    "short": "200 却无答案",
+    "symptom": "HTTP 200 甚至收到 [DONE]，用户却无正文或流提前停止",
+    "question": "协议完成、业务要求完成、实际交付完成，究竟哪一个失败了？",
+    "first": "按同一请求与attempt保存脱敏原始流帧、客户端接收时刻、最终组装字段和接口类型；先冻结本次任务期望（文本、JSON或工具调用等），不要仅凭HTTP状态或最后一帧判断。",
+    "evidence": [
+      {
+        "name": "完整协议",
+        "look": "核对实际endpoint/版本定义的终态、finish_reason、错误事件、[DONE]/EOF（不能把Chat契约移植到Responses）；记录第一条和最后一条有效数据。"
+      },
+      {
+        "name": "业务最终字段",
+        "look": "重组content、reasoning与tool增量；区分预期工具调用、长度截止、拒绝与真正空正文；JSON按最终内容解析并匹配schema，不从reasoning强捞答案。"
+      },
+      {
+        "name": "交付及结算",
+        "look": "比较直连引擎和网关转发的同条件最终内容/终态；排除合并chunk、客户端取消与主动限长；取消后核对引擎请求是否终止和资源是否归还。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "协议按约定终结，但最终内容缺失或schema不匹配",
+        "next": "先查实际模型模板、默认thinking/grammar与解析器的耦合；做显式开关与缺省的匹配复验，缺少字段不能算成功。"
+      },
+      {
+        "condition": "错误、异常EOF、丢帧、取消或仅转发侧失败",
+        "next": "核对完整流与引擎结算，按真实协议区分预期终止与故障；若原始帧或契约未知，停止宣布成功/根因，不盲重试。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "请求级 SLO：有效输出、完整成功和goodput",
+        "href": "/radar/inference-request-level-slo-goodput-contract/#report-mechanism",
+        "task": "查TTFT/TPOT按数据帧计时的区别，理解完整成功分母不能忽略超时。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "DeepSeek 默认 Thinking 与 JSON 正文为空",
+        "href": "/radar/sglang-deepseek-default-thinking-json-contract/#report-evidence",
+        "task": "核对两次已合并PR分别更改的模板/grammar判定及测试边界，不把合并等同正式镜像验收。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "流式输出完整性实验",
+        "href": "/labs/stream-gate/",
+        "task": "逐帧回放reasoning-only、错误后DONE、长度截止与工具输出；判断协议成功和任务成功为何不同。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "SGLang 流式交付与取消双门禁",
+        "href": "/radar/sglang-stream-delivery-cancellation-gate/#report-acceptance",
+        "task": "分别检查正常完成、取消时引擎资源释放及直连/网关不同路径，而非仅看客户端退出。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：预期返回 {answer: string} 的Chat兼容JSON文本；HTTP200，reasoning字段内有符合schema的JSON，最终content为空，finish_reason=stop，随后[DONE]；没有tool请求或被批准的reasoning回退规则。",
+      "question": "哪项结论最准确？",
+      "choices": [
+        {
+          "label": "终态已观察到，但最终JSON正文任务未完成。",
+          "feedback": "正确。正常终态不证明业务字段有效；重组最终content再按schema验证，reasoning不能冒充最终答案。"
+        },
+        {
+          "label": "[DONE]已到，整个用户请求必然成功。",
+          "feedback": "[DONE]仅证明对应传输标记被接收，不能证明最终content和业务契约正确。"
+        },
+        {
+          "label": "所有空正文都是引擎崩溃，直接重启。",
+          "feedback": "该例有正常终止，且可能是解析/模板状态错位；还需匹配对照。工具调用等任务空正文也可能合规。"
+        }
+      ],
+      "correct": 0
+    },
+    "boundary": "教学只约束本例Chat兼容文本/JSON任务；实际Responses、工具、拒绝、限长、取消、多个choice等各有契约。固定SGLang PR不能证明所有入口、模型或生产版本已修复。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

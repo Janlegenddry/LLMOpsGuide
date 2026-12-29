@@ -68,7 +68,7 @@ export const learningPath = [
 export const entries: NoteEntry[] = [
   { title: "KV 身份实验：等长错头与 Canary", description: "改变 attention TP4/TP8，追踪四个逻辑 head、L3 key 碰撞、安全 miss 与 Canary 自洽错误和 source 覆盖。", href: "/labs/kv-identity/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","KV Cache","HiCache","稳定性"], keywords: ["TP","namespace","逻辑 head","错头","Canary","L3","交互实验"] },
   { title: "Agent 路由实验：96% 命中，为什么还会等？", description: "调整 P 余量、缓存命中与可信度、D 槽位，在同一合成时间轴对比缓存优先与准入感知的请求去向、等待与首 token。", href: "/labs/agent-routing/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","Agent 调度","PD 分离","KV Cache"], keywords: ["TTFT","首 token","vLLM-Router","KV 索引","剩余工作","交互实验"] },
-  { title: "推理排障路线：从现象到证据", description: "围绕 TTFT 首字变慢、P/D 交接阻塞、KV 命中异常、推理 RSI 晋级，沿证据、公开案例、机制实验和自测走完一次判断。", href: "/field-guide/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","可观测性","PD 分离","KV Cache","推理 RSI"], keywords: ["TTFT","首字慢","故障排查","KV 身份","SLO","推理稳定性","研读路线"] },
+  { title: "推理排障路线：从现象到证据", description: "七条真实问题路线：TTFT、P/D 交接、KV 命中异常、推理 RSI、Ready 首慢、503 误摘、HTTP 200 空答案。先证据后案例、实验和自测。", href: "/field-guide/", section: "推理服务", status: "已发布", updated: "2026-12-29", topics: ["推理服务","可观测性","PD 分离","KV Cache","推理 RSI"], keywords: ["TTFT","首字慢","故障排查","KV 身份","SLO","推理稳定性","研读路线","Ready","warmup","503","流式完整性"] },
   { title: "KV 已经传完，为什么 Decode 还没接管？", description: "回放 P/D 交接，同一请求的四组 KV、控制信息、等待区间和模拟 Trace；可编辑反例。", href: "/handbooks/pd-handoff/", section: "推理服务", status: "已发布", updated: "2026-12-25", topics: ["推理服务", "PD 分离", "KV Cache", "可观测性"], keywords: ["交互手册", "Trace", "接管", "TTFT"] },
   {
     title: "加速卡与 R-Fork：硬件 3D 实验室",
