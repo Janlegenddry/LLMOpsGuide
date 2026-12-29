@@ -554,6 +554,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'固定 TorchTPU v0.34.0 公开证据仅为 Ironwood 单机及列明模型；本站 CPU 反例是局部逻辑验证，不证明 H20、昇腾910、多机、真实生成质量或生产SLO。',
   },
 
+  {
+    id:'request-migration-contract',short:'运行中迁移',symptom:'升级、热点或故障需要迁移正在生成的请求，能否真正不中断？',
+    question:'恢复的是整进程、请求计算状态，还是客户端看到的连续输出？',
+    first:'先确认当前实际版本和支持路径，将已接收请求、计算进度、已生成 token、已发送游标、客户端确认与唯一 owner 分开记录。不要把整进程 checkpoint、P/D 交接、KV 缓存复用和单请求迁移当成一种能力。',
+    evidence:[
+      {name:'计算状态与兼容性',look:'记录固定模型/权重/并行布局、KV 内容身份与实际可恢复边界、采样历史和待生成状态；整进程 checkpoint 注意 pause/idle、所有 rank、未完成异步传输与实际 prepared 状态。'},
+      {name:'输出所有权',look:'关联 request/attempt/epoch 和有序输出；比较已生成未发送、已发送及客户端确认的游标，任何时刻只有一个有权提交输出的 owner。仅服务端发送计数不能证明客户端收到了。'},
+      {name:'失败和恢复',look:'在授权隔离测试中分别观察目标就绪、旧 owner 撤销、丢失/重复/乱序、断链后客户端恢复语义、终止和资源清理；记录迁移失败时本地续跑、失败终止或回退的条件。'},
+    ],
+    branches:[
+      {condition:'只有 KV/进程恢复或已有 P/D 重建成功',next:'仅确认该路径的局部恢复；不能标记为单请求任意迁移或无损客户端流恢复，需补齐请求和协议的状态契约。'},
+      {condition:'目标接管但客户端确认或旧 owner 撤销证据缺失',next:'不承诺 exactly-once；仅在协议和证据完备时接续，其他情形应明确失败或使用可证明的回退。禁止两个 owner 同时提交。'},
+    ],
+    links:[
+      {stage:'原理',title:'SGLang：整进程 checkpoint、P/D 重建与单请求迁移',href:'/radar/sglang-request-checkpoint-live-migration-contract/#report-mechanism',task:'追踪固定 v1.0.1 已实现路径与开放提案，区分计算、输出、外部捕获和实际恢复条件。'},
+      {stage:'公开案例',title:'Dynamo：sidecar 迁移错误与边界',href:'/radar/dynamo-sidecar-migration-error-boundaries/#report-evidence',task:'阅读实际公开版本支持与异常边界，不把已有 P/D 路由能力等同任意请求 checkpoint。'},
+      {stage:'动手验证',title:'本地请求序列：游标、epoch、单owner、断链负控',href:'/radar/sglang-request-checkpoint-live-migration-contract/#report-experiments',task:'逐项判断已生成未发送和已发送未确认；用合成序列验证重复/漏 token，明确不能证明真实网络恢复。'},
+      {stage:'补充反例',title:'请求 RID 世代与迟到流式清理',href:'/radar/sglang-stream-rid-generation-cleanup/#report-evidence',task:'核对旧世代状态、迟到事件和清理边界，避免复用同一 RID 就视为同一次输出。'},
+    ],
+    quiz:{context:'纯教学：源实例已生成 10 个 token、服务端已发送 8 个，客户端最后确认位置未知。备用实例重建了相同 KV，旧实例 owner 尚未撤销。',question:'当前能否宣称无损迁移并继续流式输出？',choices:[
+      {label:'可以，KV相同即证明从第9个token续接。',feedback:'KV只是部分计算状态；服务端发送8个不证明客户端真正接收了8个。'},
+      {label:'不能。先验证唯一owner、采样和输出状态，确认客户端游标/协议；缺证据时明确失败或回退。',feedback:'正确。计算恢复、输出所有权和客户端连续交付必须分别验证。'},
+      {label:'可以，两实例同时输出可避免断流。',feedback:'两个输出owner可能产生重复、乱序和不同状态；必须有可验证的唯一提交者。'},
+    ],correct:1},
+    boundary:'SGLang #62859 为开放提案，并非当前已交付任意单请求迁移。当前固定 v1.0.1 仅核实报告列明机制，CPU教学验证不代表 H20/910、AIGW 或任何线上服务无损升级。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
