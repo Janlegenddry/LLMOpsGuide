@@ -112865,6 +112865,838 @@
   },
   {
     "schemaVersion": 1,
+    "id": "rtp-llm-production-reliability-contracts",
+    "kind": "analysis",
+    "title": "RTP-LLM 生产可靠性：从失败请求画像到资源结算、版本演进三层门禁",
+    "summary": "补录RTP-LLM公开论文：一个MaaS集群约80天，失败请求连接/RPC、执行deadline、分配/过载和缓存传输分层统计。拆解worker资源安全、跨实例可用性、共享组件回归；给出独立教学反例，不外推任何生产指标。",
+    "publishedAt": "2026-10-31",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "故障分析",
+      "服务调度",
+      "KV Cache",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "RTP-LLM 论文 v1：生产可演进与可靠性（§5–8）",
+        "url": "https://arxiv.org/html/2611.00967v1",
+        "review": {
+          "category": "paper",
+          "publisher": "RTP-LLM authors (Alibaba, Peking University, Zhejiang University)",
+          "status": "attributed",
+          "note": "固定v1 HTML原文直接读取，作者生产观察与本站纯CPU教学分开；未核实论文实验的内部数据。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-10-31",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "arXiv 版本与提交记录",
+        "url": "https://arxiv.org/abs/2611.00967v1",
+        "review": {
+          "category": "paper",
+          "publisher": "RTP-LLM authors",
+          "status": "attributed",
+          "note": "固定预印本版本；同一论文的版本核对，不是独立测量。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-10-31",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RTP-LLM 项目公开 README",
+        "url": "https://github.com/alibaba/rtp-llm",
+        "review": {
+          "category": "community",
+          "publisher": "Alibaba RTP-LLM official repository",
+          "status": "attributed",
+          "note": "公开网页索引可读，匿名GitHub API/原始文件本轮404，未取得固定代码或实际内部部署清单；不能用项目首页证明论文各机制已落入公开源码。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "作者的故障类型数据是单个集群失败请求内部口径，无法直接用于另一环境；服务保护需独立核对终态、资源和回归证据。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "公开论文描述新容量接管后续请求而非在途流无损迁移，资源引用与结果完成是不同边界。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未取得固定公开源码，未执行作者或用户生产服务。",
+        "sourceIndices": [
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "错误率变化是否有相同分母？",
+      "请求结束后KV是否可以重用？",
+      "缺少一组回归时能否放量？"
+    ],
+    "related": [
+      {
+        "title": "请求级 SLO 和 goodput 共同分母",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "P/D 交接和资源结算",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "两种Ready与配对契约",
+        "path": "/radar/sglang-pd-pair-contract-isolation/"
+      },
+      {
+        "title": "输出交付与取消双门禁",
+        "path": "/radar/sglang-stream-delivery-cancellation-gate/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "直接读取arXiv:2611.00967v1固定预印本与项目公开网页搜索证据，未连接作者内部集群。作者统计与本站CPU合成反例、待验证计划逐条区别；无用户公司内部信息或真实部署性能。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：推理稳定性不是单一自愈，而是三层可检验的服务保护",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "RTP-LLM 的公开生产论文提供了一套与日常推理 SRE 很贴近的划分：worker 内资源与状态安全，跨实例的可用性和诊断，以及共享组件演进时的回归与发布验证。对于生产交付，值得单独治理的是失败域、请求终态、状态结算、回归覆盖和可控升级，不是再造 GPU 监控系统。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者记录一个 MaaS 集群约80天的故障分布，其中连接/寻址/RPC类约40.9%，执行错误/生成超时34.6%，内存/KV分配与过载19.4%，缓存装载/传输4.8%。这是失败请求内部占比，不是整个服务的失败率，也不能由此推出任何一个企业的实际故障排序。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "站内本次以公开论文v1和独立教学反例拆解可落地验收：如果旧流已失败而新流能进健康副本，不代表旧请求无损恢复；如果响应结束而输出任务或远端传输仍持有KV，不代表可重用；如果回归只跑了2/3预期配置，不代表覆盖率100%。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：模型适配快与共享服务稳定是同一个工程约束",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文描述从模型特定计算到共同调度、状态管理、并行资源的分工。共享运行层可减少每个新模型重新实现调度/缓存的成本，但共用组件的改动可能伤及其他模型，必须显式检查已有配置。作者将大量模型计算迁回 Python/PyTorch，保留调度和KV管理C++，以减少重复翻译模型代码。"
+            },
+            {
+              "type": "table",
+              "caption": "论文表1：四次模型适配的变更行数（作者统计；不是工时）",
+              "columns": [
+                "模型",
+                "model层 / serving层",
+                "可用解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "DeepSeek-V4",
+                    "19749 / 5207",
+                    "异构状态要求使共享runtime也需扩展"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "GLM-5.2",
+                    "423 / 38",
+                    "复用已有MLA/专家和请求机制"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "MiniMax-M3",
+                    "10448 / 91",
+                    "模型侧稀疏、量化等变化占比高"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3.5",
+                    "884 / 2",
+                    "复用前代线性注意力组件"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "行数是相对于论文口径的变更，不代表开发难度、测试覆盖率或问题严重度。一次运行层改动虽只有几十行，如果影响共同资源所有权，仍可能是高风险发布。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：三个故障域怎样隔离",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "状态与数据生命周期：完成业务不等于释放资源",
+              "caption": "原创对照图，以论文§5.1为结构来源，非真实运行时序或源码调用链。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "admit",
+                  "label": "准入与调度",
+                  "detail": "限制当前批次、token工作；路由估算与实际分配分别验。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "allocate",
+                  "label": "KV资源检查",
+                  "detail": "初始化与增长必须确认可用，分配失败结束受影响请求。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "ready",
+                  "label": "加载与可用性",
+                  "detail": "提交传输≠目标可读；必须收到成功完成。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "execute",
+                  "label": "模型执行",
+                  "detail": "维护本轮计算与跨迭代持久状态。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "finish",
+                  "label": "请求终止",
+                  "detail": "正常结束、错误/超时进入清理路径。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "output",
+                  "label": "输出任务结算",
+                  "detail": "待处理任务及使用设备缓冲的操作先结束。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "owner",
+                  "label": "引用归零",
+                  "detail": "请求、缓存连接器、保留前缀独立计数，重复释放受护栏。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "reuse",
+                  "label": "资源可重用",
+                  "detail": "只在实际所有者结算完成后让无关请求使用。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "admit",
+                  "to": "allocate",
+                  "label": "预算后核对"
+                },
+                {
+                  "from": "allocate",
+                  "to": "ready",
+                  "label": "获得状态"
+                },
+                {
+                  "from": "ready",
+                  "to": "execute",
+                  "label": "成功后使用"
+                },
+                {
+                  "from": "finish",
+                  "to": "output",
+                  "label": "收尾而非强释"
+                },
+                {
+                  "from": "output",
+                  "to": "owner",
+                  "label": "任务确认"
+                },
+                {
+                  "from": "owner",
+                  "to": "reuse",
+                  "label": "所有者归零"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "正向请求链",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "admit",
+                      "allocate",
+                      "ready",
+                      "execute"
+                    ]
+                  },
+                  {
+                    "title": "终态与资源清理",
+                    "tone": "control",
+                    "nodeIds": [
+                      "finish",
+                      "output",
+                      "owner",
+                      "reuse"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者描述调度预算限制的是此轮计算，实际分配检查关注持久状态增长；异步缓存传输有提交与成功发布两个事件，传输上下文仍保有储存引用。非投机的某些 decode-only 路径可异步处理输出，但设备事件与等待仍维持依赖，超时停止响应后收尾任务可以继续安全完成。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "删除前缀保留策略中的引用，不应覆盖正在使用同一块的请求或连接器；故障后的本地释放状态不是对远端写入已停止的充分证明。本页不推断作者公开源码的实现细节。"
+            },
+            {
+              "type": "diagram",
+              "title": "跨实例可达性与版本升级门禁",
+              "caption": "原创运维承诺分层，替代容量只覆盖后续请求；未证明在途SSE无损恢复。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "entry",
+                  "label": "入口冗余",
+                  "detail": "Gateway/Ingress可达，入口与服务实例失败域分开。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "place",
+                  "label": "Master / FlexLB",
+                  "detail": "初始化调度状态，跳过不可用worker，估算未上报的已分配工作。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "worker",
+                  "label": "健康 Worker",
+                  "detail": "对实际state/显存余量执行最终分配检查。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "result",
+                  "label": "新请求完成",
+                  "detail": "记录错误、完整终态与SLO，正常路由不证明旧流无损迁移。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "expected",
+                  "label": "变更配置矩阵",
+                  "detail": "受影响模型、格式、并行布局、硬件与服务路径。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "gate",
+                  "label": "独立回归",
+                  "detail": "行为、性能与清理；缺基线/缺参数点/无效测量单列。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "canary",
+                  "label": "有限生产放量",
+                  "detail": "版本对照错误率、输出异常、时延和资源。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "rollback",
+                  "label": "暂停 / 回滚",
+                  "detail": "回滚路径与人工改路能力是设计条件。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "entry",
+                  "to": "place",
+                  "label": "实际入站"
+                },
+                {
+                  "from": "place",
+                  "to": "worker",
+                  "label": "可选并分配"
+                },
+                {
+                  "from": "worker",
+                  "to": "result",
+                  "label": "客户端语义"
+                },
+                {
+                  "from": "expected",
+                  "to": "gate",
+                  "label": "匹配证据"
+                },
+                {
+                  "from": "gate",
+                  "to": "canary",
+                  "label": "逐层通过"
+                },
+                {
+                  "from": "canary",
+                  "to": "rollback",
+                  "label": "退化时停止"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "容量与可达",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "entry",
+                      "place",
+                      "worker",
+                      "result"
+                    ]
+                  },
+                  {
+                    "title": "版本演进",
+                    "tone": "control",
+                    "nodeIds": [
+                      "expected",
+                      "gate",
+                      "canary",
+                      "rollback"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文报告，入口和控制平面冗余保护各自职责；worker故障后备用容量可接后续请求，不能算在途请求自动迁移。FlexLB 仅将已初始化可调度状态的worker置为可选，考虑尚未进入worker报告的派发工作，worker侧再做实际分配。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：真实作者数据与推论严格分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "论文§7.3：单MaaS集群约80天，失败请求分类",
+              "columns": [
+                "失败类别",
+                "失败请求占比",
+                "实际排障问题"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Worker不可达、连接重置、RPC超时",
+                    "40.9%",
+                    "哪一段未建立/已断开，失败是否隔离；不要仅以HTTP码猜根因"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "执行错误、生成deadline",
+                    "34.6%",
+                    "区分队列、模型执行、输出交付，deadline与取消后资源结算"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "内存/KV分配、过载/资源耗尽",
+                    "19.4%",
+                    "状态预算与实际分配，不能用GPU均值替代单请求资格"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "缓存装载/传输连接、超时、数据传输错误",
+                    "4.8%",
+                    "提交/完成/可用性与持有引用；区分回收与物理停写"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "四类占比合计99.7%，是公开统计显示值（可能有舍入或其他残余，论文未在此交代），不自行补齐或按成功+失败请求总量计算。作者观察后期几乎所有日错误率低于0.01%；同时需求增长、版本变更包括修复和调优。这是时序相关和作者运行观察，未给每个变更的独立因果A/B，不可把降幅全部归给某项功能。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "三个生产应用（聊天、内部代码Agent、客服）各一个集群7天；按小时汇总平均TTFT低于2s、平均TPOT低于20ms，cache hit最高约80–90%，作者称满足各自请求级SLO。没有公开各类P99/具体SLO阈值和负载匹配原始数据，平均曲线不是尾延迟承诺。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：SRE应保护服务契约，而非代替每个团队",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "生产可用性责任边界（建议，不是任何公司的内部组织图）",
+              "columns": [
+                "已有机制",
+                "服务侧应保障",
+                "不能代替"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "弹性扩容与规划",
+                    "真实可接流量、切换后的完成率及边界、可回滚",
+                    "后端容量模型或扩容算法"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "可观测体系",
+                    "统一request/attempt/版本链路的失败归因；缺证据标未知",
+                    "指标平台建设"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "自动自愈",
+                    "判断正确失败域、请求是否能重试以及结算安全；健康对照",
+                    "盲目重启或强制释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "准出/模型评测",
+                    "生产已经运行服务的输出变化与异常告警，回归证据到变更门禁",
+                    "离线模型评测集或质量算法"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文把线上异常信号纳入可靠性：前端可选增量检查重复token模式，用配置的输出标记检测工具调用循环，配合工具解析诊断；即便请求表面成功也留出排查线索。作者只说可选检测和日志/指标，未给误判率、所有模型覆盖或自动处置的成功率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "更具生产意义的考核不是“新增告警数”，而是同一明确故障类型在可比观察窗内：分类覆盖、无法归因率、完整成功、误摘/误重试/回滚、资源终态是否可复查。指标必须从实际业务完成与分母导出。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "落地：从失败分类反推可操作的年度稳定性产出",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "建议先做一份以请求/attempt与版本为主键的失败证据模板，按 worker可达与路由、执行/生成期限、资源分配、缓存传输、结果异常分开。每类必须同时有症状、证据、失败域、可重复的负控与不应自动执行的动作。对异常流的判定保留正文/tool/终态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "用三个独立收据贯穿故障与发布：客户端有效完整结果，worker实际结束/资源所有权，控制面变更或恢复状态。任何一个收据不能代替其余。对于跨节点传输故障特别留意未确认的写入，避免从本地timeout推断物理安全。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先选择既有模型版本与一类问题做只读样本，核对实际受影响范围、另取健康对照、匹配相同软硬件和请求长度分布；在隔离环境运行负控并记录实际缺口。只有独立证据说明某个门禁能够区分坏候选时，才将其纳入已有发布流程。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：四类可复现的错误判定反例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站纯CPU教学 fixture.py 14项断言：5个资源持有条件、4个路由资格/未上报工作、3个回归覆盖、1个新请求容量与旧流完整分离、1个失败分类分母。没有导入RTP-LLM runtime、CPU/NPU/GPU真实模型或生产服务。"
+            },
+            {
+              "type": "table",
+              "caption": "合成条件与正确收据，不是作者实验或线上数据",
+              "columns": [
+                "输入",
+                "诱人的错误判断",
+                "正确边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "请求超时、保留prefix已删除，但transfer引用仍1",
+                    "资源已回收",
+                    "必须等待实际拥有者释放，不能只看请求状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "报告已用6/10、已派发未上报4、新请求需要1",
+                    "还可接4份工作",
+                    "合计11超预算；实际worker分配独立验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "预期三条硬件/配置回归，返回2条pass、第3条缺失或invalid",
+                    "已返回的case100%通过",
+                    "覆盖2/3，缺失不得计pass，第三条有证据才能晋级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "故障worker替换，新请求可完成；旧SSE已断",
+                    "请求无损迁移成功",
+                    "仅证明新容量可用，旧请求必须单独有完整终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "对真实验证的计划：使用授权测试环境、独立样本和真实部署版本，测试错误、超时、取消、健康对照、资源分配失败及小范围路由恢复。禁止为了复现去生产触发故障或强制释放。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：让不同版本不会靠丢样本变好",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文回归原则依据受影响组件选模型、精度、并行布局、服务路径和硬件；在生产release前更广泛回归，保留失败，检查预期参数组合是否完整，标注基线缺失或无效结果。小范围生产放量则比较异常输出、错误率、延迟和资源用量，退化暂停/回滚。"
+            },
+            {
+              "type": "table",
+              "caption": "建议的可交付验收证据（尚未取得目标生产实测）",
+              "columns": [
+                "门槛",
+                "需要证据",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "请求结果与故障分类",
+                    "按offered/accepted/request/attempt去重，完整语义和适用终态",
+                    "缺样本、错归因或未知被算成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "活动引用、缓存和资源收据",
+                    "取消/正常结束、传输与输出task是否真的结算",
+                    "旧generation仍可写入或引用未齐就重用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "关键配置矩阵",
+                    "受影响case、准确版本与真实硬件、预期参数点、baseline/candidate",
+                    "缺失或无效被算pass、只测单模型"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "恢复及回滚",
+                    "后续请求成功、原在途状态、控制路径和人工干预能力各自验证",
+                    "只看到健康实例增加就声称所有流无损恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "目标不是用作者0.01%当本地承诺，也不是套用其事故类别占比；应首先观察自己的可比数据，并对变化标注真实风险、归因置信度与回滚条件。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "未验证：公开论文的工程实践不能自动等同目标栈",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "本次直接读取固定预印本v1（提交2026-10-31）。作者称平台约100模型、每天数百万亿 token；这属于作者部署陈述。没有复跑作者内部环境、实际事故、原始请求时间序列或站内用户生产。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                2
+              ],
+              "text": "公开项目README搜索可读，但匿名 GitHub repo/commit API及raw README本轮均出现404，未取得固定源码。故本页不能断言每个论文机制在公开版本可找到、独立实际验证成功或目标SGLang/vLLM Ascend的具体实现等价。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "可持续跟踪真正的公开代码与发布说明，再将其与目前生产服务的版本、数据布局及真实回归收据逐项对照。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "dynamo-agent-decode-deadline-regulation",
     "kind": "reading",
     "title": "首 token 准时，Agent 却拖慢后半段：Dynamo Decode 每步调速和交互 SLO 的真实代价",

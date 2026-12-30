@@ -2,7 +2,7 @@
 import { withBase } from '../paths';
 ---
 
-<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} data-chapter-index={withBase('/api/chapter-search-index.json')} data-symbol-index={withBase('/api/chapter-symbol-index.json')} aria-labelledby="search-title">
+<dialog class="search-dialog" id="search-dialog" data-search-index={withBase('/api/search-index.json')} data-chapter-index={withBase('/api/chapter-search-index.json')} data-symbol-index={withBase('/api/chapter-symbol-index.json')} data-radar-index={withBase('/api/radar-source-index.json')} data-radar-base={withBase('/radar/')} aria-labelledby="search-title">
   <div class="search-dialog__panel">
     <div class="search-dialog__field">
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20">
@@ -11,7 +11,7 @@ import { withBase } from '../paths';
       </svg>
       <div class="search-dialog__control">
         <label for="search-input" id="search-title">搜索全部知识</label>
-        <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="search-results" aria-expanded="false" aria-describedby="search-count" autocomplete="off" placeholder="例如：TTFT/TPOT 或 RadixCache" />
+        <input id="search-input" type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="search-results" aria-expanded="false" aria-describedby="search-count" autocomplete="off" placeholder="例如：TTFT/TPOT、RadixCache、#62612" />
       </div>
       <button class="search-dialog__close" id="search-close" type="button" aria-label="关闭搜索">Esc</button>
     </div>
@@ -34,6 +34,8 @@ import { withBase } from '../paths';
   import { rankSearch } from '../lib/library-filter';
   import {matchGlossary,glossaryComparison,type GlossaryEntry} from '../lib/glossary-search';
   import { evidenceWanted,matchChapterEvidence,mergeDiscovery,type DiscoveryEntry } from '../lib/chapter-symbol-search';
+  import {explicitSourceQuery,matchRadarCatalog} from '../lib/global-radar-search';
+  import type {SourceIndex} from '../lib/radar-filter';
   import type { ChapterEvidenceRecord } from '../lib/chapter-symbol-index';
   const dialog = document.querySelector<HTMLDialogElement>("#search-dialog");
   const openButtons = document.querySelectorAll<HTMLButtonElement>("[data-search-open]");
@@ -58,6 +60,8 @@ import { withBase } from '../paths';
   let symbolData: ChapterEvidenceRecord[] | null = null;
   let symbolPending: Promise<void> | null = null;
   let symbolFailed = false;
+  let radarData:SourceIndex|null=null,radarPending:Promise<void>|null=null,radarFailed=false;
+  const sourceMode=(query:string)=>scope==='all'&&Boolean(explicitSourceQuery(query));
   let pending: Promise<void> | null = null;
   let failed = false;
   let activeIndex = -1;
@@ -81,25 +85,26 @@ import { withBase } from '../paths';
   function render(query = "") {
     if (!results || !count || !empty) return;
     const effectiveQuery=catalogQuery(query);
-    if (browse) { browse.href = browseBase + (effectiveQuery.trim() ? '?query='+encodeURIComponent(effectiveQuery.trim()) : ''); browse.hidden = scope === 'chapters'; }
+    const wantsRadar=sourceMode(query);
+    if (browse) { browse.href = (wantsRadar ? dialog?.dataset.radarBase || browseBase : browseBase) + (effectiveQuery.trim() ? '?query='+encodeURIComponent(effectiveQuery.trim()) : ''); browse.textContent=wantsRadar?'在 AI Infra 解读中复核原始来源 ↗':'在知识导航中浏览馆藏 ↗'; browse.hidden = scope === 'chapters'; }
     const sameView=query===lastQuery&&scope===lastScope;
     const preserveHref=restoreTarget||(sameView&&selectionTouched?filtered[activeIndex]?.href:null);
     if(!sameView&&!restoreTarget)selectionTouched=false;
     lastQuery=query;lastScope=scope;
     const hadOptionFocus=[...document.querySelectorAll<HTMLAnchorElement>('.search-result')].includes(document.activeElement as HTMLAnchorElement);
-    const wantsChapters = Boolean(query.trim()) || scope === 'chapters';
+    const wantsChapters = !wantsRadar&&(Boolean(query.trim()) || scope === 'chapters');
     const wantsCatalog = scope === 'all';
-    const wantsSymbols=evidenceWanted(effectiveQuery,scope,chapterData);
-    const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed) || (wantsSymbols && symbolFailed);
-    const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed) || (wantsSymbols && !symbolData && !symbolFailed);
+    const wantsSymbols=!wantsRadar&&evidenceWanted(effectiveQuery,scope,chapterData);
+    const unavailable = (wantsCatalog && failed) || (wantsChapters && chapterFailed) || (wantsSymbols && symbolFailed) || (wantsRadar&&radarFailed);
+    const loading = (wantsCatalog && !searchData && !failed) || (wantsChapters && !chapterData && !chapterFailed) || (wantsSymbols && !symbolData && !symbolFailed) || (wantsRadar&&!radarData&&!radarFailed);
 
     if(recovery) recovery.hidden = !unavailable;
-    const topMatches = wantsCatalog ? rankSearch(searchData || [],effectiveQuery) : [];
+    const topMatches = wantsRadar ? (radarData&&searchData?matchRadarCatalog(searchData,radarData,query):[]) : wantsCatalog ? rankSearch(searchData || [],effectiveQuery) : [];
     const chapterMatches = wantsChapters ? rankSearch(chapterData || [],effectiveQuery) : [];
     const proof=wantsSymbols&&chapterData&&symbolData?matchChapterEvidence(chapterData,symbolData,effectiveQuery):[];
-    const termMatches=wantsCatalog?matchGlossary(glossaryData,query):[];
+    const termMatches=wantsCatalog&&!wantsRadar?matchGlossary(glossaryData,query):[];
     const termResults:DiscoveryEntry[]=termMatches.map(t=>({title:t.term,description:t.definition,href:t.href,section:"术语速查 · "+t.category,search:[t.term,...t.aliases].join(" ")}));
-    const ranked=[...termResults,...mergeDiscovery(topMatches,chapterMatches,proof,effectiveQuery)];
+    const ranked:DiscoveryEntry[]=wantsRadar?topMatches:[...termResults,...mergeDiscovery(topMatches,chapterMatches,proof,effectiveQuery)];
     const extra=proof.filter(r=>!chapterMatches.some(c=>c.href===r.href)).length;
 
     // Cap DOM work for broad queries; actual counts remain untruncated.
@@ -116,7 +121,8 @@ import { withBase } from '../paths';
     if(activeIndex>=0&&preserveHref)selectionTouched=true;
     results.innerHTML = "";
     empty.hidden = filtered.length > 0 || loading || unavailable;
-    const matches = scope === 'all'
+    empty.textContent=wantsRadar?'本站收录来源中未找到此明确引用。不等于上游不存在；可核对仓库、PR/Issue 编号或固定 SHA。':'没有找到相关内容。可尝试单个术语、源码符号或从知识导航开始。';
+    const matches = wantsRadar ? `${topMatches.length} 条技术解读来源匹配` : scope === 'all'
       ? `${termMatches.length?termMatches.length+" 个术语 · ":""}${topMatches.length} 项馆藏 · ${chapterMatches.length+extra} 个章节`
       : `${chapterMatches.length+extra} 个章节`;
     count.textContent = (loading ? '正在加载检索索引… · ' : unavailable ? '部分索引暂不可用 · ' : '')
@@ -179,7 +185,7 @@ import { withBase } from '../paths';
       } finally {
         pending = null;
         render(input?.value);
-        if(chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
+        if(!sourceMode(input?.value||'')&&chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
       }
     })();
     return pending;
@@ -203,7 +209,7 @@ import { withBase } from '../paths';
       } finally {
         chapterPending = null;
         render(input?.value);
-        if(chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
+        if(!sourceMode(input?.value||'')&&chapterData&&evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
       }
     })();
     return chapterPending;
@@ -227,8 +233,20 @@ import { withBase } from '../paths';
     })();
     return symbolPending;
   }
+  function loadRadar(){
+    if(radarData||radarPending)return radarPending;
+    radarFailed=false;render(input?.value);
+    radarPending=(async()=>{
+      try{const url=dialog?.dataset.radarIndex;if(!url)throw new Error('Missing radar source index');
+        const response=await fetch(url);if(!response.ok)throw new Error('Radar source index unavailable');
+        const data=await response.json();if(data.version!==1||!Array.isArray(data.records))throw new Error('Radar source index format');
+        radarData=data;
+      }catch{radarFailed=true;}finally{radarPending=null;render(input?.value);}
+    })();return radarPending;
+  }
   function loadWanted() {
     if(scope === 'all' && !failed) void loadIndex();
+    if(sourceMode(input?.value||'')){if(!radarFailed)void loadRadar();return;}
     if((scope === 'chapters' || input?.value.trim()) && !chapterFailed) void loadChapters();
     if(evidenceWanted(catalogQuery(input?.value||''),scope,chapterData)&&!symbolFailed)void loadSymbols();
   }
@@ -286,7 +304,7 @@ import { withBase } from '../paths';
   input?.addEventListener("input", () => { restoreTarget=null;selectionTouched=false;render(input.value); loadWanted(); });
   allScope?.addEventListener("click",()=>chooseScope('all'));
   chapterScope?.addEventListener("click",()=>chooseScope('chapters'));
-  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(catalogQuery(input?.value||''),scope,chapterData))void loadSymbols(); });
+  retry?.addEventListener("click", () => { input?.focus(); if(scope==='all') void loadIndex(); if(sourceMode(input?.value||'')){void loadRadar();return;} if(scope==='chapters'||input?.value.trim()) void loadChapters(); if(evidenceWanted(catalogQuery(input?.value||''),scope,chapterData))void loadSymbols(); });
   dialog?.addEventListener("click", (event) => {
     if (event.target === dialog) closeSearch();
   });
