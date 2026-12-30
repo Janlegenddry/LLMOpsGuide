@@ -161317,7 +161317,7 @@
     "id": "vllm-sleep-drain-wake-control-race",
     "kind": "analysis",
     "title": "vLLM Sleep/Wake 竞态：为什么显示已唤醒，下一请求却把 EngineCore 打挂？",
-    "summary": "作者新Issue #78845：Sleep(wait) 未排空时 Wake 成功，旧Future回调稍后释放内存却未重暂停Scheduler。固定3版本实际函数AST重建竞态，区分生命周期、管理API返回与完整服务准入。",
+    "summary": "作者新Issue #78845：Sleep(wait) 未排空时 Wake 成功，旧Future回调稍后释放内存却未重暂停Scheduler。固定3版本实际函数AST重建竞态，区分生命周期、管理API返回与完整服务准入。 12/30新开放PR #78937：普通与DP pending guard；504组实际方法AST拒绝前副作用对照。",
     "publishedAt": "2026-12-29",
     "reviewedAt": "2026-12-30",
     "topics": [
@@ -161385,6 +161385,50 @@
           "status": "attributed",
           "note": "作者指出已休眠的resume是另一场景；本篇不将二者合并。"
         }
+      },
+      {
+        "title": "开放候选 #78937：统一pause/wake在途保护",
+        "url": "https://github.com/vllm-project/vllm/pull/78937",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "12/30开放未合并；作者单测局部执行、全套pytest collection受torch版本阻碍。"
+        }
+      },
+      {
+        "title": "固定候选 base EngineCore",
+        "url": "https://github.com/vllm-project/vllm/blob/ef0edb0bc5baa8dc5a52d9c78961d99864f63b91/vllm/v1/engine/core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "固定原始source。"
+        }
+      },
+      {
+        "title": "固定候选 head EngineCore",
+        "url": "https://github.com/wlog0654/vllm/blob/568328cafdb5543bce70f91fb8c44784372f42e9/vllm/v1/engine/core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "真实局部方法AST与stub组合验证。"
+        }
+      },
+      {
+        "title": "固定候选测试定义",
+        "url": "https://github.com/wlog0654/vllm/blob/568328cafdb5543bce70f91fb8c44784372f42e9/tests/v1/engine/test_engine_core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "三类新增单测定义，wake tags含None/weights/scheduling。"
+        }
       }
     ],
     "claims": [
@@ -161432,7 +161476,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "作者v0.35.0及main5e2296e44 A10G Qwen3-0.6B复现；固定v0.35.0/v0.36.0/5e2296e44实际Python方法AST，stub scheduler/executor/idle；真实标准Future和callback。未运行HTTP server、GPU/NPU、NCCL或生产。",
+      "scope": "作者v0.35.0及main5e2296e44 A10G Qwen3-0.6B复现；固定v0.35.0/v0.36.0/5e2296e44实际Python方法AST，stub scheduler/executor/idle；真实标准Future和callback。未运行HTTP server、GPU/NPU、NCCL或生产。 12/30补核新开放候选#78937固定base ef0edb0、head 568328c，另执行局部真实方法AST与stub executor/scheduler；非真实设备/HTTP/DP集成。",
       "sections": [
         {
           "id": "conclusion",
@@ -161457,6 +161501,15 @@
                 1
               ],
               "text": "这是状态一致性问题，不是首次请求warmup、模型质量或简单GPU OOM。作者报告的是特定v0.35.0和main dev；v0.36.0固定源可见相同回调结构，本地仅验证方法语义。"
+            },
+            {
+              "type": "paragraph",
+              "text": "新开放#78937提交了明确保护：普通EngineCore的wake_up/resume_scheduler先检查pending callback，DP覆写另含pending_pause与running wave。冲突操作抛RuntimeError，不进入executor.wake或unpause。候选未合并，不表示所有版本已修。",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "basis": "inference"
             }
           ]
         },
@@ -161678,6 +161731,15 @@
                 3
               ],
               "text": "DPEngineCoreProc.resume_scheduler已有pending_pause或wave在途的guard。不能把子类的保护假设覆盖普通EngineCoreProc。实际DP guard拒绝则保留暂停状态；本地只执行guard拒绝支路，未做DP collective。"
+            },
+            {
+              "type": "paragraph",
+              "text": "实际候选判据：普通bool(getattr(_idle_state_callbacks,None))；DP在其上加pending_pause或(engines_running && ignore_start_dp_wave)。普通guard在checkpoint验证之后、tags过滤和executor.wake及scheduler unpause之前；DP resume先走同谓词，EngineCoreProc只在super成功后清reject_new_requests。原Future完成后再wake，不能仅用当前is_sleeping=False替代。",
+              "sourceIndices": [
+                6,
+                7
+              ],
+              "basis": "inference"
             }
           ]
         },
@@ -161770,6 +161832,64 @@
                 1
               ],
               "text": "作者v0.35.0和main5e2296e44都观察到失败；main控制组等待sleep已返回再wake成功。v0.36.0及当日main只比对源、未运行真实GPU。当地CPU AST并不是作者的服务压测复刻。"
+            },
+            {
+              "type": "table",
+              "caption": "新开放候选#78937的验证边界",
+              "columns": [
+                "证据",
+                "观察",
+                "范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者新增wake test",
+                    "tags=None / weights / scheduling；在途拒绝且不触executor，完成后成功",
+                    "测试定义与作者局部执行"
+                  ],
+                  "sourceIndices": [
+                    5,
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "作者新增resume/DP wake test",
+                    "普通resume保留reject_new_requests；DP pending pause拒绝wake",
+                    "全pytest未完成；作者PyTorch2.9.1缺torch._opaque_base"
+                  ],
+                  "sourceIndices": [
+                    5,
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "本站固定方法AST",
+                    "504个在途状态×操作/标签组合都拒绝且无stub副作用",
+                    "普通/DP、checkpoint状态、wake标签、callback及wave条件"
+                  ],
+                  "sourceIndices": [
+                    7
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "恢复对照",
+                    "3个旧/新普通提前wake，对照4个普通排空后操作、1个DP一致状态恢复",
+                    "stub executor/scheduler；无HTTP或真实DP通信"
+                  ],
+                  "sourceIndices": [
+                    6,
+                    7
+                  ],
+                  "basis": "inference"
+                }
+              ]
             }
           ]
         },
@@ -161788,9 +161908,12 @@
             },
             {
               "type": "paragraph",
-              "basis": "inference",
-              "sourceIndices": [],
-              "text": "重入控制需要考虑错误、重启、超时、请求重复、部分wake、并发管理调用及多rank一致性。序列化管理操作会延长唤醒等待但不应靠放宽正确性换取响应速度。上述是建议，不宣称上游已实现。"
+              "text": "重入控制仍需考虑错误、重启、超时、重复请求、部分wake及多rank一致性。#78937候选采用fail-fast守卫，与取消旧操作的语义不同；它不引入上层幂等operation ID或自动排空超时。完整部署仍需独立门。",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "basis": "inference"
             }
           ]
         },
@@ -161877,6 +162000,15 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "执行固定Python中sleep、wake_up、resume_scheduler、EngineCoreProc.pause/resume、DP resume的方法AST；保留Future.add_done_callback由真实Python执行。_finish_pause、executor、scheduler及drain触发是stub；证明事件逻辑，不证明Triton真实故障或CPU/GPU切换时长。"
+            },
+            {
+              "type": "paragraph",
+              "text": "本站新增验证直接执行新旧固定AST：抽取EngineCore.resume_scheduler/wake_up/_has_pending_pause、EngineCoreProc.resume_scheduler、DPEngineCoreProc.resume_scheduler/_has_pending_pause。在504个实际pending组合确认RuntimeError且不调用stub executor、unpause或reclaim，保持reject_new_requests和原sleep状态；3个原版提前wake在callback仍存在时错误恢复。排空后普通4个控制及DP wave已一致且停止1个控制均成功。不是完整引擎、未来回调时序或真实DP集成。",
+              "sourceIndices": [
+                6,
+                7
+              ],
+              "basis": "inference"
             }
           ]
         },
@@ -161941,12 +162073,14 @@
           "blocks": [
             {
               "type": "paragraph",
-              "basis": "pending",
+              "text": "截至12/30 #78937已公开草案，仍open未合并；作者全套pytest collection因PyTorch版本受阻。需关注合并与正式发布、真实HTTP/DP通信、部分wake和故障注入的完整服务恢复。H20、Ascend910、用户网关/Runtime未实测，不把A10G时长或局部AST结果外推。",
               "sourceIndices": [
                 0,
-                1
+                5,
+                7,
+                8
               ],
-              "text": "Issue为公开新报告；12月30日公开评论表达计划复现并比对DP guard，尚未公布结果；Issue页面无关联PR，未核实正式合并修复。v0.36.0局部逻辑复现不等于所有实际worker版本都必然复现，H20、Ascend910、用户网关和Runtime没有执行。需要按目标版本查已合并修复及真实隔离流量对照；勿将A10G时间外推至生产。"
+              "basis": "pending"
             }
           ]
         }
