@@ -316,7 +316,7 @@ export const fieldPaths: FieldPath[] = [
         "stage": "补充反例",
         "title": "SGLang 流式交付与取消双门禁",
         "href": "/radar/sglang-stream-delivery-cancellation-gate/#report-acceptance",
-        "task": "分别检查正常完成、取消时引擎资源释放及直连/网关不同路径，而非仅看客户端退出。"
+        "task": "分别检查正常完成、取消结算、直连/网关；12月30日补充同一输出不同chunk下的工具与文本事件顺序、尾缀保真。"
       }
     ],
     "quiz": {
