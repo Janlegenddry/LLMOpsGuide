@@ -191209,5 +191209,664 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "impala-redlinekv-prefix-miss-reference-delta-storage",
+    "kind": "analysis",
+    "title": "redlineKV｜Prefix Cache 命中率为 0，为什么还能压缩 KV Cache？",
+    "summary": "Impala 12/27 H100 PoC：先重算新KV，再用参考+RoPE位移预测与FP8差分存储；8请求计ref总节约约32.4%，峰值运行28→46非服务吞吐。本站独立65536字节对及匹配/页成本复算。",
+    "publishedAt": "2026-12-27",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "vLLM",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Impala AI / redlineKV 公开工程报告",
+        "url": "https://www.getimpala.ai/blog/compressing-the-kv-cache-at-a-0-prefix-hit-rate",
+        "review": {
+          "category": "community",
+          "publisher": "Impala AI",
+          "status": "attributed",
+          "note": "公开作者报告、固定官方配置或规范"
+        },
+        "publishedAt": "2026-12-27",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "vLLM v0.35.0 APC 设计：parent hash 与租户隔离",
+        "url": "https://docs.vllm.ai/en/v0.35.0/design/prefix_caching",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "公开作者报告、固定官方配置或规范"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Qwen 官方固定 config：48层/4 KV heads/128 dim",
+        "url": "https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507-FP8/blob/5a5a776300a41aaa681dd7ff0106608ef2bc90db/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Qwen",
+          "status": "attributed",
+          "note": "公开作者报告、固定官方配置或规范"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "ONNX Float8 E4M3FN 格式：有限值与特殊字节",
+        "url": "https://onnx.ai/onnx/technical/float8.html",
+        "review": {
+          "category": "community",
+          "publisher": "ONNX",
+          "status": "attributed",
+          "note": "公开作者报告、固定官方配置或规范"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "零APC命中仍可能基于相同token参考压缩，但不允许省略上下文改变后的KV计算。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者峰值28→46来自特定并发和逻辑KV，比率不等于吞吐或用户goodput。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "实际编码格式、参考生命周期、生产稳定性及H20/910未核验。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "为什么后缀相同不等于KV可直接复用？",
+      "3-bit差分+异常怎样精确恢复原字节？",
+      "为什么44.9%要另计一份参考？"
+    ],
+    "related": [
+      {
+        "title": "KV 容量与跨架构计算",
+        "path": "/labs/kv-capacity/"
+      },
+      {
+        "title": "KV 身份与 Canary",
+        "path": "/labs/kv-identity/"
+      },
+      {
+        "title": "Goodput 与完整请求账",
+        "path": "/labs/goodput/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Impala H100 12/27作者PoC、vLLM0.35.0官方APC说明、固定Qwen config与ONNX FP8定义；本站独立JS匹配/字节/容量教学不执行真实模型、GPU或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：Prefix Cache 不命中，仍可能压缩 KV，但不能省掉这次 Prefill",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "Impala 12月27日公开 redlineKV 概念验证：代码 Agent 在文件头修改指令时，后续相同token的注意力历史已经变化，普通前缀缓存不能继续直接复用。不过新旧KV可能有统计相关性；先重算新KV，再从旧KV加位置预测和差分压缩存储，Decode前恢复新FP8的原始字节。三个概念务必分开：计算复用、物理存储压缩、语义正确性。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者报告 H100 单卡，在FP8 KV且APC零命中的特定32K输入/1024输出/64客户端样本，峰值运行请求28→46（1.64倍），preemption 4→0；没有公开TTFT/TPOT或goodput收益，不能换成服务吞吐1.64倍。作者将其称小规模PoC，本文未找到可核实的redlineKV源码或H20/910适配。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么两个完全相同的后缀不能直接共享 KV",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "vLLM v0.35.0 APC的block身份由父块hash、块内token及额外身份（例如adapter、多模态、隔离salt）决定。改变上文会影响下游的attention历史与各层表示。文本后缀相同不等于每层KV相同，也不等同跨租户合法复用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "作者示例采用Qwen3-30B-A3B，公开config核验48层、4个KV heads、128 head dim、32个Q头，无滑窗。在全层FP8 K/V每分量1 byte的逻辑假设，每token 48×4×128×2=49,152 bytes，32768 tokens正好1.5GiB。每16-token块含48×4×2=384页，每页16×128=2048 bytes。模型权重量化与KV实际dtype是独立条件；作者具体checkpoint revision未知，固定公开config仅验证结构。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：从 8-anchor 候选到差分重构，顺序不能交换",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "APC 零命中，不等于 KV 无法作为压缩参考",
+              "caption": "原创对象关系。APC变化的前缀影响下游真实KV；redlineKV方案先完成新prefill，再将预测参考和已重算真实FP8的差编码。读取恢复真实新KV而非直接读旧语义。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "修改上文",
+                  "detail": "首块或任一父块hash变更",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "hash",
+                  "label": "APC miss",
+                  "detail": "后续块不能直接共享",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "full",
+                  "label": "新 Prefill",
+                  "detail": "重算全部受影响token的KV",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "raw",
+                  "label": "直接存新 FP8 KV",
+                  "detail": "后续Decode读新状态",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "anchor",
+                  "label": "16 token核验",
+                  "detail": "8-anchor候选，逐ID比较",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "ref",
+                  "label": "多位置参考预测",
+                  "detail": "K做位置旋转/V直接",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "corr",
+                  "label": "旧预测 vs 新真实",
+                  "detail": "小步差分+原字节异常",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "read",
+                  "label": "恢复新 FP8字节",
+                  "detail": "Decode前同参考+差分",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "hash",
+                  "label": "父hash"
+                },
+                {
+                  "from": "hash",
+                  "to": "full",
+                  "label": "重算"
+                },
+                {
+                  "from": "full",
+                  "to": "raw",
+                  "label": "基线存储"
+                },
+                {
+                  "from": "anchor",
+                  "to": "ref",
+                  "label": "定位"
+                },
+                {
+                  "from": "ref",
+                  "to": "corr",
+                  "label": "对照真实新值"
+                },
+                {
+                  "from": "corr",
+                  "to": "read",
+                  "label": "严格恢复"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "基线：前缀命中边界",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "p",
+                      "hash",
+                      "full",
+                      "raw"
+                    ]
+                  },
+                  {
+                    "title": "候选：参考仅做压缩",
+                    "tone": "control",
+                    "nodeIds": [
+                      "anchor",
+                      "ref",
+                      "corr",
+                      "read"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "索引参考prompt的连续8-token锚点，对新16-token block滑动检查8-token窗口。候选参考位置为锚点参考起点减窗口偏移；需完整比较16个token ID。只命中部分窗口、位置越界或下一块不一致均不能走已匹配路径。连续后续块先尝试直接延伸，失败再查锚点。定位一次共享给各层，而非每层重复token查找。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "对固定标准RoPE旋转，位移角可由j−i组合；参考K先按位移旋转再量化为FP8预测，V直接取参考预测。这里不能假设上下文差异只有位置旋转：真正的新K/V仍由新prefill计算，误差全部保存。作者统计不同编辑、上下文及层的校正分布，越深层上下文漂移可能使压缩无收益。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "对每页，按数值排序的FP8 rank差用短码表示，如3bit能容纳−3…+3，另一个码标记异常，异常保存新字节；页可换更宽码或原样存。解码严格以相同预测字节、编码映射和异常顺序恢复新FP8。本站的E4M3FN教学排序将正负零保留不同字节身份，NaN走原字节异常；不是作者私有codec格式，也不模拟RoPE量化数值。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者实测：参考、描述符、物理显存与服务 SLO 必须分别计账",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开H100作者实验。",
+              "columns": [
+                "实验",
+                "基线 / 条件",
+                "观察与边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "匹配KV payload估计",
+                    "2种编辑×4长度、8个实验；不含reference/descriptor",
+                    "节约37.3%–40.6%；不是完整显存节约"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "32K 16变体层级估计",
+                    "16-token×128 FP8/头，每页2048 B",
+                    "第47层K约1168 B、V约1488 B；深层差分仍可能变大"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实字节一致性",
+                    "H100；新K post-RoPE/V经独立FP8转换",
+                    "145亿字节0不匹配；仅证明作者样本FP8字节，不是精度对BF16或任务准确率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "8请求复用一份32K reference",
+                    "原12.89 GB；压缩新页7.11 GB",
+                    "参考已驻留约44.9% savings；新增参考1.61 GB则8.72 GB/约32.4%；排除未用分配和workspace"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "vLLM 0.35.0 / 单 H100 80GB，32K输入，APC=0，max seq34816；stock与redline同GPU。",
+              "columns": [
+                "输出×客户端",
+                "峰值运行请求 · 逻辑occupancy",
+                "preemption事件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1024×32",
+                    "28→32；100.0%→65.4%",
+                    "1→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1024×64",
+                    "28→46；100.0%→94.0%",
+                    "4→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2048×32",
+                    "28→32；99.9%→67.4%",
+                    "2→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2048×64",
+                    "28→43；100.0%→90.5%",
+                    "7→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "每配置每端单次batch，32/64客户端分别48/96请求，两端总576请求均达到指定长度。这里的occupancy是逻辑块比例，未报告物理allocated/reserved、峰值GPU内存、TTFT、TPOT或请求级goodput。样本无抢占≠所有真实负载无抢占。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：付出的不是零成本，参考驻留与解压就是新的约束",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "新prefill仍全算受影响token；增加anchor索引、映射、预测和差分编码；Decode读需要访问参考+差分与恢复。若参考冷读、cache带宽受限、附加workspace或跨设备传输被放大，逻辑页数下降未必换来真实SLO和卡时变化。每页判断压缩数据+异常+header+对齐成本是否小于原页。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "参考不是普通只读缓存可随意驱逐：需要明确生命周期与不可变身份，所有依赖页完成读取前保留参考；如果必须淘汰，应先物化或明确回退重算。这里是本站推导的工程验收建议，作者没有披露具体引用计数、分布式同步、隔离和回退代码。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "用作者8请求聚合均值做教学摊销，参考已驻留与新引入是两个场景；n=8计入参考的边际逻辑成本约8.72 GB。n=1按简单均值可能负收益。真实作者3–8请求是同次run snapshot，9–16采用投影；本站全曲线用固定8请求均值仅解释数学，不冒充逐请求观察。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "现场应用：把 APC 命中率、压缩比与 Decode 成本拆开验证",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "隔离环境固定权重/adapter/量化尺度、tokenizer、RoPE版本、KV dtype、布局、租户/会话授权、参考身份及请求ID。按相同到达负载做两组：APC命中与APC零命中；再按代码局部编辑、无相关后缀、大差分与深层漂移分组。分别测首次计算、压缩/恢复时间、metadata、reference驻留、真实GPU peak与logical blocks。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "可靠性关键：禁止跨不兼容模型/adapter/租户引用；reference过期、错误位置、模型换代、截断、P/D传输、取消与并发驱逐必须可验证拒绝或物化重算。先逐字节核验新FP8，再独立验证端到端输出（tool、长序列、数值、停止）、完整错误分母、TTFT/TPOT/E2E与goodput；只有资源和SLO共同有收益才推广。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 教学复验：16-token 匹配负例、FP8 原始字节与参考成本",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立 JS 数学和字节级codec，不使用作者私有GPU实现。",
+              "columns": [
+                "覆盖",
+                "独立结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "64/96 token实例、位移0–15及锚点后半不匹配",
+                    "全部候选做16-ID比较；首块差异使APC=0时，位移4的后续三块匹配12/28/44；后半ID改动不匹配",
+                    "可复算示意，不是vLLM真实hash或作者索引性能"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "E4M3FN全部256×256预测/真实原始字节对，3bit码/异常",
+                    "65,536/65,536精确解码；特殊NaN、±0分别保留字节",
+                    "按ONNX编码定义独立排序，非实际GPU FP8转换或RoPE"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "4种差分模式×32/128/2048页长（12组）",
+                    "短码/异常、header12 B/对齐16 B教学假设，选择delta或raw；宽差全部raw，错误reference identity拒绝",
+                    "不是作者实际header、对齐、allocator或GPU带宽"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者聚合数字复算",
+                    "7.11/12.89、(7.11+1.61)/12.89，分别约44.8%与32.4%",
+                    "与原44.9%差来自四舍五入，非H100重测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "独立试验说明编码的可逆性及参考成本应如何验证，不能证明作者真实源代码或CUDA kernel可逆、用户模型准确性、实际物理显存或生产带宽。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收卡：不允许错参考被当成高命中率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "生产前必须独立核对。",
+              "columns": [
+                "验证面",
+                "证据",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实新KV身份",
+                    "同模型、adapter、position、scale、层/head、参考代际与隔离范围，16-token核验",
+                    "相同后缀文本即跳过新prefill"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "严格恢复",
+                    "FP8逐字节比对、NaN/±0/异常/页padding、错reference负控、并发驱逐",
+                    "仅平均误差或hash命中率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "存储与时延",
+                    "reference+metadata+workspace+实际峰值，编码和每步恢复耗时，真实用户goodput",
+                    "逻辑occupancy下降就声称物理显存/吞吐收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "异常恢复/隔离",
+                    "缺ref、错配、变更、P/D交接与取消的完整终态；租户授权和回退",
+                    "引用已释放仍继续Decode、跨租户隐式复用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：尚未公开的实现与真实负载边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "截至12月30日，原报告为小规模PoC；作者计划看agent swarm和长多轮场景。本文没有找到可核实的完整redlineKV开源实现，未独立验证真实GPU/NPU、H20/910、跨模型参考、生产安全与真实服务收益。独立CPU示意不能代替原项目实现与真实压测。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
