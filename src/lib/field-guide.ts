@@ -912,6 +912,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#29221固定e7792e8作者CPU与本站AST仅metadata；#65063独立上游main合并的拒绝规则和作者NIXL CPU TCP服务，不证明Ascend现有pin、NPU真实写入或全量批处理兼容。',
   },
 
+
+  {
+    id:'pd-role-switch-drain',short:'P/D角色切换未排空',symptom:'旧P/D角色已空闲，切换中新角色启动异常、传输超时、MR注销或疑似旧任务仍写入。',
+    question:'旧role的业务请求、worker、executor任务、连接注册、物理写入是否分别有可靠终态？',
+    first:'固定镜像、connector、deferred release、切换事件世代；在隔离环境记录旧role队列与正在执行future，分清管理面成功与真实资源结算。',
+    evidence:[
+      {name:'业务与控制面',look:'确认路由撤出、请求排空及PD_HELD，准备态不等于切换成功。记录role和版本世代。'},
+      {name:'worker与任务',look:'失败layer后其它future可能仍在运行，cancel或loop退出不足以证明排空；记录join结果、MR/socket存续和重建顺序。'},
+      {name:'物理停写',look:'实际连接器/设备需要独立完成收据；Python任务返回或默认5秒不能证明所有writer不再访问已分配KV。'},
+    ],
+    branches:[
+      {condition:'切换时尚有worker或未结算的写入',next:'隔离旧role并保留资源，按当前服务授权处置；不自行恢复流量、强制清空MR或重用页。候选显式失败与重启要求不代表物理写已停。'},
+      {condition:'worker与future都结束且待结算设备写独立证实完成',next:'再验证注销顺序、新角色Ready、完整业务请求和回退边界；候选合入前不宣称正式版本修复。'},
+    ],
+    links:[
+      {stage:'原理',title:'角色切换与Mooncake资源所有权',href:'/radar/sglang-mooncake-pd-role-switch-executor-drain/#report-mechanism',task:'分清旧loop、executor、MR、socket与真实设备写入。'},
+      {stage:'公开案例',title:'作者带GPU buffer的模拟引擎与CPU候选',href:'/radar/sglang-mooncake-pd-role-switch-executor-drain/#report-evidence',task:'不把模拟RDMA故障、CPU copy或Open候选误读成正式设备修复。'},
+      {stage:'动手验证',title:'固定AST和8种真实CPU线程池条件',href:'/radar/sglang-mooncake-pd-role-switch-executor-drain/#report-experiments',task:'观察错误先返回和正常完成两种情况下注销、角色重建先后。'},
+      {stage:'补充反例',title:'P/D与PP所有Prefill rank结算',href:'/radar/sglang-pd-pp-prefill-transfer-release-consensus/#report-acceptance',task:'区分Python worker drain与接收目标页面的实际释放。'},
+    ],
+    quiz:{context:'教学：旧role业务请求清空；某层future失败返回，另一个64-byte合成write仍执行，旧worker循环退出；切换即返回成功。',question:'此时正确的资源判断是什么？',choices:[
+      {label:'业务为空且loop已退出，可以直接复用旧KV。',feedback:'仍运行的executor任务可能访问旧注册；loop退出不是写入完成证据。'},
+      {label:'必须等可证明结束或失败隔离，独立确认物理停写，候选不应重建新role。',feedback:'正确。worker、future和设备完成属于不同层次。'},
+      {label:'只需要把join改成5秒，就能保证所有后端安全。',feedback:'超时不是物理完成收据；不同后端、rank与故障还需独立证据。'},
+    ],correct:1},
+    boundary:'#62959仍Open，作者CPU和模拟engine数据与本站固定AST 8种合成CPU线程条件均非真实RDMA/生产实测；join请求3s在本站封装缩短为0.08s，不是实际延迟。'
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

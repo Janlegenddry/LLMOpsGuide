@@ -1,0 +1,9 @@
+import{visionCases,phases,renderVision}from'../lib/vision-normalization-walkthrough';
+import{visibleLabClock}from'./visible-lab-clock';
+export function mountVision(root:HTMLElement){const q=<T extends HTMLElement=HTMLElement>(s:string)=>root.querySelector<T>(s)!;const board=q('[data-vn-board]'),choice=q<HTMLSelectElement>('[data-vn-case]'),seek=q<HTMLInputElement>('[data-vn-seek]'),toggle=q<HTMLButtonElement>('[data-vn-toggle]');let phase=5;
+ function render(){board.innerHTML=renderVision(choice.value,phase);seek.value=String(phase);seek.setAttribute('aria-valuetext',phases[phase]);q('[data-vn-frame]').textContent=String(phase+1).padStart(2,'0')+' · '+phases[phase];toggle.textContent=clock.playing?'暂停':'播放';toggle.setAttribute('aria-pressed',String(clock.playing));root.dataset.phase=String(phase);root.dataset.playing=String(clock.playing);root.querySelectorAll<HTMLButtonElement>('[data-vn-stage]').forEach(el=>el.setAttribute('aria-pressed',String(Number(el.dataset.vnStage)===phase)));}
+ function jump(to:number){clock.pause();phase=Math.max(0,Math.min(5,to));render()}
+ function play(){if(phase===5)phase=0;clock.play();render()}
+ const clock=visibleLabClock([board],()=>{if(phase===5){clock.pause();render();return}phase++;render()},1650,()=>jump(5),()=>{clock.pause();render()});
+ choice.addEventListener('change',()=>jump(5));seek.addEventListener('input',()=>jump(Number(seek.value)));toggle.addEventListener('click',()=>clock.playing?jump(phase):play());q('[data-vn-prev]').addEventListener('click',()=>jump(phase-1));q('[data-vn-next]').addEventListener('click',()=>jump(phase+1));q('[data-vn-replay]').addEventListener('click',()=>{phase=0;play()});root.querySelectorAll<HTMLButtonElement>('[data-vn-stage]').forEach(el=>el.addEventListener('click',()=>jump(Number(el.dataset.vnStage))));choice.value=visionCases[0].id;q('[data-vn-controls]').hidden=false;root.dataset.ready='true';if(!clock.reduced){phase=0;clock.play()}render();
+}
