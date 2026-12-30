@@ -9,11 +9,13 @@ test('problem-driven pathways reference distinct existing evidence and specific 
   for(const p of fieldPaths){
     assert.ok(p.first&&p.boundary&&p.evidence.length===3&&p.branches.length===2);
     const extras={'kv-identity':['/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments'],'pd-topology-coverage':['/radar/vllm-nixl-requested-remote-tp-handshake-contract/#report-mechanism','/radar/sglang-pd-dsa-index-k-layout-registration-contract/#report-mechanism'],'ready-first-request':['/radar/ascend-triton-request-shape-specialization-first-use-stall/#report-mechanism']};
-    const expectedStages=['原理','公开案例','动手验证','补充反例',...(p.id==='rsi-gate'?['独立裁判']:[]),...(extras[p.id]||[]).map(()=> '源码复验')];
+    const expectedStages=['原理','公开案例','动手验证','补充反例',...(p.id==='rsi-gate'?['独立裁判']:[]),...(extras[p.id]||[]).map(()=> '源码复验'),...(p.id==='rsi-trial-cost'?['存储复用']:[]),...(p.id==='weight-update-integrity'?['故障反例']:[])];
     if(extras[p.id])assert.deepEqual(p.links.slice(4).map(x=>x.href),extras[p.id]);
     assert.deepEqual(p.links.map(l=>l.stage),expectedStages);
     assert.equal(new Set(p.links.map(l=>l.href)).size,expectedStages.length);
     if(p.id==='rsi-gate')assert.equal(p.links.at(-1).href,'/rsi/#mindie-matched-audit');
+    if(p.id==='rsi-trial-cost')assert.equal(p.links.at(-1).href,'/radar/ascend-l5-weightvault-engram-restart-ownership-contract/#report-mechanism');
+    if(p.id==='weight-update-integrity')assert.equal(p.links.at(-1).href,'/radar/vllm-weight-transfer-rendezvous-error-cleanup-boundary/#report-mechanism');
     for(const link of p.links){
       assert.match(link.href,/^\/(?:[a-z0-9-]+\/)+(?:#[a-z0-9-]+)?$/);
       assert.ok(link.task.length>8);

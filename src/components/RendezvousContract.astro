@@ -1,0 +1,43 @@
+<section class="rv" data-rv data-status="waiting" aria-labelledby="rv-title">
+  <header><span>WEIGHT TRANSFER / 失败边界</span><h3 id="rv-title">Trainer 已报错，哪一条链路还没有退出？</h3><p>基于实际 helper 的 CPU 顺序对照。下面是事件状态，不是生产延迟；放行代表本地测试中的 Event，不代表真实 RPC 已被取消。</p></header>
+  <div class="rv-controls">
+    <label>线程池退出方式 <select data-rv-mode><option value="upstream">上游 with / wait=True</option><option value="candidate">本地对照 / wait=False</option></select></label>
+    <label>事件 <select data-rv-case><option value="trainer-error">Trainer 抛异常</option><option value="worker-error">Worker 抛异常</option><option value="success">双方成功</option></select></label>
+    <button type="button" data-rv-release aria-pressed="false">放行阻塞 Worker</button>
+  </div>
+  <div class="rv-track">
+    <div class="rv-card"><small>01 · 调用侧</small><strong data-rv-trainer>Trainer 抛出原始异常</strong><span data-rv-caller>调用方仍等待线程池退出</span></div>
+    <div class="rv-arrow" aria-hidden="true">→</div>
+    <div class="rv-card"><small>02 · 独立线程</small><strong data-rv-worker>Worker RPC 仍在运行</strong><span data-rv-thread>等待人为放行</span></div>
+    <div class="rv-arrow" aria-hidden="true">→</div>
+    <div class="rv-card"><small>03 · 外层清理</small><strong data-rv-cleanup>尚不可达</strong><span>RPC退场、通信组回收与重新Ready另证</span></div>
+  </div>
+  <div class="rv-result" aria-live="polite">
+    <strong data-rv-summary>原始异常暂时无法传递到外层</strong>
+    <p data-rv-note>阻塞Worker尚未结束，即使future.result被跳过，with退出仍会等待。</p>
+  </div>
+  <div class="rv-clocks">
+    <div><small>异常/返回可达</small><b data-rv-returned>否</b></div><div><small>本地Worker结束</small><b data-rv-stopped>否</b></div><div><small>真实资源清理</small><b>未实测</b></div><div><small>服务恢复</small><b>未实测</b></div>
+  </div>
+</section>
+<style>
+.rv{background:#f1f7fa;border:1px solid #b8cad7;border-radius:14px;padding:clamp(14px,2.4vw,27px);color:#20394a;margin-block:24px}.rv header span{font-size:12px;color:#246384;font-weight:700;letter-spacing:.06em}.rv h3{font-size:clamp(1.15rem,2vw,1.6rem);margin:.5em 0}.rv p{font-size:.91rem;line-height:1.7}.rv-controls{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-block:16px}.rv-controls label{display:grid;gap:4px;font-size:12px;color:#385469}.rv select,.rv button{font:inherit;color:#213e50;background:white;border:1px solid #8fabbc;border-radius:6px;padding:8px;max-width:100%}.rv button{font-size:.85rem;font-weight:600;color:#135e62;cursor:pointer}.rv button[aria-pressed=true]{background:#d9ece7}.rv-track{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:9px}.rv-card{display:grid;gap:12px;align-content:start;min-height:145px;background:white;border:1px solid #aec3d1;border-radius:8px;padding:14px}.rv-card small{color:#5b798b}.rv-card strong{color:#185b75}.rv-card span{font-size:.85rem;line-height:1.6;background:#edf4f7;border-radius:5px;padding:8px}.rv-arrow{color:#2e7e79}.rv-result{background:#fff1ce;border:1px solid #caa25b;border-radius:8px;margin:14px 0;padding:12px 15px;color:#745020}.rv-result p{margin:.3rem 0 0}.rv[data-status=error-reachable] .rv-result,.rv[data-status=both-returned] .rv-result{background:#e7f4ee;border-color:#90b8a2;color:#235d45}.rv-clocks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.rv-clocks div{background:white;border:1px solid #c7d9e4;display:grid;gap:5px;padding:10px;border-radius:6px}.rv-clocks small{font-size:.75rem;color:#526d7f}.rv-clocks b{font-size:1rem;color:#205c7b}@media(max-width:650px){.rv-track{grid-template-columns:1fr}.rv-arrow{justify-self:center;transform:rotate(90deg)}.rv-card{min-height:0}.rv-clocks{grid-template-columns:repeat(2,minmax(0,1fr))}.rv-controls label{width:100%}}
+</style>
+<script>
+import {rendezvousFrame} from '../lib/rendezvous-contract.mjs';
+for(const el of document.querySelectorAll<HTMLElement>('[data-rv]')){
+ const mode=el.querySelector<HTMLSelectElement>('[data-rv-mode]')!,scenario=el.querySelector<HTMLSelectElement>('[data-rv-case]')!,btn=el.querySelector<HTMLButtonElement>('[data-rv-release]')!;
+ let released=false;
+ const set=(k:string,v:string)=>{el.querySelector<HTMLElement>('[data-rv-'+k+']')!.textContent=v};
+ const draw=()=>{const f=rendezvousFrame(mode.value,scenario.value,released);el.dataset.status=f.status;btn.setAttribute('aria-pressed',String(released));btn.textContent=released?'重新阻塞 / 复位':'放行阻塞 Worker';
+ set('trainer',scenario.value==='trainer-error'?'Trainer 抛出原始异常':'Trainer 初始化返回');
+ set('caller',f.callerReturned?'调用方已返回或获得异常':'调用方仍等待线程池或 future');
+ set('worker',f.workerDone?(f.workerError?'Worker 抛出原始异常':'Worker 初始化返回'):'Worker RPC 仍在运行');
+ set('thread',released?'本地 Event 已放行':'等待人为放行');
+ set('cleanup',f.cleanupReachable?'外层异常路径可达':f.status==='both-returned'?'双方正常返回':'尚不可达');
+ set('summary',f.status==='error-only'?'错误已可达，但 Worker 仍未退出':f.status==='error-reachable'?'本地错误已到达外层':f.status==='both-returned'?'两侧均已返回':'调用方仍在等待');
+ set('note',f.status==='error-only'?'wait=False 不会取消运行中的 RPC，不能恢复流量或断言资源已释放。':f.status==='waiting'?'Worker 尚未结束。上游异常退出会等待；正常路径也必须等待两侧。':'本地线程已结束；真实通信资源和服务恢复仍需独立验证。');
+ set('returned',f.callerReturned?'是':'否');set('stopped',f.workerDone?'是':'否');};
+ mode.addEventListener('change',()=>{released=false;draw()});scenario.addEventListener('change',()=>{released=false;draw()});btn.addEventListener('click',()=>{released=!released;draw()});draw();
+}
+</script>

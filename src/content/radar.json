@@ -179620,5 +179620,631 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-weight-transfer-rendezvous-error-cleanup-boundary",
+    "kind": "analysis",
+    "title": "vLLM稳定性｜Trainer 已经报错，为什么在线权重更新还卡着不清理？",
+    "summary": "v0.36.0与固定main存在相同线程池隐式等待，真实函数CPU九例复验；wait=False让原异常可达，但RPC退场、通信清理与服务恢复仍须独立验收。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "推理 RSI"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "公开问题 #78965：初始化异常被阻塞RPC延后",
+        "url": "https://github.com/vllm-project/vllm/issues/78965",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开问题报告，仍开放"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v0.36.0 固定函数",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/weight_transfer/nccl_common.py#L163-L171",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定版本源码或Python标准库说明"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Main固定快照同一函数",
+        "url": "https://github.com/vllm-project/vllm/blob/15ed2a49b51113cbb94e5f10b1c2ad35ef31a034/vllm/distributed/weight_transfer/nccl_common.py#L208-L216",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定版本源码或Python标准库说明"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Dense trainer 初始化/异常清理",
+        "url": "https://github.com/vllm-project/vllm/blob/15ed2a49b51113cbb94e5f10b1c2ad35ef31a034/vllm/distributed/weight_transfer/nccl_engine.py#L493-L509",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定版本源码或Python标准库说明"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Sparse trainer 初始化/异常清理",
+        "url": "https://github.com/vllm-project/vllm/blob/15ed2a49b51113cbb94e5f10b1c2ad35ef31a034/vllm/distributed/weight_transfer/sparse_nccl_engine.py#L416-L431",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定版本源码或Python标准库说明"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Python Executor.shutdown 行为",
+        "url": "https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Executor.shutdown",
+        "review": {
+          "category": "community",
+          "publisher": "Python Software Foundation",
+          "status": "attributed",
+          "note": "固定版本源码或Python标准库说明"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "trainer抛错并跳过future.result仍会在with退出等待运行中的worker线程；dense和sparse外层清理因而延后。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "本地CPU对照非阻塞退出只改善异常可达性，不会自动终止正在运行的RPC。",
+        "sourceIndices": [
+          0,
+          2,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实NCCL、worker取消、通信资源和服务恢复尚未验证；#78965仍开放。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "为什么future.result没有运行仍会等待？",
+      "wait=False为什么不表示通信组退出？",
+      "怎样验收错误可达、RPC退场及服务恢复？"
+    ],
+    "related": [
+      {
+        "title": "异步资源退场",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      },
+      {
+        "title": "RSI独立冷态准出",
+        "path": "/radar/rsinfer-cold-rebuild-release-gate/"
+      },
+      {
+        "title": "重启资源所有权",
+        "path": "/radar/ascend-l5-weightvault-engram-restart-ownership-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开#78965，v0.36.0与15ed2a49b51113cbb94e5f10b1c2ad35ef31a034实际源码AST，macOS CPU九个Event有序反例。本地对照非上游修复；不执行真实NCCL/GPU/在线更新。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：有明确异常不代表恢复控制面已经拿到异常",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "vLLM在线权重传输初始化时，trainer与worker必须几乎同时加入通信组。#78965指出：trainer一旦抛错，worker RPC仍可能阻塞；Python线程池上下文退出会等待运行中的线程，外层catch和engine.shutdown因此推迟。正式v0.36.0与同日固定main源码相同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "仅把线程池改成非阻塞退出可让错误更快返回，但无法证明worker停止、通信组释放或服务恢复。要分别测异常传播时钟、RPC结束时钟、资源释放时钟、重新接流量时钟。本问题仍开放；这不是已合并修复。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：在线权重传输为何要并行初始化",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "训练端与服务端共同进入rendezvous；源码使用一个线程执行worker初始化RPC，调用线程初始化trainer endpoint，随后等待future。正常模式两侧都成功才结束；这不是一般HTTP推理请求的同步模型。Dense和Sparse trainer复用这个helper。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "Dense在_pause_for_init内调用helper，外层except BaseException才调用engine.shutdown；Sparse也有相同异常清理形状。若异常到不了外层，清理启动自然推迟。未观察实际暂停状态、NCCL timeout或真实服务流量。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：异常已抛出，却被隐式等待卡住",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一个异常，两个完全不同的等待边界",
+              "caption": "原创双泳道：上方是上游真实控制流，下方为本站对照；RPC退出与服务恢复必须分别验收。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "b",
+                  "label": "Worker线程",
+                  "detail": "submit worker init RPC；等待trainer rendezvous",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "Trainer失败",
+                  "detail": "原始异常抛出",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "退出with",
+                  "detail": "shutdown(wait=True)",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "外层catch",
+                  "detail": "RPC返回后才能进入",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "Worker线程",
+                  "detail": "显式executor；运行中的RPC仍可能阻塞",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "h",
+                  "label": "Trainer失败",
+                  "detail": "原始异常抛出",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "i",
+                  "label": "退出非阻塞",
+                  "detail": "wait=False不取消RPC",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "j",
+                  "label": "外层catch",
+                  "detail": "可更早开始独立清理",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "并行"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "异常展开"
+                },
+                {
+                  "from": "d",
+                  "to": "e",
+                  "label": "等待完成"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "并行"
+                },
+                {
+                  "from": "h",
+                  "to": "i",
+                  "label": "finally"
+                },
+                {
+                  "from": "i",
+                  "to": "j",
+                  "label": "异常可达"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "上游：异常传播仍受线程池退出约束",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "b",
+                      "c",
+                      "d",
+                      "e"
+                    ]
+                  },
+                  {
+                    "title": "本地候选：先暴露异常，RPC寿命另行验证",
+                    "tone": "control",
+                    "nodeIds": [
+                      "g",
+                      "h",
+                      "i",
+                      "j"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5
+              ],
+              "text": "trainer异常使future.result()不被执行，但不会跳过with的__exit__。Executor标准库退出会执行shutdown(wait=True)，而正在运行的worker future不保证可取消。外层异常处理器要等这一调用返回才获得原始异常。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "text": "本地对照只改变executor生命周期：finally中shutdown(wait=False)，保留成功路径future.result()。这让trainer错误被捕获时worker仍处于等待，证明错误可达性与RPC终止独立。Python进程退出通常仍等待执行中的线程，因此不能拿wait=False充当进程退出保证。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定源码与复验对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开源码和本站独立CPU实验。",
+              "columns": [
+                "来源",
+                "已核验",
+                "不推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v0.36.0",
+                    "真实helper 163–171行，with线程池",
+                    "所有版本都受影响"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "15ed2a49",
+                    "真实helper 208–216行完全相同",
+                    "后续提交没有修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "Dense / Sparse",
+                    "外层均有engine.shutdown异常路径",
+                    "cleanup本身不会阻塞"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "#78965 作者",
+                    "worker阻塞时异常不可达，放行后可达",
+                    "实际NCCL无限等待已测量"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：先报告异常，不等于允许旧RPC与新一代重叠",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "非阻塞退出使上层可以进入清理，但运行中的RPC可能仍修改worker状态。新generation进入前必须确认旧generation退出或以明确的隔离策略保护状态；只调用future.cancel()通常不能停止已经运行的future。不能先恢复流量再把遗留初始化称为成功。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "text": "另一种策略是RPC本身具有截止时间和可中止协议，协调器观察明确的取消确认；还要处理worker先失败、trainer仍在等待的相反方向。这些是待设计的验收约束，不是已有实现。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：定义四个独立时钟",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "同一权重版本、checkpoint与GPU拓扑下，在隔离环境注入trainer端异常、worker拒绝、RPC阻塞和成功：t_error为trainer原始抛错时点，t_catch为上层捕获，t_stop为RPC及通信组实际退出，t_ready为完整服务重新可用。记录暂停范围及generation，不用单次日志代替后两个时钟。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5
+              ],
+              "text": "权重更新前后分别检查完整服务输出、请求完成与正确版本，确认旧通信资源没有跨generation影响。若只观察到catch，就仅记为错误传播改善；不能直接判断生产MTTR或SLO收益。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：九个可重复的顺序反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "两份固定源码AST实际函数，另加一份本地控制组；事件同步保证worker已运行，再检查250ms窗口，finally释放并join。250ms仅用于实验顺序，不是服务时间基线。",
+              "columns": [
+                "路径",
+                "trainer失败时",
+                "worker失败/双方成功"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v0.36.0",
+                    "放行前catch=False，放行后原异常",
+                    "都等待放行；worker原异常/正常返回"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "15ed2a49",
+                    "放行前catch=False，放行后原异常",
+                    "都等待放行；worker原异常/正常返回"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选wait=False",
+                    "放行前catch=True，worker仍未退出",
+                    "都等待放行；worker原异常/正常返回"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5
+              ],
+              "text": "九个场景全部通过；实际只执行helper和标准库线程，未导入完整vLLM、不涉及GPUs、NCCL、模型、HTTP或真实RPC。对照不是上游补丁。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收清单：错误传播与完整恢复分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "后续在授权隔离环境逐个确认，本文未执行。",
+              "columns": [
+                "阶段",
+                "需观察",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "确定性错误传播",
+                    "原始trainer异常类型与identity；调用端可达",
+                    "catch仍等待已知阻塞RPC"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "双向失败",
+                    "trainer与worker各自失败；成功仍等待双方",
+                    "丢弃worker异常或成功提前"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "清理与超时",
+                    "RPC结束或可证明隔离；通信/线程资源回收",
+                    "wait=False后旧RPC继续影响新组"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "接流量",
+                    "实际更新版本、完整输出、SLO和回退",
+                    "只看异常日志/HTTP Ready"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实通信行为及上游修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "截至12月30日15:31北京时间，#78965仍开放且无评论；公开搜索未发现同helper修复PR。需跟进上游实际补丁、真实NCCL失败注入、worker取消协议和完整服务恢复，不能声称任一生产改动已验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

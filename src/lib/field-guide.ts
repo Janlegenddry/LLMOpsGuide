@@ -636,6 +636,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'FastRSI：作者同负载试验速率、资源与线上指标',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-evidence',task:'核对试验速率2.26倍与4小时搜索观察率、最终吞吐不同分母；作者H20规格不等于所有H20。'},
       {stage:'动手验证',title:'FastRSI：CPU算术与合成晋级门禁',href:'/radar/fastrsi-generation-rebuild-fresh-certification/#report-experiments',task:'对照逻辑父基线与物理前一候选、活跃测量与总预留时间、暖态通过与独立验证拒绝。'},
       {stage:'补充反例',title:'RSInfer：独立冷启动准出验证',href:'/radar/rsinfer-cold-rebuild-release-gate/#report-acceptance',task:'避免将快速重建、卸载旧进程或warm结果冒称为新产物可准出。'},
+      {stage:'存储复用',title:'WeightVault 与昇腾 L5 独立 owner',href:'/radar/ascend-l5-weightvault-engram-restart-ownership-contract/#report-mechanism',task:'验证真实旧worker退出、完整cache key、独立owner及回退；区分CUDA合并和NPU RFC。'},
     ],
     quiz:{context:'纯教学：候选试验速率翻倍，暖态测得吞吐10%提高，所有候选使用同一实验进程；独立新进程未完成复验，全部预留卡时尚未统计。',question:'此时最适合记录什么成果？',choices:[
       {label:'可直接宣称线上吞吐提升10%并节省一半成本。',feedback:'试验速率、线上吞吐、总预留和有效交付是不同分母，独立证据仍缺失。'},
@@ -968,6 +969,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'昇腾MXFP4：权重写对但scale仍旧',href:'/radar/ascend-mxfp4-scale-direct-reload-storage/#report-mechanism',task:'连续两次更新，核对缓存计划与活跃scale的storage/offset/有效字节，做奇偶组与冷态对照；传输成功不能证明活跃参数正确。'},
       {stage:'动手验证',title:'vime 8场景交互与30条CPU局部验证',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-experiments',task:'对照全零与非零漏写、同version的新worker、PP2及短trace，核对建议的独立验收门。'},
       {stage:'补充反例',title:'CUDA/NIXL：管理返回不等于资源结束',href:'/radar/async-resource-retirement-cuda-vmm-nixl-contract/#report-mechanism',task:'若异步更新报错，区分本地执行、传输终态及待隔离旧资源，不直接重用。'},
+      {stage:'故障反例',title:'vLLM：Trainer 已失败，RPC 仍阻塞',href:'/radar/vllm-weight-transfer-rendezvous-error-cleanup-boundary/#report-mechanism',task:'切换线程池退出方式与失败来源，区分异常传播、RPC退场、资源清理和服务恢复。'},
     ],
     quiz:{context:'教学：首次同步后同一endpoint所有rank均有digest，零张量X未写入，因为reset后本来全零，前后hash一致；另一个worker身份发生变化，仍报告同一version。',question:'此刻能否继续按旧基线进行增量同步？',choices:[
       {label:'能，所有hash一样、version也一样。',feedback:'最终值相同不证明覆盖；同version不能代替worker实例身份。'},
