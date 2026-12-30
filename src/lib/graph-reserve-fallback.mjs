@@ -1,0 +1,6 @@
+export const graphCases={fits:{reserve:32,growth:[0,0],peer:[false,false],rows:7,requests:1,vocab:257},overflow:{reserve:32,growth:[0,48,96],peer:[false,false,false],rows:56,requests:8,vocab:257},peer:{reserve:32,growth:[0,0],peer:[true,false],rows:56,requests:8,vocab:257},noreserve:{reserve:0,growth:[16],peer:[false],rows:28,requests:4,vocab:257},already64:{reserve:32,growth:[48],peer:[false],rows:56,requests:8,vocab:257}};
+export function graphFallback({mode='base',scenario='overflow',keys=197,known=false}={}){
+ if(!['base','candidate'].includes(mode)||!Object.hasOwn(graphCases,scenario)||![32,64,197,256].includes(keys)||typeof known!=='boolean')throw new TypeError('invalid teaching example');
+ const x=graphCases[scenario];let bound=scenario==='already64'?64:256;const steps=x.growth.map((growth,i)=>{const previous=bound,shrink=previous>64&&(growth>0||x.peer[i]);if(shrink)bound=64;return {growth,peer:x.peer[i],previous,bound,warning:mode==='candidate'&&shrink&&growth>0,observedMiB:x.reserve+growth}});const refused=!known&&keys>=bound;
+ return {...x,steps,bound,keys,known,refused,reason:refused?(mode==='candidate'&&bound===64?'reserve-overflow':'key-bound'):known?'existing-key':'admitted',actualCUDA:false,servicePerformance:null};
+}
