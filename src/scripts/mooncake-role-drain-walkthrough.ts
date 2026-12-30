@@ -1,0 +1,9 @@
+import{drainCases,drainPhases,renderDrain}from'../lib/mooncake-role-drain-walkthrough';
+import{visibleLabClock}from'./visible-lab-clock';
+export function mountDrain(root:HTMLElement){const q=<T extends HTMLElement=HTMLElement>(s:string)=>root.querySelector<T>(s)!;const board=q('[data-md-board]'),choice=q<HTMLSelectElement>('[data-md-case]'),seek=q<HTMLInputElement>('[data-md-seek]'),toggle=q<HTMLButtonElement>('[data-md-toggle]');let phase=5;
+ function render(){board.innerHTML=renderDrain(choice.value,phase);seek.value=String(phase);seek.setAttribute('aria-valuetext',drainPhases[phase]);q('[data-md-frame]').textContent=String(phase+1).padStart(2,'0')+' · '+drainPhases[phase];toggle.textContent=clock.playing?'暂停':'播放';toggle.setAttribute('aria-pressed',String(clock.playing));root.dataset.phase=String(phase);root.dataset.playing=String(clock.playing);root.querySelectorAll<HTMLButtonElement>('[data-md-stage]').forEach(el=>el.setAttribute('aria-pressed',String(Number(el.dataset.mdStage)===phase)));}
+ function jump(to:number){clock.pause();phase=Math.max(0,Math.min(5,to));render()}
+ function play(){if(phase===5)phase=0;clock.play();render()}
+ const clock=visibleLabClock([board],()=>{if(phase===5){clock.pause();render();return}phase++;render()},1650,()=>jump(5),()=>{clock.pause();render()});
+ choice.addEventListener('change',()=>jump(5));seek.addEventListener('input',()=>jump(Number(seek.value)));toggle.addEventListener('click',()=>clock.playing?jump(phase):play());q('[data-md-prev]').addEventListener('click',()=>jump(phase-1));q('[data-md-next]').addEventListener('click',()=>jump(phase+1));q('[data-md-replay]').addEventListener('click',()=>{phase=0;play()});root.querySelectorAll<HTMLButtonElement>('[data-md-stage]').forEach(el=>el.addEventListener('click',()=>jump(Number(el.dataset.mdStage))));choice.value=drainCases[0].id;q('[data-md-controls]').hidden=false;root.dataset.ready='true';if(!clock.reduced){phase=0;clock.play()}render();
+}
