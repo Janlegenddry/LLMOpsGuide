@@ -189139,5 +189139,614 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-ascend-cann-kda-recurrent-decode-kernel-contract",
+    "kind": "analysis",
+    "title": "SGLang 昇腾 KDA｜单层 recurrent kernel 快4倍，为什么整模型吞吐只提升约9%？",
+    "summary": "Draft #63189：950DT/CANN9.3非packed KDA decode新增AscendC选路，作者full45层1106.72→1210.34 tok/s；288条局部源码mock gate/identity复验，不外推910/H20或accuracy。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "NPU/昇腾",
+      "推理编译",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 Draft PR #63189：AscendC recurrent_kda decode",
+        "url": "https://github.com/sgl-project/sglang/pull/63189",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开Draft或固定源码"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定基线 KDA decode dispatcher",
+        "url": "https://github.com/sgl-project/sglang/blob/b51281d33ca04a52813fcc32fc78a89d76073531/python/sglang/srt/hardware_backend/npu/attention/ascend_kda_backend.py#L323-L410",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开Draft或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 import gate",
+        "url": "https://github.com/sgl-project/sglang/blob/a43b3f102785bf5bafe305f356b2b7bd953a35d5/python/sglang/srt/hardware_backend/npu/attention/ascend_kda_backend.py#L21-L27",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开Draft或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 CANN选择、packed优先、fallback",
+        "url": "https://github.com/sgl-project/sglang/blob/a43b3f102785bf5bafe305f356b2b7bd953a35d5/python/sglang/srt/hardware_backend/npu/attention/ascend_kda_backend.py#L329-L435",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开Draft或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 recurrent KDA 参数与state",
+        "url": "https://github.com/sgl-project/sglang/blob/a43b3f102785bf5bafe305f356b2b7bd953a35d5/python/sglang/srt/hardware_backend/npu/attention/ascend_kda_backend.py#L437-L478",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开Draft或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "CANN仅非packed且通过import/env/K/V/safe gate时选择，直接复用slot-indexed state；packed优先。",
+        "sourceIndices": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者950DT kernel与服务收益来自不同测量粒度，不能归并为整模型4倍。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "Draft/CI与真实模型质量、910/H20兼容性、峰值和服务恢复尚未验证。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "CANN recurrent_kda 为什么能减少重复操作？",
+      "何时 packed path 优先，而非新 CANN path？",
+      "为什么 isolated kernel 4x 不等于服务 4x？"
+    ],
+    "related": [
+      {
+        "title": "Ascend PCP MTP hidden-state life",
+        "path": "/radar/ascend-pcp-mtp-hidden-state-lifetime-overlap/"
+      },
+      {
+        "title": "Ascend RecoverSSM PCP 全局状态",
+        "path": "/radar/vllm-ascend-recoverssm-pcp-global-step/"
+      },
+      {
+        "title": "Ascend NPU DMA 描述符合并",
+        "path": "/radar/ascend-native-kv-offload-dma-descriptor-coalescing/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Draft #63189，固定 b51281d3 / a43b3f10，作者真实950DT kernel/服务配对与本站288条AST mock选择/参数/identity分别标注；未运行NPU/模型/生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：KDA 单层 kernel 约4倍，完整模型只有约9.36%吞吐提升才是服务口径",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "SGLang Draft #63189针对 Ascend 950DT + CANN9.3 的非packed KDA decode，若 recurrent_kda import成功、env=1、head_k_dim128、head_v_dim128/256且lower_bound不为空，选择CANN AscendC fused kernel；其它情况保持旧 generic Triton decode，已有 packed decode 优先。此候选不是泛化所有NPU，也不动CUDA或prefill。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者相同8×950DT主机 sequential paired：isolated单层graph 0.0639→0.01594ms约4.01x；full45-layer GLM-5.3-Flash BF16 4k/32k、TP8、24并发，output tok/s1106.72→1210.34(+9.36%)，mean TPOT21.573→19.716ms(-8.61%)。mean TTFT3664.5→3671.3ms几乎不变略高；24/24完成不等于任务准确率已验收。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：KDA recurrent state 与普通 attention KV 数据结构不同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "KDA 在 linear recurrent attention 中按每个state slot读写持续状态；该 backend 使用channel-first native cache，causal_conv1d先处理混合QKV和conv_state，再由kernel更新temporal ssm_states。slot-indexed persistent state不同于把所有历史 K/V 逐token读回；不要将这次kernel更换解释为改了外部 KV缓存格式或取消conv。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "旧 generic Triton `fused_sigmoid_gating_delta_rule_update` 在BV=32的KDA decode形状上，作者报告同一head128的4个V tile分别重复计算 q/k L2 norm、每channel log-decay gate；CANN op把相关计算融合并直接使用state indices。具体硬件编译器、kernel workspace及数值精度仍需验证。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：packed路由优先；非packed才有CANN替换",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "相同 channel-first persistent KDA state，换 decode kernel 而不是换缓存格式",
+              "caption": "原创非packed decode分支。因 gating融合与state pool直接索引，candidate避免多value tile重复计算；packed dispatcher仍优先。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "旧混合 QKV",
+                  "detail": "causal conv、SiLU与state indices",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "b",
+                  "label": "generic Triton",
+                  "detail": "q/k norm与raw gate在每个V tile重复",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "recurrent更新",
+                  "detail": "slot-indexed KDA state",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "d",
+                  "label": "输出 / tracking",
+                  "detail": "track_mamba_state_decode",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "e",
+                  "label": "候选混合QKV",
+                  "detail": "相同conv与相同池",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "f",
+                  "label": "CANN选择门",
+                  "detail": "非packed/import/env/K/V/safe gate",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "AscendC recurrent_kda",
+                  "detail": "BSND、内核融合、inplace state update",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "输出 / tracking",
+                  "detail": "同一个state pool与indices",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "split QKV"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "delta rule"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "写状态"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "同形状"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "满足门"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "写状态"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧：通用 Triton",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选：AscendC",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "实际 forward_decode 仍运行 causal_conv1d（activation_mode=1、pad_slot_id=-1、run_mode=1）。若 `supports_packed_decode`，代码先走 packed_decode（T=1 per sequence等约束），无论 CANN是否可import。非packed branch split/unflatten/unsqueeze QKV，严格gate才调用新helper；import异常或env不是\"1\"、维度不匹配、lower_bound缺失均走原decode。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "helper 以 q.shape[1] 为t，gate a reshape(1,t,num_v_heads,K)，beta b reshape(1,t,num_v_heads)，直接传 ssm_states、ssm_state_indices=cache_indices、cu_seqlens=query_start_loc、A_log/dt_bias flatten、layout BSND、scale=K^-0.5。启用 `inplace_final_state=True` / `output_final_state=False` / `state_v_first=True`，q/k norm、gate和beta sigmoid在kernel内，并保留track_mamba_state_decode。未看到CANN op调用失败后捕获并切回Triton的路径；import失败fallback不等于运行时错误自愈。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：三个粒度的作者数据和严格局限",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同8×Ascend 950DT；前后同seed/config顺序运行（非ABBA）。",
+              "columns": [
+                "实验",
+                "旧路径",
+                "CANN candidate"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "isolated KDA kernel，T24/H8/HV8/K128/V128 BF16，NPUGraph replay",
+                    "0.0639ms/layer",
+                    "0.01594ms/layer；max abs output1.22e-4/state0.00390625"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "12-layer reduced，4k/2k，N=C24，TP8，mem_fraction0.85",
+                    "3540.58 tok/s；TPOT6.000ms；TTFT1568.8ms",
+                    "3966.94 tok/s；TPOT5.346ms；TTFT1417.4ms；24/24"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "full45-layer，4k/32k，N=C24，TP8，mem_fraction0.95",
+                    "1106.72 tok/s；TPOT21.573ms；TTFT3664.5ms；710.6s",
+                    "1210.34 tok/s；TPOT19.716ms；TTFT3671.3ms；649.8s；24/24"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "isolated数值差不为零，state差0.00390625约在作者报告的1 BF16 ULP量级，不等同全部数值稳定、长输出语义或真实任务准确率。Draft CI Base/Extra skipped，AMD warning；未证实910B/910C、H20等实际设备适配。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：单层4倍不应该线性外推到整模型吞吐",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "按作者估算 full45层约34层KDA，(0.0639−0.01594)×34 ≈1.63ms/step；真实mean TPOT21.573−19.716=1.857ms，量级接近但不能断言全部差值归因同一 isolated shape。其他 attention、sampling、通信/调度仍占时间；12层缩小模型与full模型的输出长度、mem_fraction和模型不同，只可组内比较。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "CANN op import/shape gate只证明尝试调用资格，不保证实际device/CANN build、state layout或所有batch支持，packed path也不会被它抢占。升级需保留generic fallback的正常可运行性和确定回退，不把4倍微基准变成全链路4倍。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：把 operator 优化的准入、正确性与真实性能证据做成一套验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "隔离目标平台固定模型 revision、CANN/driver/kernel wheel、设备型号、TP、dtype、采样seed、context/concurrency、是否packed/replaySSM与state slots。收集实际dispatcher branch、kernel profile、state read/write身份与位置，K128/V128,V256、lower_bound有/无、op import可用/不可用、env0/1、packed优先的正负控。不要直接将950DT的能力外推用户910。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "作者同组 sequential A→B 是有价值方向性证据，但再做ABBA多次匹配、暖冷和压力回归，分别记录TTFT/TPOT分位数、完成率、实际语义/长输出质量、tool调用及吞吐、NPU峰值与故障恢复。对state持续更新做跨step偏差、cache slot复用和release负控。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU：288 个真实源码分支与参数身份复验",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定候选/基线实际 forward_decode 和 candidate helper AST；mock conv、Tensor shape、packed/Triton/CANN接口、state tracking。",
+              "columns": [
+                "覆盖",
+                "旧执行次数",
+                "候选执行次数"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "import availability×env省略/1/0×K64/128×V64/128/256×lower_bound×packed",
+                    "144；packed72/Triton72",
+                    "144；packed72/Triton68/CANN4"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "非packed且满足gate",
+                    "旧Triton",
+                    "CANN4种，gate/beta reshape、BSND、scale、flags正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "packed路径",
+                    "保持packed72",
+                    "保持packed72，不受新gate抢占"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "原state pool及indices与tracking",
+                    "相同对象传递及tracking",
+                    "相同；CANN inplace更新协议设置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "实际AST共288路径，验证分支和参数/对象identity及track调用，不执行 CANN 数学、Torch/NPU kernel、真实 tensor bytes/数值或服务性能。这与作者 hardware profile、真实同机组比较需严格区分。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：正确选择 kernel、正确更新 state、真实服务收益分别独立证明",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离目标硬件正负控建议。",
+              "columns": [
+                "条件",
+                "必须证明",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "kernel gate/packed优先",
+                    "CANN和fallback按实际硬件/版本/形状选择，packed不误切",
+                    "仅环境变量为1就认为CANN可用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "persistent state",
+                    "同请求/slot/rank的实际state更新，长序列与slot重用数值/输出符合预设质量门",
+                    "只看单步maxabs或HTTP200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实NPU性能",
+                    "同负载ABBA、TTFT/TPOT与完整goodput、峰值、GPU/NPU profile",
+                    "把单层4倍当整模型4倍"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "版本与恢复",
+                    "CANN不可用/参数不支持正常fallback；调用异常处理、冷启/回退、稳定性另验",
+                    "作者950DT结果外推910"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：Draft 未合并、long-output accuracy 与 910 适用性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "截至12月30日17:30北京，#63189 为 OPEN/Draft。作者8×950DT数据为同机顺序paired并有数值差异，暂无质量评估；真实910B/910C、H20、packed/replaySSM未来版本、任务准确率、并发分布、设备内存峰值及回退异常仍需独立证据。不能将其描述成用户环境已兼容或值得直接调线上开关。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
