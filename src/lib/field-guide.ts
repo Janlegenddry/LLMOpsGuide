@@ -830,6 +830,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'Google团队TPU受控数据和12/28后续TPU Sync固定源码不是同一实验版本；本站CPU教学不证明H20/910、真实分片数据完整性或生产收益。',
   },
 
+
+  {
+    id:'pd-host-receive-drain',short:'Host接收与结算',symptom:'P/D发送失败或请求已终止，Decode的host接收池是否仍有未确认写入的页面不能重用？',
+    question:'接收目标与布局协商、已知发送rank集合、真实远端停写及资源归还是同一件事吗？',
+    first:'固定连接器版本、协议世代、模型KV布局和两端并行能力，建立只读的本次请求/世代/相关rank、接收池与资源释放收据。仅以授权隔离的自有样本做对照，不在生产触发断连或改变接收路径。',
+    evidence:[
+      {name:'接收目标与资格',look:'区分device接收、host retraction和共享L3；确认协议与布局、deferred release及真实候选支持范围，参数存在不等于后端已实现。'},
+      {name:'发送与结算身份',look:'记录已知发送rank集合、实际接收/传输证据、取消与drain世代。ACK数量匹配不代表身份匹配，发送返回或tracker为空不证明物理远端停止。'},
+      {name:'资源与业务终态',look:'独立核对未确认写入页面、host容量、恢复等待、端到端完整语义/TTFT/TPOT；无安全停写证据时不重用，不能把本地请求失败/timeout当资源可释。'},
+    ],
+    branches:[
+      {condition:'请求已失败但握手/正确世代的必需rank drain未齐',next:'保持未结算资源隔离与明确错误；提交连接/设备生命周期证据给已有授权处置链路，不凭超时或人工清tracker重用。'},
+      {condition:'host路径协商和必要rank结算均已确认',next:'仍需验证真实跨节点写入结束、完整结果与合格吞吐；NIXL的作者H20数据不能外推Mooncake或Ascend，开放候选不能直接晋级。'},
+    ],
+    links:[
+      {stage:'原理',title:'Mooncake Host Receive能力协商与drain',href:'/radar/sglang-mooncake-host-receive-drain-contract/#report-mechanism',task:'区分先行控制逻辑和候选tv2目标布局；理解普通device路径资格仍需证明。'},
+      {stage:'公开案例',title:'作者局部测试与不同后端H20反例',href:'/radar/sglang-mooncake-host-receive-drain-contract/#report-evidence',task:'区分初稿145/最新9测试和同机custom engine，不借NIXL loopback证明Mooncake。'},
+      {stage:'动手验证',title:'固定候选集合身份与合成host容量',href:'/radar/sglang-mooncake-host-receive-drain-contract/#report-experiments',task:'相同数量但不匹配rank不能放行；缺确认不因等待时间自动释放，不运行真实传输。'},
+      {stage:'补充反例',title:'NIXL对端reload与物理停写边界',href:'/radar/sglang-nixl-peer-reload/#report-evidence',task:'区别元数据恢复、deferred ACK状态和实际传输安全；不把另一个后端的机制混成已支持。'},
+    ],
+    quiz:{context:'教学：一份host槽位应等待rank1的有效世代确认，收到rank0的一条同代ACK；本地请求已经终止，已经等待很久。',question:'可以按1/1计数放行并重用这份槽位吗？',choices:[
+      {label:'可以，ACK数满足，且请求早已终止。',feedback:'应确认集合为{1}而实际是{0}，数量相同不满足身份；终态也不等于远端写已停止。'},
+      {label:'不能。保留隔离，确认实际需要的rank和写入结束后再走资源释放流程。',feedback:'正确。结算需匹配身份和物理安全证据，不能只看时间或计数。'},
+      {label:'可以，只要切回device接收路径。',feedback:'新选路不会结束旧的远端写入，不证明旧host页面可重用。'},
+    ],correct:1},
+    boundary:'#62634固定8f8bde3仍Open，不是正式v1.0.1已支持；本地CPU gate/ACK mock只验证集合条件，未执行Mooncake真实网络、H20/910或生产故障。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
