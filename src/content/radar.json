@@ -176059,5 +176059,680 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-triton-request-shape-specialization-first-use-stall",
+    "kind": "analysis",
+    "title": "vLLM-Ascend｜服务已 Ready，为什么从1024变1025个行就可能再次触发冷编译？",
+    "summary": "Issue #29413：作者A2/A5算子25→1冷编译、A2同步首次调用727.39→0.98ms；#29410已关闭未合并。本站实际host wrapper 32形状/9888逻辑tile覆盖，非NPU或真实TTFT。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "推理编译",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放议题 #29413",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/29413",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "作者真实单算子A2/A5合成输入；无完整模型/TTFT；固定两源版本。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "已关闭未合并的补丁 #29410",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29410",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "候选实验包括不同算子的动态化，作者关闭，不能当版本能力。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "作者固定基线 kernel",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/2389fea9f1401baee65d749daa33bdadfe225fbc/vllm_ascend/ops/triton/batch_invariant/matmul.py#L178-L244",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "NUM_BLOCKS_M为constexpr，参与循环与输出tile计数。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 host wrapper",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/2389fea9f1401baee65d749daa33bdadfe225fbc/vllm_ascend/ops/triton/batch_invariant/matmul.py#L248-L351",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "固定大shape tile，host cdiv(M,BLOCK_M)传入静态参数。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "关闭候选固定 kernel",
+        "url": "https://github.com/argtarg/vllm-ascend/blob/4581e1deda54d6308afe4f2fb3e7fc0cd400e317/vllm_ascend/ops/triton/batch_invariant/matmul.py#L178-L244",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "do_not_specialize num_blocks_m；保留其他静态tile。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "关闭候选固定 host wrapper",
+        "url": "https://github.com/argtarg/vllm-ascend/blob/4581e1deda54d6308afe4f2fb3e7fc0cd400e317/vllm_ascend/ops/triton/batch_invariant/matmul.py#L248-L351",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "计算不变、参数改为runtime num_blocks_m。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "PR作者关闭说明",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29410#issuecomment-8210512534",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "将问题和验证结果汇总至#29413，供社区后续。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选PR精确基线",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1c3433e028874601fb5efb0e419137ae0c518b3d/vllm_ascend/ops/triton/batch_invariant/matmul.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor",
+          "status": "attributed",
+          "note": "本站读取文件确认与作者2389fea9目标源SHA256一致。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "M可运行时变化，但host导出的num_blocks_m静态化仍会导致请求形状间新增特化键；不能仅核对模型是否Ready判断热态。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "实验把循环上界num_blocks_m变成runtime并禁止该值特化，同时保留静态tile和grid；CPU可验证逻辑分块但不能证明Triton编译事件。",
+        "sourceIndices": [
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选已关闭未合并，作者单算子冷调用测量不等于真实推理TTFT或GPU/NPU全链性能；须独立回归。",
+        "sourceIndices": [
+          0,
+          1,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "为什么M已经是runtime，派生参数还能触发编译？",
+      "内存缓存、磁盘命中与真正编译该怎么区分？",
+      "哪些形状要预热，哪些静态tile变化必须独立评估？"
+    ],
+    "related": [
+      {
+        "title": "Ready后首请求预热覆盖",
+        "path": "/radar/inference-ready-first-request-warmup-coverage/"
+      },
+      {
+        "title": "Generation readiness",
+        "path": "/radar/vllm-generation-readiness-busy-progress-contract/"
+      },
+      {
+        "title": "Warmup失败的基准记账",
+        "path": "/radar/vllm-bench-warmup-success-accounting/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开议题#29413，测量基线2389fea9f1401baee65d749daa33bdadfe225fbc；#29410 base 1c3433e028874601fb5efb0e419137ae0c518b3d/head4581e1deda54d6308afe4f2fb3e7fc0cd400e317已关闭未合并。两原始目标文件字节相同。本站实际CPU AST host wrapper+独立tile oracle，无Triton编译或NPU。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：Ready并不等于所有业务形状都已经热起来",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "首请求慢不一定是权重加载、网络或排队。当推理进入此前没有见过的Triton编译特化参数时，仍可能临时编译。作者示例中M是运行时值，但host把它转换为row-block个数，后者却是constexpr；1024到1025使块数8→9，即使tile和算法未变也出现新的编译事件。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                6
+              ],
+              "text": "作者关闭了包含实验的#29410，没有合并；后续讨论在开放issue#29413。这里研究定位及真实测量思路，不能宣称已经发版或建议按候选直接升级。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：算子的输入shape与编译shape不是同一个概念",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "以BF16线性算子x[M,K]乘权重y[N,K]的转置为例，M受当前打包行数影响。作者固定N=K=4096并选大M区间，BLOCK_M/N/K为128/256/256；M=1024计算8个行tile，M=1025计算9个，1025与1040却同属9。原wrapper传NUM_BLOCKS_M=ceil(M/BLOCK_M)，因此原静态特化粒度是block count而不是M的每个取值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "不是所有request参数都应该动态化：tl.arange所需向量尺寸、真实静态tile、布局及特定广播快速路径可能必须保留。作者还发现普通整数值1在特定栈上可形成独立变体，不能假定换成runtime就等价于完全消除特化。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：把循环工作量从编译键移出，同时保留静态布局",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "为何健康检查之后，新shape还会触发编译？",
+              "caption": "原创依赖图，以作者线性算子受控例解释；不是服务时延实测或所有Triton kernel通用快照。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "M=1024",
+                  "detail": "8个row block",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "M=1025",
+                  "detail": "9个row block，tile不变",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "旧 constexpr",
+                  "detail": "row block 数参与静态特化",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "冷编译事件",
+                  "detail": "新变体可能让第一条请求等待",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "固定tile",
+                  "detail": "128×256×256",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "动态传row count",
+                  "detail": "num_blocks_m是运行时循环上界",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "g",
+                  "label": "不再按该值特化",
+                  "detail": "保留真正的静态tile/布局",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "独立热态验收",
+                  "detail": "完整输出、warm时间、真实SLO",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "只变M"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "host派生"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "新静态键"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "保留tile"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "运行时"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "重新验证"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 数据变化渗入编译键",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "实验 · 不改变tile，动态化循环上界",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "旧kernel的NUM_BLOCKS_M和NUM_BLOCKS_N、GRID_SIZE为constexpr，总tile数是二者乘积，每个program从自己的pid以grid为步长遍历直到total_blocks。新实验只将row-block计数改为普通参数，添加do_not_specialize，并同步修改host关键字；NUM_BLOCKS_N、静态tile和grid不变。行列mask仍看运行时M/N。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                5
+              ],
+              "text": "独立检查host文件可见：M<1024、M>N、dtype变化等可能真的改变tile或BLOCK_K。即使移除这个row count特化，也只能预期固定tile族的收益，不代表32种以外仅一个kernel能覆盖全部业务。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：真实单算子事件和服务延迟必须分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者910B3(A2)、950PR(A5)，CANN9.3.0，Triton-Ascend3.6.0.post4。固定输入序列，冷cache与热cache各核验。",
+              "columns": [
+                "测量",
+                "基线→本地实验",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "32个M值、A2/A5各自",
+                    "25→1次新编译",
+                    "固定tiling、N/K=4096、合成输入"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "A2新进程复用磁盘cache",
+                    "0→0次新编译（旧版25个disk hit）",
+                    "不是内存cache；不要用hash唯一数冒充编译次数"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "A2后24种row count同步首次调用",
+                    "727.39→0.98ms 中位",
+                    "包含主机/编译或加载/执行/同步，不是线上TTFT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A2 warm wrapper",
+                    "323.87→323.90μs 中位",
+                    "另有特殊shape开销变化；不能只挑总体"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "MRv2 sampling admission after warmup",
+                    "A2/A5各4→0次额外编译",
+                    "两边warmup均4；作者1/4请求×1024/1025输入"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "HY4 IndexPool RoPE",
+                    "A5 13→6次",
+                    "不保留广播分支时4.5→14μs；说明动态化可倒退"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者扫描了多个Triton文件，其余算子实验均是各自输入分布，编译次数不能累加成服务吞吐收益。部分A5存在外部负载与HBMA warning，作者也要求部署栈复验。无完整模型质量、生产形状频率、服务TTFT或吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：复用编译产物与高性能静态布局",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                5
+              ],
+              "text": "动态循环上界可能减少新变体，但内核的优化空间也可能变化。若M/N关系、dtype或布局变化，保持必要静态参数；不能全局移除constexpr或全部禁特化。单算子热态退化较小也不代表整条链路没有影响。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "预热与优化是两条不同路线：前者选择生产中会遇到的形状族和版本缓存身份，后者减少不必要特化。只有匹配真实流量分布且SLO满足，才能确定应该优先做哪一个。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：从首次请求卡顿定位到编译事件",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "固定镜像、模型、dtype和硬件，使用相同输入但改变批内行数或打包，一次只改变一个因素；记录queue、prefill/decode、编译事件时间、磁盘cache命中与kernel执行。对比空cache、同进程重复、fresh process共享同cache、fresh process空cache。注意进程内命中可能不产生listener事件；hash、新编译、磁盘命中与测量时刻各自独立。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "完成服务Ready/health之后做真实形状热身，不是只发一条短prompt。观测首次出现的编译簇与TTFT/TPOT、完整输出、超时和回退；仍应先验证是否实际命中该算子路径，不把请求慢都归因于JIT。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：真实host wrapper 的32形状与分块覆盖",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定源Python AST；stub tensor shape、grid24、Triton cdiv和launch捕获，不执行kernel。",
+              "columns": [
+                "项",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者32个M形状",
+                    "25个包含row-count的静态键 → 1个省略row-count的教学键",
+                    "相同N/K/dtype/tiles；这是键算术，不是编译事件"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "原/新实际host参数",
+                    "32组逐项一致（仅参数名变化）",
+                    "stub输出tensor而非矩阵乘结果"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "程序分配oracle",
+                    "9888个逻辑tile精确覆盖，无重叠/缺口",
+                    "按pid/grid步长枚举，未执行真正的Triton kernel"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "四组控制",
+                    "M128、FP32调BLOCK_K、M>N改tile、M0",
+                    "不同tile形态不等于统一键；值1特化作者才实测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                7
+              ],
+              "text": "另外固定作者测量基线与候选PR精确base目标文件SHA256相同。这个核验只证明被比较文件一致；不表示整个运行环境相同，也不证明候选在真实生产可用。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：预热覆盖、首次慢和稳态质量同一账本",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议离线验收矩阵，未执行生产。",
+              "columns": [
+                "对照",
+                "证据",
+                "不能通过的反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1024→1025→1040",
+                    "tile配置相同，listener新编译区间及first-call",
+                    "只拿artifact hash数代替compilation"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "冷cache、同进程热、磁盘restore",
+                    "各路径first-call与warm、同一形状两种顺序",
+                    "磁盘命中说成零延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "tile真实变化、特殊值1、广播stride",
+                    "独立正确性与稳态kernel图测量",
+                    "全局禁特化不回归"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实生产形状集（仅授权离线）",
+                    "TTFT/TPOT、完整输出、queue、异常/恢复",
+                    "拿单算子ms直接减服务TTFT"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：社区后续实现、真实栈和长负载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "text": "作者关闭#29410并将证据留在#29413；目前没有从该PR可直接获得的正式修复。后续跟踪社区分拆补丁、版本和真实硬件验收，不能以本文的CPU教学实验直接修改生产部署。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
