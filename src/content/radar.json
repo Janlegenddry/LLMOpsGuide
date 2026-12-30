@@ -167470,5 +167470,683 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-pd-proxy-stale-health-generation-fence",
+    "kind": "analysis",
+    "title": "vLLM-Ascend P/D 代理：为什么已移除的后端，又被迟到的健康检查加回路由池？",
+    "summary": "12/30开放 #29407：两种 standalone P/D proxy 的pending移除、在途GET、相同地址重注册。固定旧/新源码AST双变体12组CPU时序，旧结果必须绑定注册代际，区分作者HTTP测试与NPU/生产未验证。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "PD 分离",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend PR #29407 · stale health probe",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29407",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "开放未合并，作者WSL CPU/HTTP实验；无实际NPU模型 benchmark。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 load_balance_proxy_server_example",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1c3433e028874601fb5efb0e419137ae0c518b3d/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "固定 base；局部AST add/remove/activate。"
+        }
+      },
+      {
+        "title": "候选 load_balance_proxy_server_example",
+        "url": "https://github.com/Lem0nTea2002/vllm-ascend/blob/56253ee614ff72f35f0c642424fe559596cb9993/examples/disaggregated_prefill_v1/load_balance_proxy_server_example.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "固定 head；局部AST apply_probe_result，角色与pending状态。"
+        }
+      },
+      {
+        "title": "原始 decoder_append_prefill_proxy_server",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1c3433e028874601fb5efb0e419137ae0c518b3d/examples/disaggregated_prefill_v1/decoder_append_prefill_proxy_server.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "固定base，内部LoadBalanceScheduler；局部AST。"
+        }
+      },
+      {
+        "title": "候选 decoder_append_prefill_proxy_server",
+        "url": "https://github.com/Lem0nTea2002/vllm-ascend/blob/56253ee614ff72f35f0c642424fe559596cb9993/examples/disaggregated_prefill_v1/decoder_append_prefill_proxy_server.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "固定head，内部LoadBalanceScheduler；局部AST。"
+        }
+      },
+      {
+        "title": "候选 scheduler regression tests",
+        "url": "https://github.com/Lem0nTea2002/vllm-ascend/blob/56253ee614ff72f35f0c642424fe559596cb9993/tests/ut/examples/disaggregated_prefill_v1/test_load_balance_proxy_scheduler.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "作者两变体测试覆盖混合pending/live、角色不匹配、旧成功/重试/丢弃。"
+        }
+      },
+      {
+        "title": "PR提交列表",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29407/commits",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "550fa26f核心修复，56253ee第二提交发布说明；作者测试前一提交，本站读当前候选。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定源码显示原逻辑按地址key处理旧结果，可污染注册状态；候选按同一个WaitingNode对象在锁内核对。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "健康探针成功仅证明该次探针观察，不能独立证明当前注册资格或物理请求已排空。",
+        "sourceIndices": [
+          0,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选开放，多设备、其他代理/分布式注册与真实生产恢复未验证。",
+        "sourceIndices": [
+          0,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "同地址重新注册后，如何区分旧探针与新探针的身份？",
+      "为什么pending移除和live drain需分开处理？",
+      "多进程或跨机器scheduler该用什么可持久验证的epoch而不是Python对象identity？"
+    ],
+    "related": [
+      {
+        "title": "健康实例为何被摘流？",
+        "path": "/radar/llmd-vllm-503-endpoint-ejection-attribution/"
+      },
+      {
+        "title": "PD代理容错与 chunk 边界",
+        "path": "/radar/vllm-ascend-pd-proxy-failover-chunk-boundary/"
+      },
+      {
+        "title": "资源退场与在途操作",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      },
+      {
+        "title": "推理排障路线",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "核对 vLLM-Ascend #29407 两个 standalone disaggregated_prefill_v1 proxy examples、固定 base/head及作者复现；本站运行局部 CPU AST 无 HTTP/NPU。不是所有 Ascend 版本、AIGW、真实 P/D 服务的确认缺陷，也未在生产操作。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：健康状态是一次观察，要绑定被观测的真实注册实例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "控制面 Remove 成功、随后同IP/Port重新注册，较早发出的健康探针仍可能返回。旧实现只根据地址键激活或更新重试，未区分旧pending和新pending；甚至在busy场景将不在live pool的地址加入tainted，迟到的成功尝试push不存在的server进入heap。候选将探针结果约束在它最初拿到的不可变WaitingNode对象上。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "对于推理运维，关键不是增加probe频率或延长超时，而是在注册、摘除、重新加入、健康回执之间明确代际和状态所有权。真实请求drain、路由可用以及GPU/NPU传输完成仍需独立结算。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：pending不是live，健康HTTP也不是当前准入凭证",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "两种公开standalone例子都通过scheduler管理等待注册与现有路由池。新后端先进入waiting节点集合，由listener取snapshot，在锁外请求 /v1/models；待成功后才加入对应Prefill/Decode池。控制面操作可能在探针HTTP返回之前发生。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "pending还未live，不应送入只处理活跃流量的drain。live后端则可能有在途请求，移除需区分即时路由摘除和最终响应/资源收尾。同一role与地址可以在不同代际被重复使用。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：修复接收probe结果的前置条件，不让旧代际更新当前状态",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "地址相同不等于注册身份：旧探针结果何时有资格改变路由池",
+              "caption": "原创并行时间关系，展示同地址A/B两代；不代表真实HTTP时延、故障频率或新修复已上线。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "注册 A",
+                  "detail": "同一个 host:port 的旧pending",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "等待健康响应",
+                  "detail": "HTTP probe 不持有scheduler lock",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "Remove A → Add B",
+                  "detail": "相同地址、不同注册对象",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "旧结果晚到",
+                  "detail": "旧逻辑只按key应用，污染新状态",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "注册 A",
+                  "detail": "记录不可变 WaitingNode 对象",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "take shallow snapshot",
+                  "detail": "保留A对象，HTTP在锁外执行",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "g",
+                  "label": "Remove A → Add B",
+                  "detail": "旧pending取消；新B为独立对象",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "锁内核对 is",
+                  "detail": "A≠B，旧结果丢弃；B成功后激活",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "探针"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "操作并发"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "迟到"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "探针"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "操作并发"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "拒绝旧结果"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "原始逻辑 · 按地址处理，未核对注册身份",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选逻辑 · 绑定探针所属注册实例",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "固定原始 remove_instances：若 request_num>0，就将请求移除的全部key标记tainted，不先区分pending/live；idle路径则pop waiting。activate_waiting_instance没有校验被激活的具体waiting对象，即使key已不存在仍可能_add_server_no_lock；如果错误tainted key存在，则尝试push heap。旧retry/drop同样按key。",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "固定候选 remove：先按role取消相应pending，再与当前pool.servers求交，仅实际live节点才走drain。apply_probe_result在scheduler锁内判断waiting_nodes.get(key) is node；只有当前注册对象匹配才更新retry、丢弃或激活。每次新注册构造不同WaitingNode，_replace重试产生新对象，旧结果失效。listener仍在锁外执行HTTP，避免阻塞控制面。",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "对象 identity 成立的边界是作者说明的listener与scheduler同进程，getter为浅拷贝；即使两个地址、role、retry字段全部相等也不是同个对象。不能将此实现照抄到跨进程序列化或分布式注册中心；需设计可传输并在原子提交时校验的 generation/registration id，而非使用对象地址。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者HTTP和CPU测试，与本站局部AST复验分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "PR作者实测，WSL2 Ubuntu24.04/Python3.12.3；非本站NPU",
+              "columns": [
+                "场景",
+                "作者结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "延迟HTTP后移除，idle/busy/同地址重注册",
+                    "两个原始代理三个场景失败，修复后六次通过",
+                    "作者550fa26f6ba3核心修复，当前head第二提交仅release note"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    6
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "两代理×workers1/2真实HTTP",
+                    "旧成功后仍1 decoder，仅新probe成功后2，最终移除后1；四次均符合",
+                    "独立CPU集成，不是NPU服务benchmark"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "代理pytest",
+                    "331 passed，1预期skip",
+                    "作者CPU测试，不等同正式CI/NPU覆盖"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "当前修复代码",
+                    "open，base1c3433e，head56253ee",
+                    "不推导正式版本"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "先后顺序是这篇分析真正有价值的证据，而非延迟大小。真实系统可能用不同的不健康阈值、控制协议、实例身份和分布式状态存储；不能统一断言所有网关都存在此Bug。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：锁内提交身份，锁外执行探针；不能用全局长锁解决网络时延",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "如果直接持锁跨网络探针，控制面remove和其他请求可能阻塞；仅把HTTP移至锁外又失去当前状态的约束。候选做两阶段：锁内snapshot→锁外HTTP→锁内原子校验和提交。它保护scheduler当前waiting代际，不保证探针所检查的模型checkpoint正确、业务输出完整或P/D连接已经恢复。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "role匹配必须在pending取消中独立核对，不能按地址同时误删另一role；live的draining记录保留至请求退出。每次重注册与重试应保留可追溯identity、返回结果及拒绝原因，避免误以为健康失败导致摘除，实际是旧callback或状态冲突。",
+              "sourceIndices": [
+                2,
+                4,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：将新增、摘除和健康回执按注册代际回查",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "固定实际镜像、proxy类型、role、endpoint、实例UID、注册世代、probe id、时间窗。只读核对控制记录与路由池读回，区分pending、ready/live、draining；若有相同IP复用，探针开始时间和当前代际必须关联。若旧回执到达，应记录ignored原因而非直接激活或耗掉重试预算。",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "真实服务仍应有旧流排空、GPU/NPU资源归还、SLO-qualified goodput、新版本Ready和完整业务请求等独立门；更换IP或重试次数不是根因修复。设置受控探针延迟的实验只限隔离环境，不操作生产代理或主动影响健康流量。",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 复验：两变体各6组时序，按对象identity作反证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站CPU局部AST（固定base/head；RLock、路由pool/heap替身；无HTTP/模型）",
+              "columns": [
+                "条件",
+                "旧/新结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "移除pending后旧成功：idle（两变体）",
+                    "旧readd；新忽略",
+                    "实际add/remove/probe方法；pool为替身"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "有其它请求时移除pending（两变体）",
+                    "旧heap stub KeyError；新忽略、无假taint",
+                    "不测真实线程退出/服务错误率"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "同地址新对象后，旧成功/重试/耗尽（各两变体）",
+                    "全部不改新B；新B成功激活",
+                    "实际对象is及浅snapshot"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "错role remove + 正常retry/exhaustion（两变体）",
+                    "错role保留pending，真实失败按阈值重试/丢弃",
+                    "不是所有业务健康条件的证明"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    4
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "12组场景均达到预期（每变体6组）；作者331条pytest及真实HTTP环境是另一证据，不是本站执行结果。交互示意仅展示状态所有权与时间次序。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：控制面撤销、旧回执隔离、当前探针与真实服务各自通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议受控测试矩阵（未在生产运行）",
+              "columns": [
+                "门",
+                "所需独立证据",
+                "失败处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "注册身份",
+                    "role/address/实例UID/注册generation绑定；同址重加必须新代际",
+                    "旧回执不得影响当前状态"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "摘流/等待",
+                    "pending取消与live drain分别读回",
+                    "忙时误taint不存在的server必须阻断"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "回执",
+                    "旧success、retry、exhaustion全忽略，只有当前探针允许推进",
+                    "不能仅key存在就改变retry或激活"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "业务与资源",
+                    "实际路由、完整流/终态、尾延迟、旧资源结算、新实例准入和回退",
+                    "健康HTTP200不等于服务已恢复"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：开放修复不等于线上已经解决",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#29407仍Open；作者两种示例CPU实验、本站固定函数局部AST不证明真实NPU、跨节点、AIGW或其他生产代理相同行为。多进程身份传递、实例重启、真实P/D transfer、完整业务SLO与回退须独立验证。",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                6
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
