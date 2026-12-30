@@ -8,9 +8,12 @@ test('problem-driven pathways reference distinct existing evidence and specific 
   const ids=new Map(radar.map(r=>[r.id,r]));
   for(const p of fieldPaths){
     assert.ok(p.first&&p.boundary&&p.evidence.length===3&&p.branches.length===2);
-    const extras={'kv-identity':['/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments'],'pd-topology-coverage':['/radar/vllm-nixl-requested-remote-tp-handshake-contract/#report-mechanism','/radar/sglang-pd-dsa-index-k-layout-registration-contract/#report-mechanism'],'ready-first-request':['/radar/ascend-triton-request-shape-specialization-first-use-stall/#report-mechanism']};
-    const expectedStages=['原理','公开案例','动手验证','补充反例',...(p.id==='rsi-gate'?['独立裁判']:[]),...(extras[p.id]||[]).map(()=> '源码复验'),...(p.id==='rsi-trial-cost'?['存储复用']:[]),...(p.id==='weight-update-integrity'?['故障反例']:[]),...(p.id==='running-kv-reclaim'?['回退反例']:[]),...(p.id==='startup-fault-domain'?['配置反例']:[])];
-    if(extras[p.id])assert.deepEqual(p.links.slice(4).map(x=>x.href),extras[p.id]);
+    const extras={'kv-identity':['/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments','/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-mechanism'],'pd-topology-coverage':['/radar/vllm-nixl-requested-remote-tp-handshake-contract/#report-mechanism','/radar/sglang-pd-dsa-index-k-layout-registration-contract/#report-mechanism'],'ready-first-request':['/radar/ascend-triton-request-shape-specialization-first-use-stall/#report-mechanism']};
+    const expectedStages=['原理','公开案例','动手验证','补充反例',...(p.id==='rsi-gate'?['独立裁判']:[]),...(extras[p.id]||[]).map(()=> '源码复验'),...(p.id==='kv-identity'?['机制复验']:[]),...(p.id==='ttft'?['同步反例']:[]),...(p.id==='multimodal-release-gate'?['语义反例']:[]),...(p.id==='rsi-trial-cost'?['存储复用']:[]),...(p.id==='weight-update-integrity'?['故障反例']:[]),...(p.id==='running-kv-reclaim'?['回退反例']:[]),...(p.id==='startup-fault-domain'?['配置反例']:[])];
+    if(extras[p.id])assert.deepEqual(p.links.slice(4,4+extras[p.id].length).map(x=>x.href),extras[p.id]);
+    if(p.id==='kv-identity')assert.equal(p.links.at(-1).href,'/radar/impala-quicksave-hybrid-checkpoint-branch-cache/#report-mechanism');
+    if(p.id==='ttft')assert.equal(p.links.at(-1).href,'/radar/impala-equal-time-prefill-dep-wave-gate/#report-mechanism');
+    if(p.id==='multimodal-release-gate')assert.equal(p.links.at(-1).href,'/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-acceptance');
     assert.deepEqual(p.links.map(l=>l.stage),expectedStages);
     assert.equal(new Set(p.links.map(l=>l.href)).size,expectedStages.length);
     if(p.id==='rsi-gate')assert.equal(p.links.at(-1).href,'/rsi/#mindie-matched-audit');

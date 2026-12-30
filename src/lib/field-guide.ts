@@ -15,7 +15,7 @@ export const fieldPaths: FieldPath[] = [
     evidence:[
       {name:'客户端',look:'发出请求、首个有用输出、最终终止；心跳或空 chunk 不作为首个有用输出。'},
       {name:'路由与准入',look:'网关等待、选中实例、请求分发 / 引擎接收入队；并发和输入长度分布是否改变。'},
-      {name:'引擎与缓存',look:'首次入批、Prefill 完成、远端 KV 读回完成、首个有效 token 返回。命中率之外看读回字节与等待。'},
+      {name:'引擎与缓存',look:'首次入批、Prefill 完成、远端 KV 读回完成、首个有效 token 返回。命中率之外看读回字节与等待；DEP混部用同一层的rank局部计算/collective等待来解释同步，而非全局GPU均值。'},
     ],
     branches:[
       {condition:'引擎接收之前的耗时拉长',next:'先查网关准入、路由或预处理的 Trace。仅有客户端 TTFT 不能给队列定因。'},
@@ -26,6 +26,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'vLLM-Router：高 Prefix Cache Hit 与长等待',href:'/radar/vllm-router-agent-program-scheduling/#report-evidence',task:'阅读 AgentX 的负载与时间口径；把 Program 准入排队与 engine queue 分开。'},
       {stage:'动手验证',title:'Agent 路由实验 · 缓存与首 token',href:'/labs/agent-routing/',task:'只改变 P0 剩余工作或 D 槽位；在双策略时间轴上分辨网关等待、P 计算和 D 等待。'},
       {stage:'补充反例',title:'Mooncake：KV 读回的在途字节预算',href:'/radar/mooncake-batchget-inflight-window/#report-experiments',task:'固定对象总量与端点，比较不同批次窗口；不要把作者传输结果当服务 TTFT。'},
+      {stage:'同步反例',title:'DEP Equal-Time Prefill：快 rank 等慢 rank',href:'/radar/impala-equal-time-prefill-dep-wave-gate/#report-mechanism',task:'同样新token预算，改变缓存前缀长度与rank间波次；观察collective等待。确认真实trace后才判断是网络、计算还是同步。'},
     ],
     quiz:{context:'教学数据：同一客户端请求发出后 500 ms 收到首个有效输出；有已对齐的跨组件 Trace 表明引擎接收点为 410 ms；GPU 平均利用率 5%。',question:'哪条结论现在就成立？',choices:[
       {label:'GPU 空闲，所以是 Prefill kernel 慢。',feedback:'利用率只是并发窗口内的汇总，不能给这条请求定位，更不能直接归因 kernel。'},
@@ -63,13 +64,13 @@ export const fieldPaths: FieldPath[] = [
     id:'kv-identity',short:'命中却不对',symptom:'KV Cache 明明命中，输出或状态却异常',question:'命中的缓存是否属于这份计算状态，而不只是同样长？',
     first:'先区分复用资格、块身份、底层所有权与回收时序；保留缓存命中/未命中的成对请求作为对照。',
     evidence:[
-      {name:'计算身份',look:'权重/模型修订、实际输入 token 序列、位置语义与 KV 格式；同样字符长度不是同一状态。'},
+      {name:'计算身份',look:'权重/模型修订、实际输入 token 序列、位置语义与 KV 格式；多模态须核对有效内容、处理参数与可复用身份，不能仅用UUID命中来证明。'},
       {name:'分片归属',look:'TP/DCP 等布局、组内逻辑身份与 rank 映射、各目标分片是否齐套；不能按物理设备号猜所属条带。'},
       {name:'生命周期',look:'写入/恢复完成栅栏、owner/引用计数、失效与释放。完整输出和缓存独占归属分别验证。'},
     ],
     branches:[
       {condition:'身份或布局契约不匹配 / 缺失',next:'先隔离或拒绝该复用组合；以实际实现支持的重算/失效路径作为负控，不跨版本盲复用。'},
-      {condition:'身份一致但仍异常',next:'沿写入、读取、回收/取消取证；用 forced miss 或隔离缓存复测，验证输出完整、状态和资源归还。'},
+      {condition:'身份一致但仍异常',next:'沿写入、读取、回收/取消取证；用 forced miss 或隔离缓存复测，验证输出完整、状态和资源归还；混合模型额外核对注意力历史与同一边界的循环状态、COW分支是否独立。'},
     ],
     links:[
       {stage:'原理',title:'分页与 Radix 前缀',href:'/labs/harnessworld/paged-radix/',task:'理解分页分配和前缀复用是两个机制，避免以命中长度推断所有权。'},
@@ -77,6 +78,8 @@ export const fieldPaths: FieldPath[] = [
       {stage:'动手验证',title:'KV 身份与 Canary 实验',href:'/labs/kv-identity/',task:'对照 TP4/TP8 等长错头、安全 miss 和 Canary 覆盖，亲自验证命中不等于正确。'},
       {stage:'补充反例',title:'SGLang Decode Radix 的复用与释放',href:'/radar/sglang-decode-radix-ownership/#report-experiments',task:'用有意保留零命中的最小样例核对回收责任，不仅比较最终输出。'},
       {stage:'源码复验',title:'DeepSeek-V4.1 SWA：重算后被共享页覆盖',href:'/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments',task:'看900→800时页对齐边界、late-layer写入身份和候选自己的尾窗；CPU合成oracle不等于实际输出验证。'},
+      {stage:'源码复验',title:'多模态 UUID：相同标识不等于相同输入',href:'/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-mechanism',task:'切换同 UUID 不同合成内容、缺媒体与开关，区分开放候选内容绑定、实际租户隔离和完整输出。'},
+      {stage:'机制复验',title:'Quicksave：Dense KV 与 Recurrent checkpoint',href:'/radar/impala-quicksave-hybrid-checkpoint-branch-cache/#report-mechanism',task:'逐项关闭身份、KV历史和同边界状态，改变分支并发，检查COW峰值与假设驻留；仅是CPU教学。'},
     ],
     quiz:{context:'教学状态：缓存读回成功，两个版本的缓存块数与总字节一致；但 writer 与 reader 的 DCP 逻辑 rank 排列不同，未核对目标条带映射。',question:'对这个复用组合应怎样判断？',choices:[
       {label:'证据不足，先核验分片身份，做匹配负控。',feedback:'正确。物量与传输完成不足以证实逻辑归属；映射未确认，不应直接复用。'},
@@ -544,7 +547,7 @@ export const fieldPaths: FieldPath[] = [
     evidence:[
       {name:'同构建 CI',look:'记录最新构建与该构建的单设备、多设备校验结果；分别确认产物摘要、支持表的 PR / nightly 区别。旧构建绿色不代表新候选。'},
       {name:'形态与编译',look:'核对实际 eager/编译路径、编译缓存身份、请求 shape 与布局、独立冷态/热态各自的端到端延迟；不要用一个低分辨率短样例替代完整业务配置。'},
-      {name:'服务交付',look:'实测已授权隔离环境 API 请求、完整输出及格式、时长/帧数、失败终态、资源归还与匹配的合格吞吐；交互式音视频/工具会话另验状态契约。'},
+      {name:'服务交付',look:'实测已授权隔离环境 API 请求、完整输出及格式、时长/帧数、失败终态、资源归还与匹配的合格吞吐；交互式音视频/工具会话另验状态契约；理解任务还要用同标识不同自有合成内容、缺媒体和冷重算的负控证明输入语义。'},
     ],
     branches:[
       {condition:'两个 CI 结果来自不同构建，或只有离线模型/小形态测试',next:'保留候选但不放量，补齐同构建证据、真实目标形态、冷/热与对应 API 的端到端验收。'},
@@ -555,6 +558,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'TorchTPU：固定版本、形状与同构建发布门禁',href:'/radar/vllm-omni-torchtpu-shape-release-gates/#report-evidence',task:'读实际公开双 nightly 同构建证据，辨别文章支持表、离线 CI、CLI 和线上接口的边界。'},
       {stage:'动手验证',title:'TorchTPU 对照：形态与发布门禁负控',href:'/radar/vllm-omni-torchtpu-shape-release-gates/#report-experiments',task:'用报告反例区分跨构建绿色、缺失/失败结果以及目标 shape 未覆盖；CPU验证不能代替设备验收。'},
       {stage:'补充反例',title:'MAGI-2：音视频完整交付与合格输出秒',href:'/radar/magi2-diffusion-serving-multimodal-gates/#report-acceptance',task:'从权重版本、冷启动到完整音视频产物，区分处理时长、首响应与合格输出量。'},
+      {stage:'语义反例',title:'vLLM 多模态缓存身份绑定验收',href:'/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-acceptance',task:'固定同UUID不同自有合成内容，区分旧行为、候选、缺媒体及协议形状；内容绑定不代替权限隔离。'},
     ],
     quiz:{context:'纯教学：版本A的单设备 nightly 成功，版本B的多设备 nightly 成功；B的目标模型小图离线生成成功，但多帧真实API未测。',question:'现在是否有完整证据允许B放量？',choices:[
       {label:'有，两次绿色 CI 可以合并证明B。',feedback:'跨构建结果不能补齐B的单设备、版本及形态一致性。'},

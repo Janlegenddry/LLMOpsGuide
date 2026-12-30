@@ -193885,5 +193885,1902 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-nixl-push-prefill-aware-decode-dispatch",
+    "kind": "analysis",
+    "title": "vLLM NIXL Push｜Decode KV 何时分配，才能在 Prefill 等待和传输重叠之间找到平衡？",
+    "summary": "开放#78989双H20：early/prefill_start/JIT，shared-prefix空转中位210.4→16.0ms，E2E2428→2352ms，未证明吞吐。固定源码252+7例及独立时间轴验收。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #78990：Prefill progress驱动Decode分发",
+        "url": "https://github.com/vllm-project/vllm/issues/78990",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "开放候选源与作者公开实验"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "vLLM #78989：固定候选与双H20作者测量",
+        "url": "https://github.com/vllm-project/vllm/pull/78989",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "开放候选源与作者公开实验"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 f8ee0a5 的 proxy 源码",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/f8ee0a5afa5879cc178771a8e32d11619b15f1ed/examples/disaggregated/disaggregated_serving/disagg_proxy_pushconnector_demo.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "开放候选源与作者公开实验"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 f8ee0a5 的 NIXL push scheduler",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/f8ee0a5afa5879cc178771a8e32d11619b15f1ed/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "开放候选源与作者公开实验"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 f8ee0a5 的 NIXL push worker",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/f8ee0a5afa5879cc178771a8e32d11619b15f1ed/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "开放候选源与作者公开实验"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Push proxy可按P进度推迟D提交，但D注册窗口与真实KV资源生命周期不同。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选含丢提示的正式P响应降级，仍需真实业务错误与资源回收验收。",
+        "sourceIndices": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "跨机真实负载吞吐及生产稳定性尚未证明。",
+        "sourceIndices": [
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "为什么D会在P队列时分配KV？",
+      "JIT如何估计注册提前量？",
+      "为什么空转下降可能增加长尾？"
+    ],
+    "related": [
+      {
+        "title": "P/D交接交互手册",
+        "path": "/handbooks/pd-handoff/"
+      },
+      {
+        "title": "交付验收证据工作表",
+        "path": "/labs/release-evidence/"
+      },
+      {
+        "title": "Goodput",
+        "path": "/labs/goodput/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放PR f8ee0a5固定源码方法抽取与作者双H20同机测量分开；无GPU、NPU或生产动作。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：压缩 Decode 提前占用，但不能让 P/D 失去必要重叠",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "vLLM #78989/78990 12月30日开放候选，为 NIXL push 示例 proxy 增加 prefill_start 和 just_in_time（JIT）选项。默认 early 不变；在请求尚排队或长Prefill分块时，较晚提交D有机会缩短D提前占用KV的空转时间，但晚注册可能延长P完成后的等待。候选不修改 allocator 或原KV传输协议，尚未合并。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者双H20、Qwen3-0.6B、同机localhost UCX，四并发shared-prefix workload中提前注册至P结束的估计中位数210.4→16.0ms，端到端2428→2352ms；只有三轮、非吞吐实验且prefix缓存关闭。JIT不能直接被称为生产吞吐改进。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Push 先要 D 侧有可写块，过早注册也占用了容量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "在例程的early策略里，proxy立即向P和D提交配对请求；P计算后推送至D预留块。D的注册在P排队或计算之前完成时，等待期间的持有资源可能挤占其它D请求，特别是长输入chunked prefill。反之D注册若迟于P完成，会使推送等待目的位置。总体关键路径须分别量P排队、D admission/registration、真实KV完成及首有效输出。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4
+              ],
+              "text": "作者计量是同一主机单调时钟，idle reservation近似max(P调度结束−D块注册时间,0)，不是D实际内存分配的精确时刻、真实block-ms或显存峰值。当前候选观测的注册提示也发生在P writer收到D通知时。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：三个策略与同一 transfer ID 的失效降级",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "NIXL push：P 的进度只决定 D 何时提交，不代表 KV 已完成",
+              "caption": "原创时间/因果关系，同一个 transfer ID；P 端提示是 best-effort，正式 HTTP 结果与数据交接另验。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "client",
+                  "label": "Proxy 收请求",
+                  "detail": "生成 transfer ID",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "p",
+                  "label": "Prefill scheduler",
+                  "detail": "入批，chunk进度",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "hint",
+                  "label": "非阻塞 timing hint",
+                  "detail": "剩余/调度 tokens 与批量",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "timer",
+                  "label": "Proxy 计算分发时间",
+                  "detail": "预计结束−注册提前量",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "d",
+                  "label": "Decode 调度/分配",
+                  "detail": "D注册并等待",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "reg",
+                  "label": "P writer 收 D 注册",
+                  "detail": "None hint 用于估计",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "kv",
+                  "label": "原 NIXL push",
+                  "detail": "身份/块/完成仍原协议",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "out",
+                  "label": "实际 Decode 输出",
+                  "detail": "完整业务终态",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "client",
+                  "to": "p",
+                  "label": "先P"
+                },
+                {
+                  "from": "p",
+                  "to": "hint",
+                  "label": "入批"
+                },
+                {
+                  "from": "hint",
+                  "to": "timer",
+                  "label": "更新"
+                },
+                {
+                  "from": "timer",
+                  "to": "d",
+                  "label": "D dispatch"
+                },
+                {
+                  "from": "d",
+                  "to": "reg",
+                  "label": "注册"
+                },
+                {
+                  "from": "reg",
+                  "to": "kv",
+                  "label": "配对"
+                },
+                {
+                  "from": "kv",
+                  "to": "out",
+                  "label": "就绪"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "控制面：决定何时分发",
+                    "tone": "control",
+                    "nodeIds": [
+                      "client",
+                      "p",
+                      "hint",
+                      "timer"
+                    ]
+                  },
+                  {
+                    "title": "数据面：原配对与完整终态",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "d",
+                      "reg",
+                      "kv",
+                      "out"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "prefill_start 在首次调度新请求的实际token时发提示，不是HTTP接收到请求；必须拥有do_remote_decode及有效transfer_id。JIT还记录剩余 tokens、当前scheduled、整个batch token数，并持续根据后续cached requests更新。ZMQ PUSH sndhwm=256且DONTWAIT，队列满即丢提示，正常控制路径不应被阻塞；候选文档要求可信endpoint。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "text": "固定候选 proxy delay：剩余轮数ceil(remaining/scheduled) × 按P实例与batch_tokens.bit_length分桶的近期步时中位数 − 按D实例的注册提前量中位数。步样本最长32、注册样本最长64；首次目的端注册可能含连接建立开销，因此该样本不计入。每个transfer ID的首次注册提示消费sent记录，重复提示不重复统计。无任一历史或只有start hint则立即分发D。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "每次进度重算timer，等待对象是提示future与正式P HTTP task的最早完成；若正式P成功先完成，也释放D，避免丢提示永久等待。若P错误先返回则prefill.result传播错误，opt-in path strict处理HTTP≥400，取消会取消并等待P任务。已开始D后的错误/取消和真实GPU资源结算仍须实测，不将示例控制逻辑作为生产完整性证明。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者实测：提前注册窗口缩短，端到端不是同一指标",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者三轮，45个请求/策略；列出的三组分别15/12/12（表中39，另有warmup/stream），报告中位数 idle近似/完整E2E（ms）。",
+              "columns": [
+                "负载",
+                "early",
+                "prefill_start",
+                "JIT"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "单长 prompt",
+                    "78.5 / 1041",
+                    "71.4 / 1044",
+                    "2.6 / 1045"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "四并发 shared prefix",
+                    "210.4 / 2428",
+                    "100.2 / 2423",
+                    "16.0 / 2352"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "四并发 distinct prompts",
+                    "165.0 / 1930",
+                    "88.1 / 1881",
+                    "17.9 / 1870"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者更早b2744e2两策略测量中，同类shared prefix E2E中位2771→3119ms、distinct 2054→2443ms，说明缩短占用也可能损失重叠。最终组合候选两opt-in输出45/45一致，与early各43/45一致；两个差异均是相同重复prompt，baseline重复也出现两结果，早期作者记录top2 logprob tie。不能据此说bitwise完全一致。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者配置：两H20、Qwen3-0.6B、eager、localhost UCX、prefix caching disabled、8192最长、512 chunk budget、8 greedy tokens；Python3.14.10/PyTorch2.14/NIXL1.5.2，作者测试102 passed。未测跨机、多proxy或真实吞吐，本站不复现GPU。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：越短的空转窗口未必越好，注册预测误差有两个方向",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "独立时间轴教学例：请求t=0、P首次入批100ms，P结束300ms；D注册耗时40ms，early提交0→40注册，提前260ms；prefill_start 100→140，提前160ms；JIT历史准确则260→300，提前0。若实际注册80ms而预测只留40，D就绪340，新增40ms等待；若D只需20ms，提前20ms。单位是同一时间轴上的教学窗口，不能替代实际block分配时钟。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "例如64 blocks持有260ms=16640 block-ms；准确JIT理论空转0，但只是教学预算，真实占用还要追踪reservation到释放而非仅注册时间。应保留P完成后的实际等待，监控空转与错失重叠的联合分布，不用“越接近0越好”的单目标。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产定位：把 D 空转与缺少接管证据准确分离",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "同一req/transfer_id和rank记录：客户端发起、proxy P/D dispatch、P首次入批/后续chunks、D实际分配和注册到达、P完成、KV接收完成、D开始生成及业务终态，跨机需校准或使用每端持续时间。通过负载、输入长度、chunk、prefix cache、D并发切分看P队列及D持有等待。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "只有D预算压力和空转窗口证据同时成立，才是候选的潜在应用场景；D拥塞或注册延迟波动则需核对提前量分布与回退。混版本、提示丢失/乱序/重复、错误与取消、D watchdog、不同网卡和负载必须独立验证；不把proxy timing hint当实际KV完成。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "固定源码独立 CPU 验证：delay、样本、async生命周期",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "仅抽取 f8ee0a5 的实际 PrefillStarts/Progress 方法，Hint用同字段本地dataclass，不导入 engine/NIXL/ZMQ。",
+              "columns": [
+                "覆盖",
+                "结果",
+                "限度"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "7种remaining×3种chunk×3种batch×2历史×2注册",
+                    "252/252 delay等式（包括任一历史缺失）",
+                    "非实际运行时延"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "首次目的端注册/重复注册提示",
+                    "首样本不记，两个及后续的有效样本保留，重复不再记",
+                    "以固定候选方法验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "提示丢失/错误/取消/匹配/不匹配/无历史/进度更新",
+                    "7个async对照通过",
+                    "仅proxy局部任务；不声明端到端资源回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "独立时间轴进一步复算early/prefill_start/JIT的注册窗口、迟到等待及block-ms；只在已声明的教学假设中使用。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：只在同一真实负载下判断候选，明确回退",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "候选开放，以下为独立验收要求。",
+              "columns": [
+                "门",
+                "要看到的证据",
+                "不通过"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "关联与退化",
+                    "相同transfer_id、错配/丢提示/错误/取消/重试；P响应和KV真实完成分别判断",
+                    "丢hint导致无限等待或把hint当终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "资源与时间",
+                    "D真实alloc/release、block-ms、registration分布、P结束后的等候、超时/watchdog",
+                    "低idle估计代替实际显存，或只取平均"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实结果",
+                    "相同到达/卡型/版本/缓存状态、长短请求、负载级别、完整成功、TTFT/TPOT和goodput",
+                    "拿localhost小模型低idle当生产收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "部署/回退",
+                    "默认early控制下可回退，trusted hint端点维护与监控，跨机和多proxy隔离",
+                    "将开放PR当已合并支持"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：跨机、真实业务、实际吞吐和尾延迟",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "当前#78989仍开放，开发者给出两H20单主机小模型结果及CPU单测。未证明跨机RDMA、混版、D压力、真实长上下文、NPU或L3池化适用性；必须在实际固定制品和负载下比较完整成功、真实资源持有和SLO，保留early默认以便独立评估。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "wide-ep-hot-rank-topology-balance-gate",
+    "kind": "analysis",
+    "title": "Wide-EP 稳定性｜热专家、跨节点抖动和显存不足，究竟谁在拖慢同步？",
+    "summary": "EPLB持久热点、LPLB当前批受限流、UCCL-EP控制面三条证据链；H200 EFA作者结果显示TPOT改善但P99 TTFT变差。独立四rank枚举和显存反例。",
+    "publishedAt": "2026-12-07",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "GPU 通信",
+      "服务调度",
+      "故障分析",
+      "SGLang",
+      "vLLM"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Impala：Wide-EP failure modes",
+        "url": "https://www.getimpala.ai/blog/wide-ep-load-balancing-portability",
+        "review": {
+          "category": "community",
+          "publisher": "Impala AI",
+          "status": "attributed",
+          "note": "公开作者报告或官方代码仓库"
+        },
+        "publishedAt": "2026-12-07",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "DeepSeek EPLB 官方源码与文档",
+        "url": "https://github.com/deepseek-ai/EPLB",
+        "review": {
+          "category": "community",
+          "publisher": "DeepSeek",
+          "status": "attributed",
+          "note": "公开作者报告或官方代码仓库"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "DeepSeek LPLB 早期研究",
+        "url": "https://github.com/deepseek-ai/LPLB",
+        "review": {
+          "category": "community",
+          "publisher": "DeepSeek",
+          "status": "attributed",
+          "note": "公开作者报告或官方代码仓库"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "UCCL-EP 作者完整评估",
+        "url": "https://uccl-project.github.io/posts/uccl-ep-full",
+        "review": {
+          "category": "community",
+          "publisher": "UCCL Project",
+          "status": "attributed",
+          "note": "公开作者报告或官方代码仓库"
+        },
+        "publishedAt": "2026-04-06",
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "慢rank应区分局部专家计算、网络、每rank工作量及内存压力。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "LPLB的目标是token count，不保证真实step或容量安全；作者仍在研究阶段。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、910、真实部署的收益与稳定性未经本站验证。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "为何 gamma 下降仍可能变慢？",
+      "为什么复制拓扑限制了当前批流？",
+      "为啥 P99 TTFT 可能与平均 TPOT 相反？"
+    ],
+    "related": [
+      {
+        "title": "DEP 等时间 Prefill",
+        "path": "/radar/impala-equal-time-prefill-dep-wave-gate/"
+      },
+      {
+        "title": "GPU并行选型",
+        "path": "/labs/parallel/"
+      },
+      {
+        "title": "交付验收证据工作表",
+        "path": "/labs/release-evidence/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开UCCL项目H200/EFA推理结果与独立CPU四rank枚举条件分别标明；LPLB训练研究，不声称本站GPU和生产验证。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先确认慢的是 expert compute 还是 communication",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "Wide EP 的同步步长受最慢rank限制。相同全局batch下，路由偏斜会造成局部专家计算长尾；跨节点网络抖动、过小的每rank切片和HBM竞争也会造成相似症状。Impala的12月7日文章给出五类区分思路；DeepSeek EPLB通过复制和布局降低持久热点，LPLB再利用当前批的受限复制关系做LP动态分配。LPLB仍是训练研究阶段，不能直接当作推理默认开关。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "另一路径UCCL-EP用CPU proxy管理NIC队列、流控和完成顺序，同时GPU仍可发起细粒度传输。原作者H200+EFA测得Qwen3 EP32输入吞吐62K vs44K；vLLM同组平均TPOT 81.41→61.02ms但P99 TTFT 659.66→688.79ms，不能将通信改进等同所有用户体验改善。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：EP越宽，不保证每一轮越快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "MoE 每token路由至k个专家，若B个token、P个rank，理想平均分配Bk/P。以rank实际路由工作量w_r计，gamma=max(w_r)/mean(w_r)；可以在等成本的简化模型下估计热rank负担。实际grouped GEMM不同expert形状、内存和通信重叠不同，token数只能提供线索。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "DBO可用计算覆盖通信，但小切片令计算覆盖不足，双缓冲和专家副本还会消耗KV空间。分别核对每层dispatch、专家计算、combine、同步等待与GPU/CPU/NIC时间，禁止把平均带宽或平均利用率当根因。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：历史复制布局、当前批重分配与可移植网络路径",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Wide-EP：同一次慢 step 的两条诊断链",
+              "caption": "原创诊断逻辑。每层路由、dispatch/expert/combine的同一rank时序；热专家与fabric拥塞不等价。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "rank",
+                  "label": "路由后的每 rank",
+                  "detail": "routed tokens / expert histogram",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "skew",
+                  "label": "局部专家长尾",
+                  "detail": "同层 hottest rank",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "map",
+                  "label": "EPLB / LPLB",
+                  "detail": "历史布局 vs 当前批受限流",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "mem",
+                  "label": "复制占用 HBM",
+                  "detail": "与 KV、缓冲竞争",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "wire",
+                  "label": "Dispatch / Combine",
+                  "detail": "本地及跨节点字节",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "tail",
+                  "label": "Collective 尾长",
+                  "detail": "不同fabric的 P99",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "proxy",
+                  "label": "CPU 控制面",
+                  "detail": "FIFO、RDMA、顺序与完成",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "gate",
+                  "label": "独立服务准入",
+                  "detail": "TTFT、TPOT、goodput、回退",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "rank",
+                  "to": "skew",
+                  "label": "负载"
+                },
+                {
+                  "from": "skew",
+                  "to": "map",
+                  "label": "证据"
+                },
+                {
+                  "from": "map",
+                  "to": "mem",
+                  "label": "复制"
+                },
+                {
+                  "from": "wire",
+                  "to": "tail",
+                  "label": "profile"
+                },
+                {
+                  "from": "tail",
+                  "to": "proxy",
+                  "label": "契约"
+                },
+                {
+                  "from": "proxy",
+                  "to": "gate",
+                  "label": "回归"
+                },
+                {
+                  "from": "mem",
+                  "to": "gate",
+                  "label": "容量"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "专家负载与显存预算",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "rank",
+                      "skew",
+                      "map",
+                      "mem"
+                    ]
+                  },
+                  {
+                    "title": "网络关键路径与控制面",
+                    "tone": "control",
+                    "nodeIds": [
+                      "wire",
+                      "tail",
+                      "proxy",
+                      "gate"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "DeepSeek EPLB选择预计热专家进行复制，并在拓扑约束中重排；仓库提供 hierarchical/global 策略与确定性布局入口，历史平均只是估计负载的一种来源，不是仓库固定唯一算法。持续热点和节点间流量都必须记录。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "LPLB将原专家到已存在冗余副本的合法路线表示为有限容量边，当前批重定向允许副本接收一部分原始逻辑专家请求；不改变模型选择哪个逻辑专家。每rank负载=原负载−流出+流入，目标降低最大负载。原仓库用CUDA及GPU LP solver，作者明确仅优化token数、节点内约100µs，跨节点更久；极端全局偏斜时可能逊于EPLB。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "UCCL-EP把GPU的命令队列和CPU的NIC控制拆开，CPU进行QP、队列、流控/排序和完成处理，通过GPUDirect RDMA移动数据；GPU/CPU FIFO并不是让全部activation绕过GPU显存经主机内存复制。EFA SRD潜在乱序用序列号和接收端重排约束提交。需要分别确认地址注册、buffer所有权、所有rank连接与完成。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者部署结果，吞吐与尾延迟必须并列",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 UCCL-EP 对照；H200+EFA，版本/负载不同。",
+              "columns": [
+                "环境与模型",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "SGLang v0.5.3 / Qwen3 235B / EP32",
+                    "44K→62K 输入 tok/s（约+41%）",
+                    "prefill-heavy；不是生成TPS"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "SGLang v0.5.3 / R1 671B",
+                    "EP16 46K；EP32 74K 输入 tok/s",
+                    "EP32与自身EP16比，资源也变化，不归因单库"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "vLLM v0.16.0 / DeepSeek-V3-0324 / EP16",
+                    "8.92→9.24 req/s；2282.44→2365.44输出tok/s",
+                    "2台p5en，1K输入/256输出，NCCL AllGather+ReduceScatter对UCCL-EP LL"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "vLLM 同组平均TTFT / P99 TTFT",
+                    "303.19→271.31；659.66→688.79 ms",
+                    "均值改善，尾部反而变差"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "vLLM 同组平均TPOT / P99 TPOT",
+                    "81.41→61.02；94.21→77.52 ms",
+                    "并非所有时延同时改善"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "CPU proxy FIFO",
+                    ">8M ops/s；约3µs均值、P99<8µs",
+                    "作者EFA/Broadcom测试，配置4线程/GPU；非其它硬件保证"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "LPLB公开README不含可直接作为生产推理收益的基准；UCCL作者在特定环境未测DeepEP（当时EFA不支持），不能把NCCL对照表说成同卡DeepEP的全面优势。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：gamma下降、耗时下降、容量安全是三道门",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "独立教学：四个rank [180,140,40,40]（均100，gamma1.8）；合法边只有0→2和1→3，各60容量。枚举后最小max=120，选择最少移动80的解 [120,120,100,60]，gamma1.2。若热点反向，现有复制图不能将2/3发往0/1，因此不能靠LP凭空创造副本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "设等成本4µs/token，最大局部时间720→480µs；加100µs求解后580µs，理论可继续评估。若求解350µs，则830>720；若目的rank每token 9µs，gamma虽下降，局部900+100=1000µs反而更慢。以上参数和时间全为教学，未测kernel、跨节点同步或实际LP。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "假定每rank新增专家副本及相关空间4GiB、未占用headroom10GiB、最低安全余量4GiB，剩6GiB可评估；若headroom仅6GiB则剩2GiB不可通过。真实平均新增专家HBM可用总冗余数R×MoE层数×每专家字节/P估算，最高rank要核对实际放置、量化scale和临时buffer峰值。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "实际运维：按证据决定改批次、网络还是专家布局",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "同一服务版本、rank、层与时间窗采集每expert token、每rank分配、局部kernel时间、dispatch/combine分位数、等候及本地/远端字节；配合实际设备和NIC信息、CPU proxy忙度及HBM水位。若expert热点与慢rank同向且稳定，优先考虑可控EPLB验证；如果热点方向随batch变化，先测固定布局是否确实赶不上，再评估LPLB研究候选。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "只有通信关键路径证据支持时才比较通信后端，固定 topology、模型、batch/到达过程、精度与采样，并确认真实完成顺序和失败资源回收。测冷启、短/长请求、突发、不同跨节点占比，记录TTFT/TPOT各分位及完整成功goodput、KV容量损失与最慢rank。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "CPU独立枚举：反向热点、求解开销、非线性与内存负例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "仅教学求解，四rank有向两条边，不执行 DeepSeek LPLB/UCCL/GPU。",
+              "columns": [
+                "输入",
+                "期望",
+                "意义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "180/140/40/40，cap60",
+                    "120/120/100/60，gamma1.8→1.2",
+                    "保持总400及边的限制"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "40/40/180/140，cap60",
+                    "不移动",
+                    "复制拓扑缺反向边"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "相同token均衡，solver350µs",
+                    "候选830µs > 720",
+                    "求解成本不忽略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "目的rank功耗代理改为9µs/token",
+                    "候选1000µs > 720",
+                    "token均衡不一定时间均衡"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "headroom6，新增4，保留4GiB",
+                    "拒绝，余2GiB",
+                    "显存安全门独立"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "枚举所有整数边流并按低峰值、最少变更选择，可直接复验。模型只用于理解图容量、成本、显存的三个独立约束，不能当GPU时间预测器。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：哪种故障可以归因、哪种候选可晋级",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "提出候选后仍需真实隔离环境与独立评审。",
+              "columns": [
+                "门",
+                "应提交证据",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "归因",
+                    "同rank/层，routed tokens、expert kernel、collective time、拓扑",
+                    "仅平均GPU或mean bandwidth"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "布局",
+                    "逻辑 expert identity、复制关系/边容量、路由输出语义一致",
+                    "把热token直接换成不等价专家"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "通信完成",
+                    "同一硬件网络，顺序、完成、取消/drain、资源释放",
+                    "传输带宽单指标替代业务完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "资源和SLO",
+                    "峰值HBM/KV headroom、matched goodput、TTFT/TPOT尾部分位、回退",
+                    "gamma下降或作者吞吐足以放量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：LPLB服务路径、通信后端与特定生产硬件",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "尚未运行LPLB GPU solver或UCCL EP后端，不知道在H20、昇腾910和目标具体拓扑的正确性、兼容性、性能。也没有用目标模型证实token proxy对应真实算子时间；所有应用前都需先独立复验，不能从H200 EFA外推。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-glm54-cp-ragged-mtp-seed-address-domain",
+    "kind": "analysis",
+    "title": "GLM-5.4 并发 Prefill Crash｜CP 下 MTP seed 为什么既可能越界，也可能悄悄读错 KV？",
+    "summary": "公开8×H200 Day-0事故与8×H100控制复现：3-token尾块不足CP8，RAGGED本地offset先跨rank gather后翻译。开放#61227修正顺序，#61226不是同一根因。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "GPU 通信",
+      "KV Cache",
+      "投机解码",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #62559：GLM-5.4并发CP生产故障与对照",
+        "url": "https://github.com/sgl-project/sglang/issues/62559",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang community",
+          "status": "attributed",
+          "note": "公开事故报告、固定候选diff及作者对照"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #61227：RAGGED MTP seed改为本地翻译再gather",
+        "url": "https://github.com/sgl-project/sglang/pull/61227",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开事故报告、固定候选diff及作者对照"
+        },
+        "publishedAt": "2026-12-24",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #61227 公开改动与CPU回归",
+        "url": "https://github.com/sgl-project/sglang/pull/61227/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开事故报告、固定候选diff及作者对照"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #61226：独立的跨CUDA stream allocator故障",
+        "url": "https://github.com/sgl-project/sglang/pull/61226",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开事故报告、固定候选diff及作者对照"
+        },
+        "publishedAt": "2026-12-24",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "GLM-5.4 Day-0 适配候选",
+        "url": "https://github.com/sgl-project/sglang/pull/60922",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开事故报告、固定候选diff及作者对照"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "RAGGED offset必须用源rank的局部page table翻译后跨CP汇总，否则可越界或静默错读。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "独立贡献者控制复现区分#61226与#61227，但不能证明原生产环境长稳。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标实际GPU/NPU、镜像和长稳生产回归仍待验证。",
+        "sourceIndices": [
+          0,
+          1,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "为什么CP短尾令page table不同？",
+      "为何越界与静默错KV是同一类地址域错误？",
+      "怎样区分跨stream与CP映射故障？"
+    ],
+    "related": [
+      {
+        "title": "KV身份与 Canary",
+        "path": "/labs/kv-identity/"
+      },
+      {
+        "title": "推理交付工作表",
+        "path": "/labs/release-evidence/"
+      },
+      {
+        "title": "GPU 并行教学",
+        "path": "/labs/parallel/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开8×H200事故、8×H100控制复现及PR作者结果独立标注；固定diff和本站CPU教学数组测试非GPU实测。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：GLM-5.4 并发 CP 崩溃，不能只从 SWA 或 GPU Hang 判断根因",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "公开#62559：单机8×H200上的GLM-5.4 Day-0 W4AFP8，在attention-CP8 interleave与chunked prefill、EAGLE、FP8 KV混合负载中间歇scatter/gather越界。单个470K prompt与简单效果测试正常，少至两条运行请求仍可能触发；报告者估计单副本恢复20–40分钟。另一贡献者用8×H100、裁剪GLM-5.3 dummy权重、强制flashmla_sparse独立复现同栈，3-token尾块+6000-token新请求在原版及#61226失败，而#61227通过；它指向RAGGED MTP seed的rank-local地址转换顺序。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "两处开放PR是不同故障：#61226跨CUDA stream生命周期是silent NaN的候选修复，但未修复上述控制复现。#61227处理物理slot翻译；不能把另一个PR或单请求跑通称为修复生产事故。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么 CP 分片会使相同 integer 意味着不同地址",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "interleave context parallel沿query tokens分配各rank。当一个请求最后chunk不足CP组宽时，一部分rank没有该请求的query行；其本地请求列表及拼接page table可能与其它rank不同。DSA稀疏attention的RAGGED offset是当前rank拼接后的相对位置；PAGED output已经是物理KV slot。把RAGGED数值直接跨rank汇总后，不能用每个接收rank自己的局部表转换所有行。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "报告中的Host栈在batch result processor调用CUDA stream synchronize时观察到device assert，异步执行下并非实际launch位置。贡献者启用同步检查后定位到prepare_mtp_seed_indices中的page_table.index_select。NCCL watchdog扩散与后续kill_process_tree失败是影响链路，不能据此推断网络根因。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：局部ragged offset先映射至物理slot，再做CP汇总和选择",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "RAGGED offset 是 rank 局部地址，物理 KV slot 才能跨 rank 汇总",
+              "caption": "原创教学示意：不同CP rank的local table长度和请求映射不同，不能先 gather offset 再各自翻译。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "r0",
+                  "label": "CP rank0",
+                  "detail": "local offsets + A/B表",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "r7",
+                  "label": "CP rank7",
+                  "detail": "local offsets + B表",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gather",
+                  "label": "错误：先 gather",
+                  "detail": "全量 offset 混在一起",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad",
+                  "label": "各rank按本地表翻译",
+                  "detail": "越界或同范围错slot",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "local0",
+                  "label": "rank0 本地翻译",
+                  "detail": "offset → physical slot",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "local7",
+                  "label": "rank7 本地翻译",
+                  "detail": "offset → physical slot",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "good",
+                  "label": "正确：再 gather",
+                  "detail": "物理slots跨rank汇总",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "seed",
+                  "label": "MTP Seed选择",
+                  "detail": "不二次翻译，保持-1",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "r0",
+                  "to": "gather",
+                  "label": "offset"
+                },
+                {
+                  "from": "r7",
+                  "to": "gather",
+                  "label": "offset"
+                },
+                {
+                  "from": "gather",
+                  "to": "bad",
+                  "label": "错误域"
+                },
+                {
+                  "from": "local0",
+                  "to": "good",
+                  "label": "physical"
+                },
+                {
+                  "from": "local7",
+                  "to": "good",
+                  "label": "physical"
+                },
+                {
+                  "from": "good",
+                  "to": "seed",
+                  "label": "select"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧顺序：地址域混淆",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "r0",
+                      "r7",
+                      "gather",
+                      "bad"
+                    ]
+                  },
+                  {
+                    "title": "候选顺序：先翻译再汇总",
+                    "tone": "control",
+                    "nodeIds": [
+                      "local0",
+                      "local7",
+                      "good",
+                      "seed"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "公开diff：IndexTopKShareState.update不再聚合，保留本地topk供后续prev_topk消费者；publish时才按CP或NPU query shard需要聚合。write_mtp_seed在CP active时先调用backend.prepare_mtp_seed_indices，再cp_gather_after_forward，然后按dsa_seed_topk_select选取；非CP仍先按选择再转换，独立保留NPU query shard gather。PAGED、未融合或PD seed保持原语义，不无条件二次映射。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "DSA backend补空tensor早退、无flattened表时按本地请求长度拼接，空表且全-1 padding可保持，有非padding非法值直接IndexError；一般非法offset仍由index_select拒绝，只替换padding哨兵，不以clamp掩盖问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "两个CPU rank教学：A物理[100…104]、B[200…205]，rank0本地[A,B]中B的offset8为203；rank7只有B表，其offset3才是203。收到rank0的8则越界，收到另rank的1可误读B201而非A101。即使不崩溃也可能产生错误seed，因此只验证服务不退出不够。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：公共生产报告、控制复现和候选作者测量分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开作者不同环境，不跨组直接做性能因果比较。",
+              "columns": [
+                "场景",
+                "观察",
+                "范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "8×H200 GLM-5.4 Day-0 W4AFP8",
+                    "约1.5天一次；12/27、12/28两处日志；单副本20–40分钟恢复",
+                    "报告者，CP8/8192 chunk/EAGLE3/1/4/HiCache FP8 KV"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同机器类GLM5.3/单请求",
+                    "GLM5.3运行数月无重启；5.4单470K输入14,614 tok/s；关闭CP约5.6K",
+                    "作者观察，模型/后端并不完全匹配"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "8×H100裁剪模型控制复现",
+                    "64尾+6000 三组均OK；3尾+6000 main和#61226 rank3–7 assert；#61227 OK",
+                    "独立贡献者单次每组，非完整GLM5.4生产"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#61227作者2H100 CP2对照",
+                    "4组均分歧，最多4099错slot、decode max_abs_err5.94–12.0；候选0错slot及误差0",
+                    "作者限定形状"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "#61227作者8H100 GLM5.3 Flash CP8",
+                    "[1,9] 7rank前版全2049列错误→候选0/2051差异；[1,2,3,4] 前版7/8 crash→候选0/8204差异、4/4 recall，4K NIAH 8/8",
+                    "BF16 KV, flashmla_sparse_q8, tilelang；与H200 Day0 FP8不同"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "贡献者说明SM90 GLM5.3默认FP8 KV使用flashmla_kv可跳过此转换，而glm_loop用flashmla_sparse；解释作者观察并不证明LoopLM window是根因。#61227作者CPU 26通过、4新增回归旧版失败；PR仍开放，CI部分跳过或ROCm异常，不是正式版承诺。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：不要用扩大保护范围或关闭 CP 代替修复地址归属",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "报告者关闭CP的Prefill吞吐降约14.6K→5.6K，可能是临时安全策略的代价，但这并不是本站生产建议。候选需要独立验证并确认真实镜像支持与回退。把prefill-max-requests调小不能证明安全，作者至少两条运行请求就触发过。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "#61226解决跨stream未record_stream导致提前回收，作者GLM5.4 TP16稀疏Decode NaN 0/4→4/4，并报告替代大q pin约+14.7MB而非+1.01GB（特定图池）；该故障须独立验证，不能与CP翻译顺序结果混算。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产排障：用请求与 rank 的地址域证据而不是泛化 GPU 断言",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "固定模型/权重、引擎revision、attention backend、dtype、CP/TP、EAGLE、chunk、graph和cache路径。记录失败batch每请求extend length、全局token→CP rank、rank-local request IDs与flat table、RAGGED/PAGED类型、seed select及实际physical slots；核对异步报错最初launch和跨rank传播。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "离线合成输入覆盖tail∈{1,…,CP−1,CP,CP+1}、多个前缀热冷、empty/all-padding、CP1、PAGED、cache hit/miss、其它后端。独立验证正确性（seed物理映射、下一token/目标效果）和整轮服务存活、可用性/恢复时间；不同版本/数据类型分别实测。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 算例：同一数字可以合法错读，或直接越界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "不是原引擎、不是NCCL、不是GPU。",
+              "columns": [
+                "输入",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CP8，A tail=3，A/B表长度5/6",
+                    "旧顺序15个rank-row越界，另有错slot；按产生rank翻译后全部正确",
+                    "四则合成物理slot，不是作者99列或真实index tensor"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "tail64、CP1、tail0",
+                    "旧映射在教学假设表同域时不出错",
+                    "证明需要异构地址表条件"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "PAGED物理slot",
+                    "不需要二次翻译；保留-1",
+                    "非RAGGED路径负对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "空表+空行或全-1",
+                    "返回；0、-2等非padding非法offset抛异常",
+                    "不能以clamp或隐式0吞错"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "本站独立数组模型两项测试保存源rank与预期物理slot，计算越界/静默错读两类计数，未测试真实模型、设备、graph与通信。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：不再报错只能通过第一道门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "对目标镜像按本地实际硬件与调用链执行。",
+              "columns": [
+                "门",
+                "必要证据",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际触发",
+                    "CP8交错、短尾与新长prefill、真实后端/量化；同一基线和候选",
+                    "仅单长prompt通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "正确地址域",
+                    "source-rank局部转换、gather前后的shape/physical身份、padding和非法索引",
+                    "无device assert就算正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务可用性",
+                    "真实并发/长稳、输出效果、完整终态和重启/恢复时间、CPU/GPU/NIC同步状态",
+                    "把8H100裁剪模型的单次测试当H200/910生产结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立PR",
+                    "#61226与#61227分别回归，再核实际发布和关CP/旧版本恢复",
+                    "同类错误堆栈当同一修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：原报告镜像是否合入可用候选且长稳真正恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "报告者生产GLM5.4 Day0与独立复现模型/硬件/后端有差异。尚无指定H20或昇腾、原生产混合负载长期回归，也无候选正式合并证明；应跟踪上游验证与实际发布，并检验真实错误和静默错读均被消除。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
