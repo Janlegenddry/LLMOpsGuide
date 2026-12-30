@@ -162501,5 +162501,721 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-resumable-streaming-output-ledger-contract",
+    "kind": "analysis",
+    "title": "vLLM 断线续流 RFC：为何只保存 KV 或 Token 位置，仍无法找回已生成的回答？",
+    "summary": "Open RFC #78815 与正式v0.36.0取消/SSE源码对照：生成生命周期、连接、交付日志与ACK四份账。实际异步AST验证disconnect abort、keepalive、error+DONE；独立8条有界重连反例，非已上线功能。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "服务调度",
+      "推理 RSI",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Open RFC #78815：Resumable Streaming",
+        "url": "https://github.com/vllm-project/vllm/issues/78815",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "公开RFC；保留生成、按request ID/last sequence恢复，未验证实现。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.36.0 HTTP取消与断开监听",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/entrypoints/serve/utils/api_utils.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "正式源，with_cancellation 与 listen_for_disconnect。"
+        }
+      },
+      {
+        "title": "v0.36.0 Chat API Route",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/entrypoints/openai/chat_completion/api_router.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际路由、StreamingResponse、keepalive wrapper。"
+        }
+      },
+      {
+        "title": "v0.36.0 AsyncLLM.generate",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/async_llm.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际AST执行正常/close/cancel，stub队列。"
+        }
+      },
+      {
+        "title": "v0.36.0 SSE generator",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/entrypoints/openai/chat_completion/serving.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际AST执行普通chunk和错误序列化后的DONE。"
+        }
+      },
+      {
+        "title": "v0.36.0 SSE keep-alive",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/entrypoints/serve/utils/sse_keep_alive.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际局部AST执行注释与上游cleanup。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "v0.36正常生成器cancel/close触发原请求abort，RFC试图将连接与generation生命周期分开。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "SSE帧、token、应用ACK与终态语义不同；不能用DONE或HTTP200证明完整成功。",
+        "sourceIndices": [
+          0,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "RFC接入多API进程、输出日志位置、身份与重连窗口仍未确定；未核实合并实现。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么保持KV不能自动恢复丢失的应用层输出？",
+      "客户端ACK没传到服务端时怎样避免重复应用？",
+      "用什么门禁区分真实重连、重新推理与错误终态？"
+    ],
+    "related": [
+      {
+        "title": "SGLang请求checkpoint与迁移",
+        "path": "/radar/sglang-request-checkpoint-live-migration-contract/"
+      },
+      {
+        "title": "SGLang流式交付与取消双门禁",
+        "path": "/radar/sglang-stream-delivery-cancellation-gate/"
+      },
+      {
+        "title": "vLLM Sleep/Wake管理状态门禁",
+        "path": "/radar/vllm-sleep-drain-wake-control-race/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开RFC #78815；正式版本v0.36.0固定源路由、生成器/keepalive/SSE serialization。本站局部实际异步函数AST+stub与独立8项拟议日志CPU实验；未运行HTTP server、真实LLM、网关、RDMA或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：长请求断线重连，不能只从“是否还在生成”推导是否还可交付",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RFC希望连接断了，推理可以在有限窗口继续，客户端带原request ID和最后接收的数据块序号重连。服务端将缺失输出回放，再继续发送新产生的内容。当前这仍是RFC，不是v0.36.0已经提供的通用重连API。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "需分别保证生成身份、连接生命周期、已发帧序号、客户端应用进度及成功终态。KV保存的是模型继续计算的状态，不是所有role、tool call、usage、error和已交付SSE的完整日志；仅靠token计数无法重新构造字节完全相同的输出。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：生成进度、发送进度、应用ACK是不同事件",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "四份账的含义",
+              "columns": [
+                "状态",
+                "谁持有",
+                "不代表"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "计算token/KV",
+                    "engine/worker",
+                    "客户端已收到对应文字"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "已序列化chunk seq",
+                    "API/gateway或独立日志",
+                    "每chunk恰好一个token"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "客户端ack",
+                    "客户端/服务协议",
+                    "tool操作已恰好执行一次"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "终态",
+                    "业务与错误语义",
+                    "HTTP200或单独DONE就成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RFC举例编码agent已接收8000 tokens后断网；现行重试可能重新计算并生成不同答案。具体实现的序号拟按发出的chunk而非生成token；一块可以聚集多个token、只包含role或usage，也可能表示结构化tool delta。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：将短连接断开与请求取消拆成两种显式意图",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "断网后保留生成，关键在交付日志和请求身份分离",
+              "caption": "原创教学双泳道：上方正式v0.36取消结构，下方RFC推演的有界输出重放；后者未实现。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Client SSE 断开",
+                  "detail": "客户端连接终止",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "b",
+                  "label": "StreamingResponse / cancel",
+                  "detail": "响应对象取消上游生成器",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "c",
+                  "label": "AsyncLLM.generate",
+                  "detail": "Cancel/GeneratorExit触发internal abort",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "原请求终止",
+                  "detail": "重试可能重算且结果变化",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "Client 收到 seq2 后断开",
+                  "detail": "Engine已有3/4，仍持有generation G7",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "独立有界 ledger",
+                  "detail": "不可变chunk: seq1 role, 2 delta, 3 delta, 4 usage, 5 terminal",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "重连 owner+rid+G7 / ack2",
+                  "detail": "核对身份、TTL和连续区间",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "h",
+                  "label": "重放3/4/5并去重",
+                  "detail": "不承诺 exactly once；缺口/过期明确失败",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "断开"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "关闭"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "取消"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "生成独立"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "身份/序号"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "补连续区间"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "正式版：断开通常触发取消",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "开放RFC：请求与连接分离",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "正式v0.36.0：HTTP with_cancellation在handler阶段并行等待计算和disconnect，返回StreamingResponse后由响应对象管理连接。AsyncLLM.generate遭cancel或GeneratorExit时对已经分配的内部request ID abort，finally关队列。SSE keepalive添加comment并保持单一上游next task；cleanup关闭upstream，不是持久重放日志。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RFC需要单独的保留期和可重放序列，并明确主动取消与失联不同。重连先验证认证主体/租户、request ID及generation代际；再从last received seq之后按连续范围回放。仅用公开request ID不应授予访问；跨API server、缓存位置和未ACK块重发策略仍开放。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定源现在做了什么、RFC新增什么",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前代码与开放设计",
+              "columns": [
+                "环节",
+                "v0.36固定源",
+                "RFC"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "入口",
+                    "with_cancellation竞争handler与disconnect",
+                    "连接生命周期独立于推理"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "Generate",
+                    "CancelledError/GeneratorExit→internal abort，q.close",
+                    "有限窗口内保持generation"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "SSE keepalive",
+                    "comment传输保活；上游停止时确定清理",
+                    "不是逻辑chunk ACK，也不是replay缓存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "输出",
+                    "普通chunk序列化，异常时生成error，之后可DONE",
+                    "建议每个输出chunk有序号；终态处理需明确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "跨进程",
+                    "当前这一路径没有已核实通用重连日志",
+                    "buffer放gateway还是engine、多API进程重连未决"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "局部AST独立观察：正常两个输出结束无abort且close；消费第一输出后关闭生成器、等待队列时task cancel，两者均调用一次internal abort并close；SSE keepalive comment后close触发上游清理；错误序列化和正常序列均出现DONE。没有运行真实网关/HTTP请求。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：至少一次重放比“保证恰好一次”更现实",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若客户端刚收到seq2但ACK丢失，服务端重连只能相信可核实的最后序号，可能再次发送seq2。客户端须基于同代际+seq去重；若seq2触发工具执行，应用侧另需幂等键或事务，网络重连不等同工具恰好一次。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "长生成保留窗口消耗KV、计算与输出缓存；网关若负责保留，应核对engine request与gateway任务的绑定和主动终止回传。对超过TTL、输出最早seq已被淘汰、generation进程死、未授权身份等情况应明确gap/expired，不能静默重新跑并拼接成原回答。跨API进程的共享ledger及failover是另一个问题，不应宣称RFC已解决。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：针对AIGW/引擎推理服务的可靠性验收思路",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在隔离环境固定真实模型/采样/流量shape，使用一个长流、一个tool-call流和一个主动cancel。分别在首字前、输出中、usage/终态前断线，记录engine request generation、已生成token、SSE emitted seq、客户端ack和应用成功。对比有界保留 vs 直接取消，统计恢复成功率、重算token、额外卡时、重连耗时、缓存/队列水位和主动取消后的资源释放。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "要防止无界保留：TTL、max retained requests、每请求日志上限和接收窗口。保留期间业务请求仍占资源，分级与拒绝策略需明确，超窗口可提供“需重新执行”的失败，不要拼接不同代际。只在真实服务SLO和完整终态成立下计算价值。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：固定AST取消和拟议日志8个反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际源函数AST + stub队列",
+              "columns": [
+                "实验",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "正常消费两输出",
+                    "没有abort，close=true",
+                    "非真实engine"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "生成器close或等待时cancel",
+                    "internal-rid abort一次，close=true",
+                    "实际函数分支"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "空闲keepalive",
+                    "注释帧；close触发上游清理",
+                    "没有生成token"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正常/异常SSE序列",
+                    "两者均DONE，异常另有error",
+                    "不能只看终止标记"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "拟议协议，不是现有vLLM实现",
+              "columns": [
+                "输入",
+                "输出/拒绝"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "G7/owner0最后seq2，TTL内",
+                    "3,4,5连续回放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "ACK丢失最后seq1",
+                    "2,3,4,5重复潜在；客户端去重"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "最后seq5",
+                    "空缺口，不再重新推理"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "错epoch/错owner",
+                    "拒绝身份；不披露内容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "TTL到期",
+                    "expired"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "日志已逐出(seq2缺失)/未来ACK",
+                    "gap或错误offset，拒绝静默拼接"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "上述8场景使用独立合成ledger，seq1角色、2/3文本片段、4 usage、5 terminal；不是token计数，不使用真实内容或大模型。固定源码AST则用于对照现在的取消语义，没有实际实现拟议重连。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：有界重连是否真的减少重算，而不破坏终态",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "必须有的正反证据",
+              "columns": [
+                "关口",
+                "通过条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "身份",
+                    "跨租户/代际不泄露；旧代际不能覆盖新请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "序号",
+                    "连续唯一逻辑chunk；重放不丢内容、重复可识别；comment不计业务进度"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "终态",
+                    "错误与完成分开；工具调用不重复执行；usage可核对"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "窗口",
+                    "过期、日志gap、engine death明确不可恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "端到端成功、重连时间、避免重算的token以及额外资源分开比较"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：RFC实现、gateway与多副本日志设计",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "截至12月30日公开RFC仍open，无已核实合并实现；持久化/跨API进程、ACK语义、最大保留成本、主动cancel、安全和可观测性都待设计。v0.36.0代码和CPU实验仅证明局部现状；不能据此说在实际AIGW/H20/910 已实现无损续流。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
