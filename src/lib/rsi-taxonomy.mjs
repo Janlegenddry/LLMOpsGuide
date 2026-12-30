@@ -13,6 +13,7 @@ export const rsiStages=[
  {id:'retain',title:'经验复用',detail:'保存适用条件、失败路线与可复验材料',artifact:'经验条目、版本、复验触发'}
 ];
 const entries={
+ 'ascend-l5-weightvault-engram-restart-ownership-contract':['related','experiment','重启资源复用、严格命中与独立验收'],
  'fastrsi-generation-rebuild-fresh-certification':['core','experiment','候选切换、代际重建与独立冷态认证'],
  'assay-inference-rsi-independent-acceptance':['core','verify','局部加速不能替代全栈独立测量'],
  'evoserve-h20-restart-slo-rsi':['core','promote','同负载 SLO、完整输出与重启后的证据'],
