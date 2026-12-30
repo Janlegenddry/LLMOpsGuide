@@ -181944,5 +181944,681 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-nixl-push-prefill-start-decode-idle-reservation",
+    "kind": "analysis",
+    "title": "vLLM P/D稳定性｜H20 上推迟 Decode 注册：少占 KV，却让端到端变慢",
+    "summary": "开放#78989：early默认、prefill_start可选。作者2×H20 idle代理值−58–63%，端到端+13–19%；实际proxy AST六个CPU事件，明确hint/fallback/错误与独立SLO验收。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM 新开放#78989（H20作者对照）",
+        "url": "https://github.com/vllm-project/vllm/pull/78989",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "作者2×H20负载对照"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定prefill start订阅及wait",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/examples/disaggregated/disaggregated_serving/disagg_proxy_pushconnector_demo.py#L69-L109",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定proxy严格HTTP语义",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/examples/disaggregated/disaggregated_serving/disagg_proxy_pushconnector_demo.py#L200-L238",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定两leg分派",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/examples/disaggregated/disaggregated_serving/disagg_proxy_pushconnector_demo.py#L282-L357",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定hint发送",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_scheduler.py#L144-L165",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定单测",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/tests/v1/kv_connector/unit/test_nixl_push_dispatch.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定设计文档",
+        "url": "https://github.com/HaoyangPing0324/vllm/blob/b2744e2d068ade5ccfdfca062c5ca1e50951d335/docs/design/nixl_kv_push_connector.md",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "固定候选源码、文档、测试"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "可选prefill_start延迟D到P首次scheduler hint或成功HTTP响应，默认early不变。",
+        "sourceIndices": [
+          0,
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "H20作者两组idle代理值下降但端到端中位数变高，不代表吞吐提升。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "跨节点、实际生产负载、hint后失败资源清理、SLO与goodput尚需验证。",
+        "sourceIndices": [
+          0,
+          1,
+          3,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "为什么D提前注册会占KV预算但也能重叠？",
+      "hint丢失后何时发D？",
+      "如何验证资源改善不以端到端SLO为代价？"
+    ],
+    "related": [
+      {
+        "title": "P/D 队首阻塞",
+        "path": "/radar/sglang-pd-decode-head-of-line-reserve/"
+      },
+      {
+        "title": "P/D 配对契约",
+        "path": "/radar/sglang-pd-pair-contract-isolation/"
+      },
+      {
+        "title": "KV路由末尾事件缺口",
+        "path": "/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开#78989固定候选b2744e2d…，作者2×H20/Qwen3-0.6B/eager/localhost UCX，本站真实proxy wait/dispatch函数AST+asyncio六例，模拟传输，不跑模型/NIXL/真实HTTP/GPU。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：D资源空占时间少了，但这次H20端到端更慢",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                6
+              ],
+              "text": "12/30 vLLM开放#78989给NIXL push示例proxy增加可选prefill_start策略：P/D默认并发dispatch不变；开启时先发P，首次实际调度的非阻塞hint或P成功响应后才发D。作者2×H20对照显示D注册先于P首次入批的请求从43/45降到0/45，但两组burst端到端中位数分别增加348ms、389ms。不是吞吐提升报告。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                6
+              ],
+              "text": "价值是把D空占的KV预算与等待拆出来；决定是否使用要看匹配流量下已有请求SLO、D可分配容量、完整输出和端到端时延，而非只追求一项资源指标。当前是开放示例proxy策略，无allocator或transfer协议变更，不能直接套到现网AIGW。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：NIXL push 方向和两条 leg 的资源关系",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                6
+              ],
+              "text": "Push模式中P正常prefill并保留KV，D请求包含do_remote_prefill和P的坐标，不等P回应带remote_block_ids；D先分配并注册接收区域，P完成计算后WRITE。若P长队列积压，D可能长时间持有尚未接收的数据槽。并发dispatch也能重叠D准备与P计算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "把D发出时间延迟到P真正开始调度，是控制面策略，不减少每token真实KV bytes、不改allocator和底层NIXL传输。目标是缩短作者定义的D注册到P scheduler finish的正差，而非直接减少用户完成时间。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：transfer_id hint 与 HTTP fallback 的两条分支",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一 P/D push 请求：D 提前注册与等 P 进入调度的交换",
+              "caption": "原创逻辑泳道，不是作者实测时间轴。默认early允许重叠但可能占D slot；可选prefill_start等待hint或P成功。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "P request enqueue",
+                  "detail": "长prompt等待调度",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "D 同时dispatch",
+                  "detail": "提前注册与占slot",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "c",
+                  "label": "P 首次入批",
+                  "detail": "P compute产生KV",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "Push + D生成",
+                  "detail": "两侧并行有机会节省时延",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "e",
+                  "label": "P request enqueue",
+                  "detail": "D尚未dispatch",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "P scheduler admission",
+                  "detail": "非阻塞transfer_id hint",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "g",
+                  "label": "Proxy 放行 D",
+                  "detail": "hint或P成功;错误拒绝",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "D 注册/Push/生成",
+                  "detail": "短idle reserve，重叠可能变少",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "默认并发"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "预留等待P"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "P完成"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "实际入批"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "best effort"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "随后注册"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "early：提前占槽与重叠",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "prefill_start：晚分派",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4,
+                5
+              ],
+              "text": "Push scheduler仅检查scheduled_new_reqs且num_scheduled_tokens>0、带remote-decode和合法transfer_id；发送非阻塞msgpack(transfer_id,tokens)，队列满捕获zmq.Again。tokens是prefill_token_ids长度减num_computed_tokens，不是本批scheduled tokens或完成KV数量。Proxy pending map只关联当前未完成的transfer_id；错误格式、过时ID或重复已完成future不触发其他请求。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "Proxy为每次dispatch生成新transfer_id，先create_task(drain_prefill)，可选prefill_start时等待hint future或P task的FIRST_COMPLETED；若P task已结束先调用result传播错误。若hint丢失但P正常完成，仍放行D；等待被取消则取消并await P。注意hint后P可能再失败，此时D已发出，仍需真实的取消/接收清理验收。早期P失败不dispatch D不等于所有后期失败都能无泄漏恢复。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：H20资源位置改善与时延回归是两项同时存在的结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者固定对照：2×H20，Qwen3-0.6B，两单HTTP engine、eager、localhost UCX、prefix caching disabled、max8192、chunk512，8 greedy输出。每burst行3轮×4请求。",
+              "columns": [
+                "指标",
+                "early → prefill_start",
+                "实际意义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "D注册先于P首次调度",
+                    "43/45 → 0/45",
+                    "作者观测到推迟注册，不是所有D空占归零"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "共前缀长prompt：作者idle代理值",
+                    "256.7 → 94.8 ms",
+                    "−63.1%，approx max(P finish−D register,0)"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "共前缀长prompt：端到端",
+                    "2771 → 3119 ms",
+                    "+12.6%，时延代价"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同长prompt：作者idle代理值",
+                    "193.5 → 80.7 ms",
+                    "−58.3%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同长prompt：端到端",
+                    "2054 → 2443 ms",
+                    "+18.9%，非加速"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整对照输出",
+                    "45对 token ID / chat text一致",
+                    "作者短greedy条件；一条重复prompt跨轮tie波动，两策略都出现"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者使用同宿主单调时钟，不能直接外推跨机时间戳、H20 96GB实际服务、P/D多节点或Ascend。所谓Idle代理值包含P计算尚未完成期间，与“D已经空闲且完全无收益”不是同一概念；该实验不报告合格goodput提升。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：减少接收slot闲置，可能失去注册和P计算的覆盖",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                6
+              ],
+              "text": "D提前注册的机会在P计算结束时已经准备好，策略推迟D后仍可在P开始与P finish之间重叠，但可能晚于原路径。压力场景需要测slot*时间、并发、D利用、排队、真实P finish与D-ready、P峰值缓存、端到端分位数；不能只按两组median得出生产普遍收益。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4,
+                6
+              ],
+              "text": "控制hint best effort且不携带完整KV状态，不可将hint作为业务Ready。proxy endpoint标为trusted，需配置真实安全边界；未证明额外控制消息在多proxy、路由分片或故障切换中可靠。有提示但后续P错误、D已dispatch等情况须单独看回收，避免优化一处破坏另一处故障域。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：把P/D晚绑定当作资源—时延的多目标决策",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "隔离环境使用与生产匹配的长短prompt、prefix分布和到达时序，固定实际模型/拓扑/版本/KV协议。逐request记录P enqueue、首次入批、P finish、D dispatch、D block注册、Push完成、完整业务输出；在同一测量时钟或验证时钟对齐后得到idle slot*time与端到端SLO。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "逐项注入hint丢失、过时ID、P成功、P在hint前错误、hint后错误与用户取消，确认D是否异常占slot和旧资源是否退场，健康请求继续。只有SLO和真实容量压力都满足才可比较goodput；控制面策略进入生产还需要现有发布准入。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：真实proxy函数的六个asyncio事件反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站提取固定 _push_completion 与 PrefillStarts.wait 函数AST，真实asyncio Event/Future，模拟传输、请求/响应与KV metadata；无真实HTTP/NIXL/zmq或GPU。",
+              "columns": [
+                "场景",
+                "本地观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "默认early",
+                    "P未finish时D已进入",
+                    "仅控制流"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常hint / hint丢失后P完成",
+                    "均放行D且匹配同一transfer_id",
+                    "模拟事件，不含网络"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "P失败 / 等待取消",
+                    "未dispatch D，pending清空",
+                    "未观察远端实际取消/释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "hint与P异常在同一等待周期",
+                    "P task已完成且异常优先传播，未dispatch D",
+                    "不覆盖hint早先已放行后P失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                5
+              ],
+              "text": "六例通过，独立CPU测试证明候选的本地控制条件。作者实际100项单测、H20对照与本站6事件实验分别描述，不能合并为本站硬件复现。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把资源收益与端到端代价同时写明",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "候选示例proxy，不是生产参数建议。",
+              "columns": [
+                "阶段",
+                "必须观察",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同负载时间",
+                    "P首入批、P finish、D注册及完整响应；时钟一致，端到端分位数",
+                    "p95/端到端变差却只报告idle变短"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "控制面负控",
+                    "失hint、错误/过时transfer_id、重复hint、P取消与错误",
+                    "错误请求放行或pending残留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "数据面",
+                    "NIXL配对、KV正确、D槽实际释放及正常输出",
+                    "只拿调度hint或HTTP200声称成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "多目标",
+                    "匹配真实P/D负载、slot*time、SLO合格goodput与回退",
+                    "样例2卡median当普遍提升"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实多节点P/D、负载拐点与失败清理",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                6
+              ],
+              "text": "截至12/30 16:12北京#78989仍开放，作者2×H20 localhost UCX小模型对照不是大型模型、多节点、Ascend实际服务验证。补齐hint后错误、控制面横向扩展、真实D容量及tail SLO，确定何时资源空占比重叠更关键。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
