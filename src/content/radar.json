@@ -169682,5 +169682,601 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pd-prefill-transfer-wait-hicache-war-fence",
+    "kind": "analysis",
+    "title": "SGLang PD Prefill｜异步传输不该等整轮计算，为什么 HiCache 又必须加回屏障？",
+    "summary": "12/30开放#63077：transfer-only等待中延后无关粗WAR，但L2 load-back共享槽及parked重绑仍需fence；36个真实源码谓词组合、5项顺序检查，本地CPU非GPU实测。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "KV Cache",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 PR #63077",
+        "url": "https://github.com/sgl-project/sglang/pull/63077",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "开放未合并，作者未提供GPU基准。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 Prefill 调度源码",
+        "url": "https://github.com/sgl-project/sglang/blob/17c3707a455c50e231d069b88476135dd8da542d/python/sglang/srt/disaggregation/prefill.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "固定base 17c3707，旧midwait粗WAR处理。"
+        }
+      },
+      {
+        "title": "候选 Prefill 调度源码",
+        "url": "https://github.com/yhyang201/sglang/blob/7f99cce664f358791f9158d621dbb645c4503592/python/sglang/srt/disaggregation/prefill.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "固定head 7f99cce，逐条件核对读写依赖。"
+        }
+      },
+      {
+        "title": "候选 CPU stream-order 单测",
+        "url": "https://github.com/yhyang201/sglang/blob/7f99cce664f358791f9158d621dbb645c4503592/test/registered/unit/disaggregation/test_prefill_result_polling.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "作者StreamOrder stand-in测试定义，非本站整套运行结果。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "只传输轮询时延后粗WAR，连续接入或L3 pump仍在midwait结算。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "L2 load-back和等待中的parked重绑可能涉及正在写入的共享槽位，须保留真实依赖。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放候选无GPU性能证据，真实H20、昇腾及MTP服务不作兼容/收益承诺。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么旧批KV发送会被下一批forward拖住？",
+      "何时共享Radix槽位导致真实H2D依赖？",
+      "如何测出发送提前却没有读到未完成KV？"
+    ],
+    "related": [
+      {
+        "title": "P/D角色切换与异步排空",
+        "path": "/radar/sglang-mooncake-pd-role-switch-executor-drain/"
+      },
+      {
+        "title": "PP Prefill传输结算",
+        "path": "/radar/sglang-pd-pp-prefill-transfer-release-consensus/"
+      },
+      {
+        "title": "HiCache backup锁与OOM",
+        "path": "/radar/sglang-hicache-backup-lock-last-decode-oom/"
+      },
+      {
+        "title": "Router KV快照缺口",
+        "path": "/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "SGLang #63077开放候选固定base/head与CPU测试定义。独立CPU源码AST谓词/结构验证，不运行完整Scheduler、GPU或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：省掉的是无关等待，而不是KV正确性依赖",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "旧路径在只轮询transfer时也会提前结算整个新forward的粗WAR。候选把这类等待挪到旧结果处理及transfer队列之后；仍保证连续接入、HiCache事件等依赖先结算。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "如果N+1正在load-back共享radix槽位，或者parked请求重新绑定到正在写的槽，不能只因为旧请求已prefill完就直接发送。必须按对应forward或event建立读前写完成顺序。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：两个批次重叠，结果完成与KV可读不是同一件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "N是待处理的最老结果，N+1可已在forward stream运行；schedule stream上的粗WAR使它等待整轮forward。传输队列中只结算已有独立发送时，不必为无关批次引入这个依赖。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "轮询支持范围由源码限定：attention CP=1、没有spec算法、autoregressive generation、dllm_config为空；continuous input另需attention DP=1。生产MTP不自动适用。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：三道判断控制屏障位置",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "PD Prefill：区分无关的粗屏障和真实KV依赖",
+              "caption": "原创双泳道：展示条件顺序而非GPU时序实测。共享槽位的依赖必须保留。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "N+1 forward",
+                  "detail": "粗WAR尚未结算",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "轮询 N 结果",
+                  "detail": "旧结果尚未ready",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "c",
+                  "label": "旧全局等待",
+                  "detail": "schedule stream等待新forward",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "发送 N 的KV",
+                  "detail": "粗等待可能拖后",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "e",
+                  "label": "N+1 forward",
+                  "detail": "区分普通/共享load-back",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "分类依赖",
+                  "detail": "只传输 / intake / HiCache",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "精确 fence",
+                  "detail": "共享槽位或parked重绑",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "发送 / 结算",
+                  "detail": "无关WAR在结果后结算",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "先后约束"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "先后约束"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "先后约束"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "先后约束"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "先后约束"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "先后约束"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "原始粗WAR路径",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 按实际依赖分支",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "run_batch之后，若hierarchical cache且batch.hicache_consumer_index>=0，立即_apply_war_barrier；若不是coarse还显式wait_for_launched_forward。其他路径只有coarse且非unified memory才能暂存pending。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "候选传输轮询try/finally标记_prefill_result_wait_active。未ready时，只有pending且continuous_input_polling或pump_hicache才提前flush；pump需要hierarchy、storage、UnifiedRadixCache。旧结果处理和transfer队列后清掉未结算pending；graceful exit也清掉。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "parked bootstrap完成后，如果wait-active且cache_protected_len增长且row_rebound is not False（None也满足），在forward_stream记录event；启用checksum时schedule_stream先wait_event；再把_next_send_wait_event交给sender，然后send_kv。明确private/unrebound不加这条fence。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定源码、测试意图与实际运行分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据范围",
+              "columns": [
+                "证据",
+                "结论",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "base 17c3707",
+                    "旧未完成轮询无条件flush pending",
+                    "固定源代码"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "head 7f99cce",
+                    "transfer-only延迟；L2 load-back立即等；parked重绑event",
+                    "开放候选，不是正式版本"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "作者StreamOrder测试",
+                    "transfer-only、HiCache pump、unified memory、detached linker、parked及checksum",
+                    "作者新增测试定义；本站未执行整套"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "GPU/CI",
+                    "作者未提供GPU基准；所见CI未提供该完整验证",
+                    "不得推断吞吐或P99"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "pending"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：更少粗等待与共享缓存可见性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "普通transfer-only不意味着所有传输都可脱离当前forward；共享缓存的逻辑索引已发布，不代表每层H2D已完成。避免把缓存身份误当作写完成。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "增设明确fence可能减少特定共享路径的并发，但必须先保证读写正确。连续输入、L3 pump和unified memory保留各自的屏障条件，不能直接统一删除。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产视角：先定位等待和槽位所有权",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "建议对比N结果ready、N+1 launch、WAR enqueue、KV send enqueue/complete、L2 load-back完成、checksum和sender wait event。每个request/slot generation保持关联，确认P/D端最终输出与完成状态。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "若MTP启用，先查支持谓词，不能把本PR的transfer-only路径直接当作现网策略。保持同硬件、引擎revision、prefill长度、cache冷热、并发和传输后端；未实测之前只作候选。",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立核验：36个源码谓词组合与5项结构检查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "CPU实际固定源码AST求值，不是GPU或网络模拟",
+              "columns": [
+                "组",
+                "实际验证",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "8组midwait",
+                    "pending × continuous × pump，全部符合",
+                    "仅布尔谓词"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "16组launch",
+                    "hierarchy × index × coarse × unified，全部符合",
+                    "仅分支选择"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "12组parked",
+                    "wait active × protected_len增长 × row_rebound false/true/None",
+                    "None也触发"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "5项结构",
+                    "event→checksum wait→attach、退出flush、finally reset、队列→末尾flush、旧无条件flush",
+                    "结构不代表运行时资源安全"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "本站教学切换展示代表条件的事件关系及源码分支，不提供虚构时长或吞吐倍率。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：先证明没有KV提前读，再测尾延迟",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议实验矩阵（尚未在GPU运行）",
+              "columns": [
+                "对照",
+                "必须证据",
+                "负例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "transfer-only",
+                    "旧结果发送不必等无关N+1；完整送达",
+                    "仅日志出现send，目标未完成"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "L2 load-back",
+                    "逐层已写数据、共享slot与checksum正确",
+                    "部分H2D尚未完成被读取"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "parked bootstrap",
+                    "rebind + protected增长记录event；checksum也wait",
+                    "private slot不应无谓全局等待"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "退出/异常",
+                    "pending结算、标记finally清空、无悬挂sender",
+                    "只看process退出不看资源"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "支持范围与性能",
+                    "同分布TTFT/TPOT/完整成功率，明确MTP是否支持",
+                    "以单一吞吐数代替正确性"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：需要真实设备、版本和负载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "截至12/30此PR开放未合并。GPU实测、不同通信后端、H20、昇腾、MTP交互和真实尾延迟尚未证实。源码条件与独立CPU证据不构成发布准出。",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
