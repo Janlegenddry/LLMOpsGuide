@@ -1,0 +1,4 @@
+import test from'node:test';import assert from'node:assert/strict';import{scaleReload,scaleCases}from'../src/lib/mxfp4-scale-reload.mjs';
+test('odd group previous rebind second mismatch and patched reuse correct',()=>{const a=scaleReload('odd',false),b=scaleReload('odd',true);assert.deepEqual([a.first,a.second,a.secondMismatch],['P2','P3',12]);assert.deepEqual([b.first,b.second,b.secondMismatch],['P1','P1',0]);assert.equal(a.padding,4);assert.equal(b.bytes,12)});
+test('even group neither path rebinds or mismatches',()=>{for(const p of [false,true]){const x=scaleReload('even',p);assert(x.stable);assert.equal(x.secondMismatch,0);assert.equal(x.bytes,16);assert.equal(x.padding,0)}});
+test('no-checkpoint negative case not presumed stable',()=>{for(const p of [false,true]){const x=scaleReload('no-record',p);assert(!x.stable);assert.equal(x.secondMismatch,12)}assert.equal(scaleCases.length,3);assert.throws(()=>scaleReload('bad'))});
