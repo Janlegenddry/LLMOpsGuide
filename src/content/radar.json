@@ -173887,5 +173887,724 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "mooncake-classic-tcp-store-timeout-buffer-drain",
+    "kind": "analysis",
+    "title": "Mooncake Store｜批量读60秒超时后为什么还可能写坏已复用的 KV Buffer？",
+    "summary": "12/30开放#7084：classic TCP超时前关闭batch admission、按lane epoch取消并等待slice终态；493组实际C++谓词/队列对照、6项结构检查；作者loopback默认吞吐退化且无独立排空deadline。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "GPU 通信",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #7084",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7084",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "候选开放；作者CPU loopback及早期GPU对照区分。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "原始Issue #6494",
+        "url": "https://github.com/kvcache-ai/Mooncake/issues/6494",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "问题来源。"
+        }
+      },
+      {
+        "title": "固定原始 Store wait",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/b4246a18182bf8042d7fc66753732c1384990dc1/mooncake-store/src/transfer_task.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "b4246a1，timeout标记不代表TCP最终回调。"
+        }
+      },
+      {
+        "title": "固定候选 Store wait",
+        "url": "https://github.com/shylou/Mooncake/blob/6f2a4b0cf91a1da41a443211b3673f39649ada27/mooncake-store/src/transfer_task.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "6f2a4b0，classic TCP cancelAndDrainBatch后结算。"
+        }
+      },
+      {
+        "title": "固定候选 TCP lane排空",
+        "url": "https://github.com/shylou/Mooncake/blob/6f2a4b0cf91a1da41a443211b3673f39649ada27/mooncake-transfer-engine/src/transport/tcp_transport/tcp_transport_lane_impl.h",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "关闭admission，remove队列和pending，lane epoch及drained计数。"
+        }
+      },
+      {
+        "title": "固定候选 ClientSession终态",
+        "url": "https://github.com/shylou/Mooncake/blob/6f2a4b0cf91a1da41a443211b3673f39649ada27/mooncake-transfer-engine/src/transport/tcp_transport/tcp_transport_session_impl.h",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "socket executor expire、单次init和terminal。"
+        }
+      },
+      {
+        "title": "固定候选 one-shot注册",
+        "url": "https://github.com/shylou/Mooncake/blob/6f2a4b0cf91a1da41a443211b3673f39649ada27/mooncake-transfer-engine/src/transport/tcp_transport/tcp_transport.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "one-shot跟踪，结束移除。"
+        }
+      },
+      {
+        "title": "固定候选测试定义",
+        "url": "https://github.com/shylou/Mooncake/blob/6f2a4b0cf91a1da41a443211b3673f39649ada27/mooncake-store/tests/transfer_task_test.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "四场景和两completion模式定义；本站未运行完整网络。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Store超时错误未证明Asio的buffer所有权已释放；候选在classic TCP分支先cancelAndDrainBatch再结算。",
+        "sourceIndices": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "只关闭目标batch admission并移除其queue/pending，且按lane epoch取消，不能让延迟取消打到下一任务。",
+        "sourceIndices": [
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选排空无独立deadline，作者默认TCP吞吐下降；TENT/RDMA等其他退场路径和用户生产需分开验收。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "为什么关闭socket不等于内存已释放？",
+      "如何在取消A batch时不中断同peer的B batch？",
+      "60秒超时后还应等待多久，如何处理卡死executor？"
+    ],
+    "related": [
+      {
+        "title": "内存失败后的SSD回退",
+        "path": "/radar/mooncake-batch-get-into-memory-ssd-fallback/"
+      },
+      {
+        "title": "异步资源退场契约",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      },
+      {
+        "title": "Mooncake RDMA故障边界",
+        "path": "/radar/mooncake-rdma-failure-containment/"
+      },
+      {
+        "title": "SGLang Mooncake 角色退场",
+        "path": "/radar/sglang-mooncake-pd-role-switch-executor-drain/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Mooncake #7084开放候选当前base b4246a1/head6f2a4b0；作者回归使用67790276测试基线、早期GPU ce794880与本次rebase不同。本站实际C++ drained/detach局部lambda+source结构，stub节点/CPU，无真实Asio网络、Store或GPU运行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：逻辑timeout和物理buffer退场必须分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "旧Store wait达到60秒后可结算TRANSFER_FAIL，但classic TCP receive可能仍挂在Asio；caller复用buffer时，迟到receive继续写入。候选classic TCP路径先cancelAndDrainBatch，再在mutex下若result_尚未设置才结算失败。不是单纯增加一个错误返回。",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "关闭socket只发起取消，终态callback才释放它持有的区域。候选无单独deadline，卡住executor可能令返回晚于60秒。生产必须单独设计故障隔离与buffer ownership，不可直接推断“60s内安全返回”。",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：同peer多batch共享连接，取消不是杀整个连接池",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Store拥有batch直到最后waiter释放，网络slice可能在排队、待admission、活跃lane、one-shot session或scatter continuation。一个batch超时，其他batch共享peer仍应保留FIFO和预算。",
+              "sourceIndices": [
+                4,
+                6
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "旧wait超时既涉及event-driven completion，也涉及轮询路径；candidate公共timeout函数只对USE_TCP且非TENT且能找到classic TCP transport时调用排空。TENT、RDMA等另有生命周期，不可套作统一保证。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：封目标batch入口，按scope取消，确认最后一片终态",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Store 超时：60秒后返回错误，不等于TCP已失去缓冲区所有权",
+              "caption": "原创双泳道，展示事件顺序。候选的排空无独立 deadline，非真实网络计时或保证。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "TCP read开始",
+                  "detail": "异步receive持有caller buffer",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "b",
+                  "label": "等待门限60s",
+                  "detail": "Store结果超时",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "c",
+                  "label": "旧路径立即返回",
+                  "detail": "TRANSFER_FAIL后caller复用",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "d",
+                  "label": "迟到receive",
+                  "detail": "可能改写已复用内存",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "关闭目标batch admission",
+                  "detail": "拦后续scatter/queue",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "拆队列+取消session",
+                  "detail": "其他batch FIFO不变；epoch验证",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "g",
+                  "label": "等待slice终态",
+                  "detail": "success+failed==count",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "再结算返回",
+                  "detail": "不再让旧callback接触buffer",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "顺序边界"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "顺序边界"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "顺序边界"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "顺序边界"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "顺序边界"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "顺序边界"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 逻辑失败提前归还buffer",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 先封入口、取消、确认终态",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "cancelAndDrainBatch只统计属于该transport的task，其success_slice_count+failed_slice_count必须等于slice_count。若已排空直接返回；否则锁住lane state，先插入cancelling batch，再取retiring groups、活跃groups与目标one_shot session快照。grouped completion后续提交会因cancelling被拒绝。",
+              "sourceIndices": [
+                4,
+                6
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "对每group detach queue和pending_admissions中的目标batch，保留其他FIFO顺序；重算queued/admitted budgets、promote其他pending及pump。对active lane捕获operation_epoch，在socket executor上检查epoch未变且current仍存在，expire session或直接terminal；one-shot同样在executor取消。",
+              "sourceIndices": [
+                4,
+                5,
+                6
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "expire标记progress_timeout_committed/write_abort_requested，cancel socket/deadline；one_shot登记在start之前，terminal移除。等待drained才erase cancelling，Store才尝试写result。beginning timeout函数保持60s阈值，但drain loop无额外deadline，只1秒后每10秒日志。公开代码不证明所有callback/异常必然有终态。",
+              "sourceIndices": [
+                3,
+                4,
+                5,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者正确性回归与吞吐负例一起保留",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者隔离测试：不同基线与rebase区别",
+              "columns": [
+                "证据",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "4个回归场景",
+                    "仅测试在67790276上失败；补丁后每completion mode连续50次通过",
+                    "active+queued、pending admission、scatter、one-shot；检查同peer其他batch"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "额外回归",
+                    "每mode 18 Store transfer、58 TCP write visibility、3 TCP transport",
+                    "作者报告，本站未执行网络"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "60秒真实threshold CPU loopback",
+                    "49 reads，数据在status frame后延迟；两个mode测59999ms，复用buffer和另一batch正确",
+                    "不是所有卡顿场景的排空上限"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "早期GPU ce794880",
+                    "旧256/256、512/512 buffer迟改；新0/256、0/512",
+                    "单次GPU对照，rebase未重做"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者CPU loopback吞吐，8对3秒测量，固定target",
+              "columns": [
+                "profile / order",
+                "median MB/s",
+                "变化",
+                "CV old/new"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Default / baseline first",
+                    "2494.5→2092.1",
+                    "−16.13%",
+                    "15.52/19.66%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "Default / patch first",
+                    "2472.3→2219.0",
+                    "−10.24%",
+                    "4.28/26.57%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "Tuned / baseline first",
+                    "2264.5→2269.9",
+                    "+0.24%",
+                    "11.22/18.25%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "Tuned / patch first",
+                    "1722.5→1933.9",
+                    "+12.28%",
+                    "18.07/18.65%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "作者明确默认配置两轮都下降，且短测试CV较大、容器不允许NUMA绑定。不能从tuned单轮改善推断修复无代价，也没有用户真实H20/910生产SLO。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：宁可等待排空，也不能提前归还被持有的buffer",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "修复目标是安全退场而非缩短超时。若socket executor完全卡住，等待可能无上限；对生产须另定义quarantine隔离、worker/connection恢复、告警和上层SLO。不能强行按60s回收内存并期待底层取消自动完成。",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "取消只作用目标batch，不应吞掉同peer正常流量。队列预算/FIFO、epoch fence、one-shot注册异常路径都需独立回归。吞吐与故障恢复的取舍需同传输后端和负载评价。",
+              "sourceIndices": [
+                4,
+                5,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：把 timeout、cancel 请求、终态计数、buffer复用串成一份证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "建议记录batch ID、task/slice归属与success/failed/count、目标与同peer其他batch、lane epoch、clientreceive状态、cancelling、资源归还时间。区分返回错误、逻辑完成和物理所有权结束；需要释放buffer前查所有权，而非只看timeout计数。",
+              "sourceIndices": [
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "#7083 SSD回退可让数据找回，但如果先前TCP receive仍可能写同一目的区，必须先解决退场；两条open PR不能假定已一起合并。生产真实RDMA/TENT/其他实现分别检查。",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU实际片段验证：493组合与6条源顺序",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "Clang C++17 ASan/UBSan 从固定源提取drained与detach lambda；无实际socket",
+              "columns": [
+                "组",
+                "实际结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "250个drained谓词组合 +2 mixed-task",
+                    "本transport严格 success+failed==slice_count；其他transport忽略",
+                    "实际atomic load计数，CPU fixture task"
+                  ],
+                  "sourceIndices": [
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "243个move-only queue组合",
+                    "3 batch IDs×5项，准确移除目标，保留非目标FIFO及目标顺序",
+                    "实际detach lambda，未执行预算或Asio"
+                  ],
+                  "sourceIndices": [
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "6项结构检查",
+                    "cancelling→snapshot→detach；epoch检查→expire；drained→erase；cancel/drain→failure；one_shot register→start；expire flags→cancel",
+                    "源码结构，不是运行时并发证明"
+                  ],
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "教学互动模拟A超时、B共享peer、旧epoch迟到以及slice完成计数；不是实际TCP、挂起时长或服务性能。",
+              "sourceIndices": [
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：明确安全、恢复、性能三份账",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "示例故障注入方案（未运行生产）",
+              "columns": [
+                "门",
+                "应观察",
+                "反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "目标batch admission",
+                    "取消后后续slice不能再入场；queue/pending只移除A",
+                    "停止整个peer把B一起失败"
+                  ],
+                  "sourceIndices": [
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "lane fence/one-shot",
+                    "迟到取消不得命中新epoch；注册/异常/终态释放",
+                    "仅close socket，没有最后completion"
+                  ],
+                  "sourceIndices": [
+                    4,
+                    5,
+                    6
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "buffer退场",
+                    "真实registered buffer复用后旧字节不再改变；slice计数守恒",
+                    "timeout立即free"
+                  ],
+                  "sourceIndices": [
+                    3,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "恢复与性能",
+                    "同peer其他batch正常完成，真实P99及吞吐；隔离卡死executor",
+                    "只测一条无并发请求"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "版本和传输",
+                    "明确classic TCP/TENT/RDMA分支及正式发布",
+                    "把open PR宣称全链已修"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    3
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：正式合并、异常退场和生产性能",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "截至12/30 #7084 open；旧GPU实验未在新rebase重复。默认throughput退化与无独立drain截止仍待研究。真实网络、设备、故障域和完整服务SLO未独立验证，不修改生产。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

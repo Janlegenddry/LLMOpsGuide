@@ -943,7 +943,7 @@ export const fieldPaths: FieldPath[] = [
   {
     id:'weight-update-integrity',short:'权重同步完整性',symptom:'权重同步返回成功，模型却输出异常或训练—推理概率对不上',
     question:'是参数覆盖、rank/worker身份、基线代际、固定序列概率，还是实际上使用了不同上下文？',
-    first:'只在独立测试环境固定对应引擎、checkpoint、量化、拓扑与更新后端。先确认所有目标rank、每个worker实例和预期参数清单；同步成功或相同版本号不等于写入完整。线上环境只读核对已有证据，不执行清零或故障注入。',
+    first:'只在独立测试环境固定对应引擎、checkpoint、量化、拓扑与更新后端。先确认所有目标rank、每个worker实例和预期参数清单；同步成功或相同版本号不等于写入完整；量化后处理可能重绑storage，需比较copy目的与活跃scale地址及字节。线上环境只读核对已有证据，不执行清零或故障注入。',
     evidence:[
       {name:'初次安装与覆盖',look:'逐endpoint核对DP/PP/PCP/TP、worker identity、预期参数manifest和前后digest；初次清零后漏写全零张量仍可相同，必须独立补充覆盖证明。'},
       {name:'增量状态与恢复',look:'核对当前seed、旧actor与接收version、传输是否部分开始、远端是否真正结束；候选不确定时保留暂停并按受控full seed重新验收。vime固定tag的sparse路径要求推理PP=1/PCP=1。'},
@@ -955,7 +955,7 @@ export const fieldPaths: FieldPath[] = [
     ],
     links:[
       {stage:'原理',title:'vime 初次 Weight Checker 与增量恢复',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-mechanism',task:'区分初次hash检查、全零遗漏、rank覆盖与后续delta seed的证据。'},
-      {stage:'公开案例',title:'稀疏payload、rollout和完整训练步的不同收益',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-evidence',task:'复算56.87→0.38GiB与31.63→12.58s，勿把局部同步开销当端到端服务收益。'},
+      {stage:'公开案例',title:'昇腾MXFP4：权重写对但scale仍旧',href:'/radar/ascend-mxfp4-scale-direct-reload-storage/#report-mechanism',task:'连续两次更新，核对缓存计划与活跃scale的storage/offset/有效字节，做奇偶组与冷态对照；传输成功不能证明活跃参数正确。'},
       {stage:'动手验证',title:'vime 8场景交互与30条CPU局部验证',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-experiments',task:'对照全零与非零漏写、同version的新worker、PP2及短trace，核对建议的独立验收门。'},
       {stage:'补充反例',title:'CUDA/NIXL：管理返回不等于资源结束',href:'/radar/async-resource-retirement-cuda-vmm-nixl-contract/#report-mechanism',task:'若异步更新报错，区分本地执行、传输终态及待隔离旧资源，不直接重用。'},
     ],
