@@ -157675,5 +157675,1551 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "beam-traffic-shape-serving-decision-contract",
+    "kind": "analysis",
+    "title": "Beam 1.0 实战：统一 KV、DEP、NVFP4 与 PD，哪些吞吐收益会互相抵消？",
+    "summary": "Reflection 12/28部署报告+固定模型/草稿配置：4.7倍容量不是4.7倍吞吐；真实Agent回放、DEP负载交叉、NVFP4长程质量与PD首字SLO分开选型。原创定量玩具验证容量和SLO闸口。",
+    "publishedAt": "2026-12-28",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "PD 分离",
+      "SGLang",
+      "投机解码",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Reflection 官方 12月28日部署实战总结：Table 1/5–10、Figures 12–16",
+        "url": "https://reflection.ai/blog/beam-inference-efficiency",
+        "review": {
+          "category": "blog",
+          "publisher": "Reflection / SGLang",
+          "status": "attributed",
+          "note": "详读原文，区分固定/统一容量、不同负载、精度实验与早期P/D；所有数字归因作者，非本站设备实测。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-28"
+      },
+      {
+        "title": "LMSYS Unified Memory 原始架构及组合限制",
+        "url": "https://www.lmsys.org/blog/2026-11-11-unified-memory",
+        "review": {
+          "category": "blog",
+          "publisher": "SGLang / LMSYS",
+          "status": "attributed",
+          "note": "核对共享 arena、生命周期、迁移、准入、支持矩阵；单功能支持不等于组合支持。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-11-11"
+      },
+      {
+        "title": "SGLang Beam Day-0 主博客",
+        "url": "https://www.lmsys.org/blog/2026-10-16-beam",
+        "review": {
+          "category": "blog",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "原始模型架构、target/draft布局、P/D变TP、公开性能条件。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-10-16"
+      },
+      {
+        "title": "SGLang 官方 Beam cookbook",
+        "url": "https://docs.sglang.io/cookbook/autoregressive/Reflection/Beam-1_0",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "核对当前公开硬件矩阵、低延迟/高吞吐配方与 RTX PRO 6000 对照，镜像标签非不可变提交。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Beam FP8 固定配置",
+        "url": "https://huggingface.co/reflection/Beam-1.0-501B-A23B-FP8/blob/a94a81409022ec1bc1e3f5c85adc3eee61ba7867/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Reflection",
+          "status": "attributed",
+          "note": "小文件 main→固定 SHA 原始字节一致，52层及8 KV头/128 head dim；未下载权重。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Beam DFlash2 固定配置",
+        "url": "https://huggingface.co/reflection/Beam-1.0-501B-A23B-DFlash2/blob/163b276be744c8ce2b8385ea85de54edb3088211/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "Reflection",
+          "status": "attributed",
+          "note": "固定 SHA 原始字节一致；5层、4096局部窗、block_size16与 target_layer_ids。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang NVFP4 hybrid pool PR #49928",
+        "url": "https://github.com/sgl-project/sglang/pull/49928",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "作者文章引用公开变更入口；不据此断言所有组合已正式可用。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang 4over6 scale search PR #51031",
+        "url": "https://github.com/sgl-project/sglang/pull/51031",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "作者文章引用原始公开变更；具体正式镜像须验证。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang mixed KV precision PR #51638",
+        "url": "https://github.com/sgl-project/sglang/pull/51638",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Team",
+          "status": "attributed",
+          "note": "作者文章引用；scale元数据传输与共享池组合需另验证。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "统一池、DEP、量化与P/D分别改变容量、计算和跨阶段成本；作者不同实验配置不能把倍率相乘。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "KV的token容量增加不等于同并发产生更快Token，也不保证长程Agent任务质量；需保留scale与状态身份。",
+        "sourceIndices": [
+          0,
+          4,
+          6,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20、910及正式目标镜像的组合支持/业务SLO需实机证据；作者实验未覆盖这些部署组合。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "为什么同显存下4.7倍并发容量不等于4.7倍TPS？",
+      "何时TP+DFlash2优于DEP+MegaMoE，为什么？",
+      "NVFP4 KV与PD的收益怎样落到真实SLO？"
+    ],
+    "related": [
+      {
+        "title": "统一内存页生命周期与完成证明",
+        "path": "/radar/sglang-unified-memory-capacity-completion/"
+      },
+      {
+        "title": "四种块投机设计对照",
+        "path": "/radar/block-draft-dflash-dflare-dspark-dspine-two-axis/"
+      },
+      {
+        "title": "DFlash异步copy边界",
+        "path": "/radar/sglang-dflash-pinned-copy-step-identity/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Reflection 12月28日公开部署报告、LMSYS原始统一内存技术文、官方Beam cookbook和两份固定HF配置。作者数字按各表/配置归因；本站仅运行合成容量算式、原始KV payload几何与假设P90门槛检查，未运行真实模型、GPU/NPU或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：先识别流量形态，再选部署优化",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "对于长会话Agent，前缀在工具等待期间能否保留，往往比单次prefill更快重要；针对低并发交互优先评估TP+DFlash2，高并发且prefill占主导再比较DEP；KV量化优先解决容量，PD提高输出侧产出可能牺牲首字。以上是选择实验变量，不是某卡型固定参数处方。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "不要把 4.7 倍容量、6 倍单卡输出吞吐、2–3 倍生成速度和 22% P/D 吞吐改善连乘：这些来自不同权重、KV精度、卡数与负载。只比较相同业务输入、目标质量和端到端SLO下的合格产出。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：权重量化、KV精度与层生命周期",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 checkpoint 对照（非 KV 精度）",
+              "columns": [
+                "checkpoint",
+                "权重GiB",
+                "1M B300张数",
+                "22项中位相对分"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "BF16",
+                    "934",
+                    "8",
+                    "100%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "FP8 W8A8",
+                    "469",
+                    "4",
+                    "99.93%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "NVFP4 仅路由专家",
+                    "约274",
+                    "4",
+                    "98.98%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "text": "固定FP8配置52层：43 sliding/9 full，48 query heads、8 KV heads、head_dim128，滑窗512，256专家/每Token8。这两个KV寿命与“权重量化为FP8”独立。按作者64-token页的最大576滑窗保留长度估算，后者仅用于示意，不推得实际显存。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "草稿配置实际5个滑窗层，4096窗口，训练块16，作者serving块8含anchor与7个候选。权重和副模型真实占用必须各自预算。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：容量红利在什么时刻转成首字收益",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同样总显存，固定 KV 池与统一池如何面对长上下文 Agent",
+              "caption": "原创教学机制对照：把作者9% SWA需求、79%默认固定配额作为独立算例输入；不是图12的仿真复刻。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "traffic",
+                  "label": "Agent 会话",
+                  "detail": "60K上下文/100输出，工具等待后继续。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fixed",
+                  "label": "SWA 79% / 全局 21%",
+                  "detail": "全局池先满，SWA 仍有空闲。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "evict",
+                  "label": "全局前缀被回收",
+                  "detail": "前缀仍可能被下轮要求，需重算。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "cost",
+                  "label": "尾延迟风险",
+                  "detail": "池短缺与每步解码成本不同。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "shape",
+                  "label": "相同需求",
+                  "detail": "作者流量中 SWA约9%，全局约91%。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "arena",
+                  "label": "统一分配器",
+                  "detail": "同一 arena 两类生命周期各自申请，无固定切分。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "retain",
+                  "label": "按需保留前缀",
+                  "detail": "可移动物理页，身份与未完成读写须保护。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "gate",
+                  "label": "联合验收",
+                  "detail": "容量、真实缓存命中、TTFT、完整流/任务正确性分开。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "traffic",
+                  "to": "fixed",
+                  "label": "申请"
+                },
+                {
+                  "from": "fixed",
+                  "to": "evict",
+                  "label": "全局水位"
+                },
+                {
+                  "from": "evict",
+                  "to": "cost",
+                  "label": "再次prefill"
+                },
+                {
+                  "from": "shape",
+                  "to": "arena",
+                  "label": "按需"
+                },
+                {
+                  "from": "arena",
+                  "to": "retain",
+                  "label": "生命周期"
+                },
+                {
+                  "from": "retain",
+                  "to": "gate",
+                  "label": "观察证据"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "固定池：闲置不能借给全局",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "traffic",
+                      "fixed",
+                      "evict",
+                      "cost"
+                    ]
+                  },
+                  {
+                    "title": "统一池：共享字节，不共享证明",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "shape",
+                      "arena",
+                      "retain",
+                      "gate"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者对Math/Benchmark/Coding Agent的SWA字节需求分别约53/28/9%，固定默认占79%。如果全局池达到上限，剩余SWA不能用于全局KV；工具等待中的历史被逐出，下轮重算。统一内存将两类分配放在同一arena，不能因此省略虚拟/物理身份、迁移和最后读写完成证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "DEP将注意力按请求分配，每卡完整注意力；专家跨卡分布，MegaMoE融合分发、计算、合并。优势取决于是否有足够并发和prefill工作；DFlash2仍消耗目标验证及draft KV，块越大不一定更快。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：分别看三组作者对照，不拼接倍率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者的条件明确的结果",
+              "columns": [
+                "对照",
+                "作者数据",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "统一池 Figure 12",
+                    "4×B300 TP4 BF16 KV，无draft，75K容量4.7倍",
+                    "是可容纳请求数，不是吞吐"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "另启DFlash2",
+                    "75K容量44→150（3.4倍）",
+                    "独立对照；draft额外占用"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "64条Agent回放 Table6",
+                    "P50 TTFT 688→462ms；P90 2.8→1.2s；prefix 87→95%",
+                    "相同GPU显存；作者工作量非本站SLO"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DEP Table7",
+                    "512并发，8K/1K：每卡1817→1870→2012→2345 tok/s",
+                    "逐步增加 attention DP、专家布局、融合；不与其他表乘"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "PD Fig16",
+                    "GB300 AgentX：峰值每卡1055 output tok/s，比best TP4高22%；P90 单用户64 vs44 tok/s",
+                    "P90 TTFT 8.9 vs1.5s；早期实验，不是公开组合保证"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3
+              ],
+              "text": "官方 RTX PRO6000 cookbook在128并发/256输出时DEP布局吞吐1515.7高于TP+DFlash2 1363.5；128并发/1024输出则2001.4高于1793.2。固定输出、cache清空、不同静态显存比例，对照不能直接归于算法单变量。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：NVFP4 KV容量、精度、单请求速度三个账本",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 Table8–9 选取长程任务，FP8作基线",
+              "columns": [
+                "KV布局",
+                "全局容量相对FP8",
+                "DeepSWE分数",
+                "相对FP8变化（95% CI）"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "FP8",
+                    "1.00×",
+                    "41.8",
+                    "基线"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Mixed（SWA FP8）",
+                    "1.42×",
+                    "40.5",
+                    "-1.3 [-4.9,+2.2]"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "NVFP4+4over6",
+                    "1.78×",
+                    "39.2",
+                    "-2.5 [-5.9,+0.8]"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "NVFP4",
+                    "1.78×",
+                    "36.4",
+                    "-5.3 [-9.1,-1.7]"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者表8在约1M配置下，其他四类benchmark变化没有呈现稳定精度排序，DeepSWE长多轮更敏感；113任务×16采样，bootstrap针对任务。不能只用短题评估KV量化；CI包含0不证明完全等价。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7,
+                8
+              ],
+              "text": "在各自最大batch下NVFP4有更多请求，但同请求数的单请求速度未必提高，部分短场景反而慢；作者单请求慢1–7%。每16值的4bit payload和1字节scale为9B，理论1.78倍是存储字节比，不是吞吐比。NVFP4尚无完整统一池、HiCache、P/D与DFlash2公开组合支持；早期联合PD实验与upstream支持矩阵须区分。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产选择：按SLO和负载而非模型名开参数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先锁模型版本、权重SHA、KV精度、卡型/拓扑、引擎版本、采样和真实输入输出分布。分离短请求、长输入短输出、长程多轮Agent、冷启动和缓存复用，分别读容量拒绝、排队、TTFT、TPOT、完整请求成功、任务质量以及卡时。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "低延迟路线先跑TP；高并发prefill路线对照DEP并观察每rank token/容量负载和MoE通信。对NVFP4同时检查scale读写/传输和长程任务完成，不把Blackwell配方移植为H20/910支持。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "P/D路线设置两侧容量和准入、传输及完整生成的证据；峰值输出吞吐增益不能抵消违反首字目标。目标镜像的各feature互斥/兼容矩阵先校验，正确性和回滚门禁后才探收益。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：把作者流量比例放进独立容量公式",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定池总量归一为1，SWA分配p=.79，真实单位请求SWA需求q。理想可容纳比例min(p/q,(1-p)/(1-q))；统一池理想比例1。只用作者q作为输入，不拟合图12。"
+            },
+            {
+              "type": "table",
+              "caption": "无碎片、无额外状态、同总容量的教学算例",
+              "columns": [
+                "流量",
+                "q",
+                "固定池可用比例",
+                "统一对固定理想倍率"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Math",
+                    "53%",
+                    "44.68%",
+                    "2.238"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Benchmark",
+                    "28%",
+                    "29.17%",
+                    "3.429"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Coding Agent",
+                    "9%",
+                    "23.08%",
+                    "4.333"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定配置 8 KV heads ×128维 ×K/V双份 ×FP8 1B=2048B/层/Token。假设每层同样形状、滑窗最大576且不含scale、不计分片/缓存共享/分配器损耗：60K request中43层SWA payload 50,724,864B，全局9层为1,105,920,000B，SWA约4.39%。这不是作者实流量9%的复现；流量分布、共享状态及实际布局未纳入。独立假设2s P90 TTFT门槛，作者单点聚合1.5s通过而PD8.9s不通过；10s门槛两者都通过。没有请求级联合分布，不能推出合格goodput。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "可复制的计算核心：容量受最先耗尽的池约束，统一池只是理想上界；同样的精度比例也不能自动推出物理可分配页与吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：留下可复查的服务决策证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "待执行同环境对照",
+              "columns": [
+                "变量",
+                "正反控制",
+                "结果记录"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "统一 vs 固定",
+                    "同显存+同cache/draft/请求回放",
+                    "池水位/逐出、KV命中、首字、停顿"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "TP与DEP",
+                    "相同任务及并发，冻结量化和缓存策略",
+                    "每卡输出tok/s、请求TPOT、prefill时延、rank偏斜"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "FP8、Mixed、NVFP4",
+                    "相同真长程任务、采样、scale生存",
+                    "精度、工具schema、完整任务、容量/拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P/D vs聚合",
+                    "按同一个业务SLO与硬件总成本",
+                    "完整成功率、TTFT/TPOT分位、KV handoff、端到端卡时"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "组合负控",
+                    "关闭不支持路径，模拟异常或不完整交付",
+                    "启动拒绝/回滚明确，不靠进程200判成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：避免将实验功能写成已支持",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "作者公开表的实际镜像digest、完整业务请求/时间序列及每条任务联合指标未取得；H20/昇腾目标版本、正式真实组合、统一池与NVFP4 scale迁移、P/D+spec联合路径未核实。Beam原模型不是新的权重事件，本报告仅新增部署经验。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                3
+              ],
+              "text": "当前公开cookbook提供特定B300/GB300/H200/RTX PRO6000配方；不能拿专用beam镜像或不同平台的单项结果当作用户部署栈准出。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-heterogeneous-pd-format-conversion-contract",
+    "kind": "analysis",
+    "title": "SGLang 异构 P/D RFC：字节传过去了，为何 Decode 仍可能读错 KV？",
+    "summary": "Open #62681把格式转换与传输解耦。对照正式v1.0.1源尺寸分配、布局检查、state wire key和scatter完成；独立3项容量、16状态、36 watermark固定AST加同宽BF16/FP16反例，不宣称GPU/NPU异构已支持。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "KV Cache",
+      "GPU 通信",
+      "NPU/昇腾",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 RFC #62681：异构 PD 格式转换",
+        "url": "https://github.com/sgl-project/sglang/issues/62681",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "12月29日提案；12月30日公开页未见关联PR；§6和§8为设计意图不是公开实现。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "正式 v1.0.1 release",
+        "url": "https://github.com/sgl-project/sglang/releases/tag/v1.0.1",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "公开annotated tag a9f9d963 解引用固定48602b70。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 Decode 初始化",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/decode.py#L621-L629",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码与release原始文件字节一致；正式版 blanket MLA staging 拒绝。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 Staging Handler",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/common/staging_handler.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码；init_staging_buffers 基于 source item_len；advance_scatter、is_watermark_ready实际局部CPU AST复验。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 Mooncake connector",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/mooncake/conn.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码，检查send_kvcache_staged、_kv_layout_mismatch、state stride 与 maybe_send_extra；不能由此证明所有版本所有校验欠缺。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 state wire metadata",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/base/conn.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码，实际已有state_wire_keys、swa_kv_cache_layout、layer_ids；与RFC通用格式描述分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 state entry构造",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/utils.py#L2045-L2110",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码，storage.wire_entries、wire_key、layer_ids 配置与某些scale未传递的拒绝。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v1.0.1 staging buffer",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/disaggregation/common/staging_buffer.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang public repository",
+          "status": "attributed",
+          "note": "固定源码，GQA/MHA head-sliced scatter 实现与 StagingAllocator。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "相同字节数不是格式等价；异构P/D需协商dtype、量化、布局、组件、layer和目标窗口尺寸。",
+        "sourceIndices": [
+          0,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "正式v1.0.1已经检查部分布局/层与scatter完成，RFC提出把差异统一在转换与placement能力；不代表实际跨平台转换已经实现。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标backend的转换器、scale及状态语义、硬件互联与生产验证均待完成；旧peer宽度fallback需独立验收或拒绝。",
+        "sourceIndices": [
+          0,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "同样的2字节能否直接跨卡复制？",
+      "转换后目标尺寸比源大，staging如何分配？",
+      "CHUNK_READY、all-rank success和watermark分别证明什么？"
+    ],
+    "related": [
+      {
+        "title": "P/D草稿布局三态契约",
+        "path": "/radar/sglang-pd-spec-kv-layout-contract/"
+      },
+      {
+        "title": "统一内存容量与完成证明",
+        "path": "/radar/sglang-unified-memory-capacity-completion/"
+      },
+      {
+        "title": "P/D角色切换传输资源生命周期",
+        "path": "/radar/sglang-mooncake-pd-role-switch-executor-drain/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Open SGLang RFC #62681 与正式 v1.0.1 固定48602b70（tag a9f9d963）。独立执行实际 staging buffer sizing、advance_scatter、watermark 3/16/36 条 CPU AST，stub buffer和event/clock；另有2字节解释、显式格式与组件错序的玩具反例。未启动 GPU/NPU、Mooncake/NIXL、RDMA、引擎、生产或转换kernel。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：异构 P/D 不是换网卡，也不是简单改dtype",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "网卡只搬运字节。P 和 D 即使使用同一模型，KV dtype、scale位置、head/页布局、state组件和层映射仍可能不同。只核对字节数会遗漏同宽格式错配。RFC把转换安排在P端，D端按照已声明的目标格式scatter；不创建一个新的传输引擎，也没有宣布任意NPU/GPU组合已能用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "正式 v1.0.1 仍存在针对MLA的staging gate，同时已有局部stride、wire key、层身份及scatter完成检查。要精确区分既有保护与未来通用描述，不用一条RFC标题否定原实现。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：三类状态不能按统一的页大小理解",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "不同传输对象",
+              "columns": [
+                "对象",
+                "语义身份",
+                "独立预算"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "全局/滑窗KV",
+                    "token位置、K/V、head与层、dtype",
+                    "近期窗口和完整前缀生命周期不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "MLA latent与DSA index",
+                    "latent/索引/环尾及scale布局",
+                    "不是普通 K/V head 切片"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "Mamba/KDA等state",
+                    "request slot、conv/state维度、分片",
+                    "与paged KV不同的每请求状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "传输区",
+                    "目标wire字节、chunk/room/writer身份",
+                    "资源复用取决于scatter完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "NHD/HND等布局及dtype不同但总长度可能相同。以0x3f80为例（little endian bytes 80 3f），BF16解释1.0，FP16解释1.875；长度相等、RDMA完成和校验相同原字节，仍不代表目标模型能正确读。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：接收端声明目标格式，源端转换",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "异构 P/D：先完成格式协商，再按目标布局转换和写入",
+              "caption": "RFC设计示意，不是正式 v1.0.1 路径。实际旧版仍具部分布局/层身份校验；格式描述、转换能力及注册拒绝为提案内容。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "source",
+                  "label": "P 源格式",
+                  "detail": "KV、state、dtype、布局、层与单元尺寸。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "descriptor",
+                  "label": "D 目标声明",
+                  "detail": "目标布局、量化元数据、组件与层身份。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "registry",
+                  "label": "转换能力",
+                  "detail": "相同描述可直拷；不同时核验显式转换器。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "target",
+                  "label": "目标窗口",
+                  "detail": "目标单元尺寸和placement预先核验，失败拒绝。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "convert",
+                  "label": "P 逐窗转换",
+                  "detail": "生成D可解读的目标字节，不直接写D pool。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "staging",
+                  "label": "传输区",
+                  "detail": "现有transport传输目标字节；每窗完整。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "scatter",
+                  "label": "D 放置",
+                  "detail": "接收端按自己的布局scatter KV与state。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "complete",
+                  "label": "完成后复用",
+                  "detail": "全部rank成功、每窗scatter完成，watermark才允许覆盖。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "source",
+                  "to": "descriptor",
+                  "label": "显式身份"
+                },
+                {
+                  "from": "descriptor",
+                  "to": "registry",
+                  "label": "支持检查"
+                },
+                {
+                  "from": "registry",
+                  "to": "target",
+                  "label": "目标预算"
+                },
+                {
+                  "from": "target",
+                  "to": "convert",
+                  "label": "通过注册"
+                },
+                {
+                  "from": "convert",
+                  "to": "staging",
+                  "label": "目标字节"
+                },
+                {
+                  "from": "staging",
+                  "to": "scatter",
+                  "label": "到达"
+                },
+                {
+                  "from": "scatter",
+                  "to": "complete",
+                  "label": "event 完成"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "控制面：格式/容量准入",
+                    "tone": "control",
+                    "nodeIds": [
+                      "source",
+                      "descriptor",
+                      "registry",
+                      "target"
+                    ]
+                  },
+                  {
+                    "title": "数据面：转换、传输、放置完成",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "convert",
+                      "staging",
+                      "scatter",
+                      "complete"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RFC §6建议 SourceFormat/TargetFormat描述component、dtype、quantization、layout、单元/entry数与layer身份；用显式转换能力匹配旧新格式，转换写本地staging，D端仅按自己的注册格式放置。无转换器或placement即应失败；同宽不能默默fallback。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "状态采用每个component一个pseudo chunk，按双方一致身份进行排序、以D端单元大小预算并窗口化发送。共享worker buffer要求串行或独立租约。CHUNK_READY只表示writer发完该窗，释放需等待scatter事件和所有rank成功语义，watermark保护区域覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：固定正式源码与提案分别是什么",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "v1.0.1读取确认",
+              "columns": [
+                "固定文件/函数",
+                "实际观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "decode.py L621",
+                    "staging + MLA 抛 RuntimeError",
+                    "不能把提案中capability gate当已上线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "init_staging_buffers",
+                    "chunk pages × sum(source item_lens)",
+                    "只检查现有分配逻辑；未实现目标转换"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "_kv_layout_mismatch",
+                    "MLA/同attnTP等条件下stride比对，其他路径有例外",
+                    "不是所有peer的唯一校验；不宣称通用同宽漏洞已触发"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "setup_state_kv_args",
+                    "按storage.wire_entries写入 state_wire_keys、layer_ids、布局",
+                    "已有显式组件元数据，非全无协议身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "advance_scatter",
+                    "事件query后释放；all success并未scatter全部则仍等待",
+                    "真实源码局部验证；未执行网络/设备"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RFC §8还保留旧peer未发布格式时按宽度raw copy并警告、不做MLA/state转换的兼容策略。这与新peer的fail-closed属于两个不同协议分支。对于跨设备部署建议要求明确协商并拒绝未知peer；不用该fallback证明异构可用。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：什么时候转换有意义，什么时候先拒绝",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "源端转换使D不用理解P平台内部细节，并把转换成本放在prefill侧；但可能增加P计算、PCIe/互联字节，FP8变BF16目标单元扩张。网络速度相同，传输的目标字节数可能不同。真实吞吐取决于窗口、重叠、压缩及负载。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                6
+              ],
+              "text": "状态也要完整携带scale和索引；按枚举序号隐式对齐时，两边组件集/顺序变化就可能错。v1.0.1已有wire key，将该能力保留与拓展，不能引入重复的序号假设。格式身份包含层与组件，并不只是dtype。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "如果只检查等宽，即使0x3f80能完整搬运，数值也被目标dtype重新解释。声明真实格式和存在经过验证的转换器比事后校验字节更重要；对标记unknown的旧peer必须把兼容允许与安全保证分开。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "推理 SRE：建立接收侧可用性和语义门禁",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对每种候选组合冻结模型/量化权重、引擎版本、P/D并行和backend；先请求注册，把source/target格式、component key、layer/head范围、source/target row stride、window cap与converter ID记录到不含用户数据的证据。无支持、容量不足或布局未知时明确拒绝，不在生产自动试错。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "最小真实流量测试应覆盖同卡同布局直传正控、异构同格式、同宽不同格式拒绝、FP8→BF16显式转换、状态顺序变化及错误收敛。用具有可预期数值的合成KV和独立输出对照，观察P、传输、D的请求闭环。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "进程重启、晚到CHUNK_READY、取消、部分rank成功、timeout以及watermark回绕都是状态/所有权问题；建议真实生产演练前在隔离环境验证异常返回与资源回收，避免把控制面success算作服务成功。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：实际正式代码的55个局部检查与字节反例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定源代码AST抽取 v1.0.1 init_staging_buffers、advance_scatter、is_watermark_ready；FakeBuffer只记录size/register，FakeEvent.query与假monotonic输入不调用设备。3个size案例、16种all ranks success/event done/arrival/timeout组合、36 watermark回绕判断全部断言通过。独立toy描述符/组件排序不是引擎实现。"
+            },
+            {
+              "type": "table",
+              "caption": "3个容量对照（合成字节，不是实际模型）",
+              "columns": [
+                "页数",
+                "源/目标 item bytes",
+                "正式源尺寸分配",
+                "目标需要及判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1",
+                    "256 / 512",
+                    "256",
+                    "512，不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "4",
+                    "256 / 512",
+                    "1024",
+                    "2048，不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "4",
+                    "512 / 512",
+                    "2048",
+                    "2048，容量相同仍需格式身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "固定实际完成条件的局部验证",
+              "columns": [
+                "输入状态",
+                "结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "全部rank success；chunk未到达",
+                    "等待，不释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "chunk到达；event尚未完成",
+                    "等待，不释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "event已完成、all ranks还未success",
+                    "释放该region，但room不完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "所有已到达event已完成，加所有rank success",
+                    "释放并room完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "已success但超时且有未完成项",
+                    "标失败，不把未完成room记成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "CPU独立字节解释确认BF16 1.0 vs FP16 1.875；描述符toy明确相同格式直拷、同宽不同dtype/布局无转换器拒绝、显式FP8→BF16能力允许。组件SWA/MAMBA的交换顺序按索引会错，按名称映射可区分；这是反例，不宣称正式协议已错。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：以固定信息和负控替代“能启动就行”",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "拟定的真实隔离测试",
+              "columns": [
+                "关口",
+                "所需证据",
+                "失败处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "注册",
+                    "所有carried component有exact converter与placement",
+                    "拒绝未知/不支持peer"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "容量",
+                    "目标单位实际写入bytes与窗口上界",
+                    "不足则失败room，避免部分发布"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "语义",
+                    "目标K/V、scale、state、层身份与独立baseline一致",
+                    "只校验字节不算通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "完成",
+                    "每writer到达、scatter完成event、all rank success、watermark",
+                    "未完成则不复用、不算成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "首字/完整生成/正确性/SLO与恢复",
+                    "在真实硬件对照、完成证据和回滚均满足后才推进"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：目标平台的实现与协议升级",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0
+              ],
+              "text": "当前 RFC 无已核实关联PR或正式实现，未执行跨平台/P-D真实转换。缺少各H20/910精确converter及kernel、数值公差、scale传输、RPC控制面最终版本、独立错误恢复数据。后续跟踪正式版本时核对旧peer fallback是否仍允许及何时强制描述符。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "本实验的正式v1.0.1只是代码片段局部边界；真实main可能已有新capability，不能拿旧tag替代对新main全量验证。待有实现再固定各版本进行同样的注册、格式、容量、完成及真实服务对照。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
