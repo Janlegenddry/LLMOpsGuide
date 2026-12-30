@@ -172484,5 +172484,744 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-mamba-waiting-head-checkpoint-soft-cap",
+    "kind": "analysis",
+    "title": "SGLang 混合模型缓存｜明明16K KV还在，为什么下一个排队请求又要重做 Prefill？",
+    "summary": "12/30开放#63112：prefill admission后按队首handle保留一个Mamba checkpoint，软path-cap可多留一项但不加锁；作者H200微基准6场景正负结果，160组实际CPU剪枝对照及4个hint控制。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #63112",
+        "url": "https://github.com/sgl-project/sglang/pull/63112",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "作者H200小模型A/B与准确性报告；开放候选未合并。作者性能基线6470c45，当前PR base bad2669分开。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "固定当前base Python prune",
+        "url": "https://github.com/sgl-project/sglang/blob/bad26690448bf610db8bd0dd609c6a5099a1abcb/python/sglang/srt/mem_cache/unified_cache/components/mamba.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "bad2669，实际局部剪枝函数。"
+        }
+      },
+      {
+        "title": "固定候选 Python prune",
+        "url": "https://github.com/alphabetc1/sglang/blob/e7dabb0480e5cbca566cd7815e2c81e26039fbd9/python/sglang/srt/mem_cache/unified_cache/components/mamba.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "e7dabb0实际局部剪枝函数。"
+        }
+      },
+      {
+        "title": "固定候选 UnifiedRadixCache",
+        "url": "https://github.com/alphabetc1/sglang/blob/e7dabb0480e5cbca566cd7815e2c81e26039fbd9/python/sglang/srt/mem_cache/unified_radix_cache.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "队首handle、shared-only匹配、reset清hint。"
+        }
+      },
+      {
+        "title": "固定候选 scheduler",
+        "url": "https://github.com/alphabetc1/sglang/blob/e7dabb0480e5cbca566cd7815e2c81e26039fbd9/python/sglang/srt/managers/scheduler.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "prefill admission后取first remaining waiter。"
+        }
+      },
+      {
+        "title": "固定候选 Rust prune",
+        "url": "https://github.com/alphabetc1/sglang/blob/e7dabb0480e5cbca566cd7815e2c81e26039fbd9/rust/sglang-radix-tree/src/components/mamba.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "Rust同样consume excess并跳过hint。"
+        }
+      },
+      {
+        "title": "相关late-fork #61398",
+        "url": "https://github.com/sgl-project/sglang/pull/61398",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "相关问题，是否完全修复另查。"
+        }
+      },
+      {
+        "title": "相关path-cap #58280",
+        "url": "https://github.com/sgl-project/sglang/pull/58280",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "软路径上限背景。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "KV retained不代表Mamba checkpoint retained；候选只保护当前队首状态免于soft-cap prune。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "handle相同跳过重复walk，换队首/空队列/reset清hint；内存压力仍可淘汰。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放候选，小模型H200结果非用户H20/910生产，准确性和负载变化另验。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么混合模型KV保留仍需补算前缀？",
+      "队首提示是否等于锁住状态？",
+      "命中更多是否必然缩短业务时延？"
+    ],
+    "related": [
+      {
+        "title": "Unified Radix Cache",
+        "path": "/radar/unified-radix-cache/"
+      },
+      {
+        "title": "Mamba状态逻辑宽度",
+        "path": "/radar/vllm-mamba2-checkpoint-logical-width/"
+      },
+      {
+        "title": "HiCache checkpoint版本与直链",
+        "path": "/radar/sglang-hicache-checkpoint-restart-identity/"
+      },
+      {
+        "title": "Ascend Mamba角色边界",
+        "path": "/radar/vllm-ascend-mamba-checkpoint-role-boundary/"
+      },
+      {
+        "title": "Ling混合状态与Linker",
+        "path": "/radar/ling33-hybrid-state-linker-dspark/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "SGLang #63112开放候选，当前PR base bad2669/head e7dabb0固定源码；作者性能实验基线另为6470c45。作者H200/CPU/Rust及PD实验和本站合成节点实际Python函数AST独立。无真实设备/NPU/Rust执行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：混合模型不仅要缓存KV，还要保住可恢复的状态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Mamba等递归状态需要能从匹配checkpoint恢复。16K KV仍命中不代表同处state还在。作者late-fork例里path-cap剪去已经等待的B状态，后续同B需要重新处理长前缀。候选对当前首个剩余等待者建立hint，软路径裁剪时若本来要剪该node则保留。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "只保留一个候选node提示，不加锁、不复制state、不改变硬内存淘汰。不能把软cap视为严格容量上限，也不能把hint当作持久pin。",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么混合模型命中不是只看KV block数量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "原剪枝遍历tail到root的state holders（按配置考虑device及host），再尝试从浅到深裁去超出cap的状态；保留tail、fork/保护fork、锁、在途host操作、device leaves等。KV及host保留规则独立于Mamba checkpoint cap，所以已有普通KV不能证明恢复state。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "作者用两个缓存16K prefix A/B、并发4、AAAB|BBBB和各256 suffix及129生成；当最早B结束、B只有一个child时，较旧state可能被cap裁掉而下一个B已在等待。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "author"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：当前队首handle控制一次匹配，剪枝只豁免该node",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "KV命中却重算：队首等待者的Mamba checkpoint为何重要",
+              "caption": "原创双泳道，展示一个合成late-fork决策；不同状态保留策略不保证所有命中或实际速度。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "A/B共享前缀",
+                  "detail": "两个16K已缓存状态",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "b",
+                  "label": "队列 AAAB|BBBB",
+                  "detail": "B后续等待入批",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "c",
+                  "label": "旧soft cap剪枝",
+                  "detail": "较浅B checkpoint被裁",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "KV仍在",
+                  "detail": "Mamba状态缺失需重算",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "e",
+                  "label": "Admission完成",
+                  "detail": "读取首个剩余waiter",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "当前handle hint",
+                  "detail": "复用match或walk一次",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "跳过该state",
+                  "detail": "consume excess，不是pin",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "下个B命中",
+                  "detail": "保持状态直到其他eviction",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "因果约束"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "因果约束"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "因果约束"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "因果约束"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "因果约束"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "因果约束"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 普通路径剪枝",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 对当前队首保留一个状态",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "scheduler在prefill admission之后、prefill_delayer之前读取首个剩余waiting_queue元素（空则None），只在UnifiedRadixCache且Mamba enabled时进入。缓存内部还要求extra buffer、not disable和max_states_per_path>0。",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "set_waiting_mamba_prefix检查当前CacheRequestHandle identity：同一次尝试重复进入不walk；已有best_match_node复用，否则用origin+output与_compute_max_prefix_len构造shared_only radix key，走_tree match并apply cache actions，可能触碰LRU。更新队首node和handle；空队列或reset清空。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "Python/Rust在原eligible剪枝判定之后增加hint分支，命中时excess减1再continue，不实际evict该state；其他节点规则不变。只对这一个候选额外保留，其他fork/lock/tail本来即可超软cap；物理压力仍可淘汰，队首换后旧state可能留到下次trim/evict。",
+              "sourceIndices": [
+                2,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者H200六种工况及真实正确性边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者Qwen3.5-0.8B，1×H200 TP1，Rust/FCFS overlap，level2 both；作者base6470c45，head e7dabb0；同组A/B计时至最后响应",
+              "columns": [
+                "场景・paired rounds",
+                "平均uncached prefill tokens",
+                "median batch ms",
+                "变化"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "16K AAAB BBBB · 20",
+                    "18432→2048",
+                    "920.57→836.43",
+                    "−9.14%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "16K shuffle ·28",
+                    "29550→21943",
+                    "1078.95→986.78",
+                    "−8.54%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "16K /32请求 c16 ·7",
+                    "24576→8192",
+                    "1871.43→1731.92",
+                    "−7.45%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "12,237 text ·16",
+                    "21868→14228",
+                    "1524.93→1487.27",
+                    "−2.47%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "512 decode-heavy ·4",
+                    "3328→2304",
+                    "2730.87→2754.06",
+                    "+0.85%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "8K unrelated ·12",
+                    "2048→2048",
+                    "663.29→665.52",
+                    "+0.34%"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "作者20/20固定split更快；shuffle 28轮中13轮节约prefill，text16轮10轮节约；全shuffle mean改善4.26% / 2.67%，不能用挑选有收益的轮次代替全量。短decode-heavy命中改善却变慢；其他控制median略增0.24–0.63%。未估计生产吞吐。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "author"
+            },
+            {
+              "type": "table",
+              "caption": "准确性证据分层",
+              "columns": [
+                "项",
+                "作者报告",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "greedy pair",
+                    "28/1532输出不同；26/28首个差异有tie",
+                    "不是bitwise一致"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "同hit控制",
+                    "main额外sibling构成已存在fork，137序列hash均匹配候选",
+                    "支持相同cache命中形态，不等于所有生成精度"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "KL",
+                    "两组mean 0.000488、0.000465 vs 0.003；旧/新全部56条cold prefill max per-sequence mean K3 0.000586",
+                    "作者小模型实验"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "PD一GPU / Mooncake TCP",
+                    "20 host +24 file P请求，恢复8192 token；D有/无radix",
+                    "D无HiCache，非用户H20/910部署"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：减少少量重复Prefill，不等于单步计算更快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "多留一个state换未来可能的命中；代价可能是state占用和一次tree walk/recency改变。若下个请求不再使用该node、硬压力淘汰或换头，收益消失。",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "作者固定step模式4,096 uncached prefill约37.259→37.307ms、batch4 decode2.861→2.865ms，近似稳定；主要收益是少处理token，不是kernel变快。作者报告排除不满足harness组合/jitter的轮次，需保留排除记录。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "author"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：先查checkpoint命中，而非只看整体prefix hit",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "按模型cache形态记录会话/队首的共享prefix节点、KV命中长度、实际state checkpoint与恢复位置、path cap及host/device压力、prune/evict原因、uncached prefill tokens；串联TTFT、TPOT和完整输出。不要只提高cap或增加内存来追求hit率。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "测试应包括同prefix late-fork、短输出、长decode、无关prefix、取消队首与转移、内存压力、host/file恢复、PD角色和完整语义对照；固定模型/引擎、同负载和状态seed。实际H20/910性能未证实。",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU验证：真实Python函数160个配对条件",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "直接提取固定source函数，合成node树、stub evict/cascade；不运行完整SGLang或Rust",
+              "columns": [
+                "条件",
+                "实际验证",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "160组old/new剪枝",
+                    "cap1/2/3/4 × hint五种 × lock/fork/host布尔；若旧会剪hint，新少剪该node；其他剪枝顺序一致",
+                    "合成4 checkpoint路径，mock eviction，不验证真实LRU"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "4个队首控制",
+                    "可复用match不walk；没有match只shared-only walk一次；同handle跳过；换头/空/禁用",
+                    "实际set_waiting_mamba_prefix，stub tree"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "Rust源码核对",
+                    "相同skip+excess decrement",
+                    "只做源码比对，本站未运行Rust"
+                  ],
+                  "sourceIndices": [
+                    5
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "教学交互用四个路径state和指定hint，演示旧/新soft-cap剪枝结果；不是实际Mamba state恢复、物理显存或GPU运行。",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：少算token、正确性、尾延迟三项都成立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议实验矩阵（未运行生产）",
+              "columns": [
+                "门",
+                "必要证据",
+                "负例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "命中边界",
+                    "相同KV命中下state可恢复，uncached token数量匹配",
+                    "只看总KV hit"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "队首/取消",
+                    "同handle不多walk，取消/换头/空清hint",
+                    "hint当锁，强行禁止淘汰"
+                  ],
+                  "sourceIndices": [
+                    3,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "软cap与硬压力",
+                    "tail/fork/locked保持，真实驱逐机制仍可回收",
+                    "软cap等于物理显存硬约束"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "同hit布局、完整输出、greedy差异和冷prefill KL",
+                    "用低平均KL断言输出完全一致"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "实际服务",
+                    "同混合模型与真实负载、完整SLO、负控全轮次",
+                    "仅20次微基准，宣称生产提升"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：合并、真实硬件与多种缓存工作负载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "截至12/30 #63112开放，PR base CI显示skipped；作者另有本地报告。尚未独立复现H200、真实混合模型大规模命中、host/Rust/压力、PD跨机及用户H20/910。固定候选源码与合成CPU验证不能当正式版准出。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
