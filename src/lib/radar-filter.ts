@@ -2,9 +2,10 @@ type SearchRecord = { search: string; kind: string; month: string; topics: strin
 type Filter = { query: string; kind: string; month: string; topic: string };
 export type RadarSource = { title: string; url: string };
 type Reference = { repo: string; number?: string; kind?: 'pull'|'issue'|'discussion'; sha?: string };
+type PaperReference = {id:string;version?:string};
 export type SearchSource = RadarSource & { ref?: Reference };
 export type SourceIndex = { version: 1; records: { id: string; sources: SearchSource[] }[] };
-type Query = { type: 'text'; text: string } | { type: 'number'; number: string; repo?: string; kind?: Reference['kind'] } | { type:'sha'; sha:string; repo?:string } | { type:'url'; url:string; ref?:Reference } | {type:'short-number'};
+type Query = { type: 'text'; text: string } | { type: 'number'; number: string; repo?: string; kind?: Reference['kind'] } | { type:'sha'; sha:string; repo?:string } | { type:'url'; url:string; ref?:Reference } | {type:'paper';paper:PaperReference} | {type:'short-number'};
 const normalize = (s:string) => s.toLocaleLowerCase().replace(/\s+/g,'');
 const repoPart='[a-z0-9._-]+';
 const repoExpr=repoPart+'(?:/'+repoPart+')?';
@@ -27,6 +28,20 @@ export function githubReference(raw:string):Reference|undefined{
   if(['commit','commits','blob','tree'].includes(kind||'')&&validSha(value))return {repo,sha:value.toLowerCase()};
  }catch{/* malformed source never gains a reference */}
 }
+// An arXiv identifier with a month and serial is unambiguous. Preserve the
+// version: an explicit v2 must never be matched to a v1 or unversioned citation.
+function arxivId(raw:string):PaperReference|undefined{
+ const m=raw.match(/^(\d{2}(?:0[1-9]|1[0-2])\.\d{4,5})(?:v([1-9]\d*))?$/i);
+ return m?{id:m[1],version:m[2]}:undefined;
+}
+export function arxivReference(raw:string):PaperReference|undefined{
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!['arxiv.org','export.arxiv.org'].includes(u.hostname.toLowerCase()))return;
+  const m=u.pathname.match(/^\/(?:abs|pdf|html)\/([^/]+?)(?:\.pdf)?\/?$/i);
+  return m?arxivId(m[1]):undefined;
+ }catch{return;}
+}
 export function makeSourceIndex(records:readonly {id:string;sources:readonly RadarSource[]}[]):SourceIndex{
  return {version:1,records:records.map(record=>({id:record.id,sources:record.sources.map(source=>({title:source.title,url:source.url,ref:githubReference(source.url)}))}))};
 }
@@ -35,6 +50,10 @@ const canonicalURL=(url:string)=>{try{const u=new URL(url);if(u.protocol!=='http
  * is scoped to that same source's GitHub owner/name; SHA only matches fixed refs. */
 export function parseRadarQuery(raw:string):Query{
  const q=raw.trim(),lower=q.toLowerCase();
+ const explicitPaper=arxivId(q.replace(/^arxiv\s*:\s*/i,''));
+ if(explicitPaper)return {type:'paper',paper:explicitPaper};
+ const paperURL=arxivReference(/^(?:export\.)?arxiv\.org\//i.test(q)?'https://'+q:q);
+ if(paperURL)return {type:'paper',paper:paperURL};
  if(/^(?:https:\/\/|(?:github\.com|api\.github\.com|raw\.githubusercontent\.com)\/)/i.test(q)){
   const url=/^https:\/\//i.test(q)?q:'https://'+q;
   return{type:'url',url:canonicalURL(url),ref:githubReference(url)};
@@ -59,6 +78,7 @@ export function sourceMatches(source:SearchSource,query:Query):boolean{
  const ref=source.ref;
  if(query.type==='text')return !!query.text&&normalize(source.title).includes(query.text);
  if(query.type==='short-number')return false;
+ if(query.type==='paper'){const paper=arxivReference(source.url);return Boolean(paper&&paper.id===query.paper.id&&(!query.paper.version||paper.version===query.paper.version));}
  if(query.type==='number')return Boolean(ref&&repoMatch(ref,query.repo)&&ref.number===query.number&&(!query.kind||ref.kind===query.kind));
  if(query.type==='sha')return Boolean(ref&&repoMatch(ref,query.repo)&&ref.sha?.startsWith(query.sha));
  if(query.type==='url'){

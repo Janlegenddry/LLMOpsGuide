@@ -1,4 +1,4 @@
-import test from'node:test';import assert from'node:assert/strict';import fs from'node:fs';import{githubReference,makeSourceIndex,parseRadarQuery,radarSourceMatches,matchesRadar,sortRadar}from'../src/lib/radar-filter.ts';import{mergeRecords,kindNames}from'../src/lib/radar-store.mjs';
+import test from'node:test';import assert from'node:assert/strict';import fs from'node:fs';import{arxivReference,githubReference,makeSourceIndex,parseRadarQuery,radarSourceMatches,matchesRadar,sortRadar}from'../src/lib/radar-filter.ts';import{mergeRecords,kindNames}from'../src/lib/radar-store.mjs';
 const raw=JSON.parse(fs.readFileSync(new URL('../src/content/radar.json',import.meta.url),'utf8')),records=mergeRecords(raw,[]).records,index=makeSourceIndex(records),byId=new Map(index.records.map(r=>[r.id,r.sources]));const all={query:'',kind:'all',month:'all',topic:'all'};
 const find=(query,filter={})=>records.filter(r=>matchesRadar({search:r.title+' '+r.summary+' '+r.topics.join(' ')+' '+kindNames[r.kind],kind:r.kind,month:r.publishedAt.slice(0,7),topics:r.topics},{...all,...filter,query},byId.get(r.id)));
 const ids=(q)=>find(q).map(r=>r.id);
@@ -6,3 +6,18 @@ test('source PR exact identity, repo-scoped collision and short numeric nonmatch
 test('fixed SHA, public source title, raw/API URL formats and case-sensitive plain link path',()=>{for(const q of ['2c06b7e','2c06b7ed98ed190ca9c20a1cee89b39705d5599a','sglang 2c06b7e','commit 2c06b7e'])assert.deepEqual(ids(q),['sglang-literal-think-tool-boundary-contract'],q);assert.deepEqual(ids('vllm 2c06b7e'),[]);assert.deepEqual(ids('Xing4 流尾部与事件顺序的开放候选'),['sglang-stream-delivery-cancellation-gate']);assert.equal(githubReference('https://raw.githubusercontent.com/o/r/2c06b7e/test.py').sha,'2c06b7e');assert.equal(githubReference('https://api.github.com/repos/o/r/pulls/123').kind,'pull');assert.equal(parseRadarQuery('commit 1234567').type,'sha');const a={title:'Other',url:'https://example.org/Data'};assert.equal(radarSourceMatches([a],parseRadarQuery('https://example.org/data')).length,0);});
 test('source matching stays within each source, distinct issue/pull and combined original filters',()=>{const s=[{title:'one',url:'https://github.com/o/a/pull/1234',ref:{repo:'o/a',number:'1234',kind:'pull'}},{title:'two',url:'https://github.com/o/b/issues/5678',ref:{repo:'o/b',number:'5678',kind:'issue'}}];assert.equal(radarSourceMatches(s,parseRadarQuery('a #5678')).length,0);assert.equal(radarSourceMatches(s,parseRadarQuery('PR #5678')).length,0);assert.equal(radarSourceMatches(s,parseRadarQuery('#5678')).length,1);assert.equal(find('#62612',{month:'2026-11'}).length,1);assert.equal(find('#62612',{month:'2026-12'}).length,0);assert.equal(find('不存在来源').length,0);assert(find('kv cache').length>0);assert.equal(index.records.length,records.length);});
 test('reviewed order is explicit, stable ties and does not alter original publication order',()=>{const rows=records.map((r,original)=>({id:r.id,reviewed:r.reviewedAt,original}));const sorted=sortRadar(rows,'reviewed');assert.deepEqual(sortRadar(rows,'published'),rows);assert.equal(sorted.length,rows.length);assert(sorted.every((r,i)=>i===0||sorted[i-1].reviewed>=r.reviewed));assert(sorted.every((r,i)=>i===0||sorted[i-1].reviewed!==r.reviewed||sorted[i-1].original<r.original));assert.notDeepEqual(sorted,rows);assert.deepEqual(sortRadar(sorted,'published'),rows);});
+
+test('arXiv paper identity spans abs/PDF/HTML, but explicit version is exact',()=>{
+ const id='unison-shared-fabric-slo-expansion-contract';
+ for(const q of ['arXiv:2612.16457','2612.16457','2612.16457v1','https://arxiv.org/pdf/2612.16457v1.pdf','arxiv.org/html/2612.16457v1','https://export.arxiv.org/abs/2612.16457v1#section'])assert.deepEqual(ids(q),[id],q);
+ for(const q of ['2612.16457v2','https://arxiv.org/pdf/2612.16457v9','2612.16458','https://arxiv.org.evil/abs/2612.16457v1','https://arxiv.org/abs/2612.16457v1/extra'])assert.deepEqual(ids(q),[],q);
+ assert.deepEqual(ids('arXiv:2612.31832v1'),['assay-inference-rsi-independent-acceptance']);
+ const assays=byId.get('assay-inference-rsi-independent-acceptance');
+ assert.equal(radarSourceMatches(assays,parseRadarQuery('2612.31832v1')).length,1);
+ assert.equal(radarSourceMatches(assays,parseRadarQuery('2612.31832v2')).length,2);
+ assert.equal(radarSourceMatches(assays,parseRadarQuery('2612.31832')).length,3);
+ assert.equal(radarSourceMatches([{title:'unversioned',url:'https://arxiv.org/abs/2612.31832'}],parseRadarQuery('2612.31832v2')).length,0);
+ assert.deepEqual(arxivReference('https://arxiv.org/pdf/2612.16457v1.pdf'),{id:'2612.16457',version:'1'});
+ assert.equal(arxivReference('https://u:p@arxiv.org/abs/2612.16457'),undefined);
+ assert.equal(parseRadarQuery('910.80').type,'text');
+});
