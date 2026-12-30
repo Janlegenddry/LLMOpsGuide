@@ -177448,5 +177448,705 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-mooncake-ec-terminal-cancel-expired-reservation",
+    "kind": "analysis",
+    "title": "vLLM Mooncake EC｜已经取消的多模态 Encoder Cache 传输，为何还会被重试“复活”？",
+    "summary": "开放#78945区分EXPIRED可重试与CANCELLED终态，EXPIRE_PENDING升级仍保护writer。本站三版本实际管理器9个场景、TTL/容量负控；head比作者tested多EXPIRED重复refresh幂等。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "PD 分离",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #78945",
+        "url": "https://github.com/vllm-project/vllm/pull/78945",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "作者测试30/75 CPU pass；实际测试5381ef2，并非最终head。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定旧状态转移",
+        "url": "https://github.com/vllm-project/vllm/blob/1830a66ac3d2a656f6c5ffba8986c0a8e7f38977/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L30-L75",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "EXPIRED无出边，EXPIRE_PENDING未允许CANCEL_PENDING。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定旧 cancel",
+        "url": "https://github.com/vllm-project/vllm/blob/1830a66ac3d2a656f6c5ffba8986c0a8e7f38977/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L327-L410",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "旧过期终态分支、deferred早返回与follower处理。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选状态转移",
+        "url": "https://github.com/sssqqeer/vllm/blob/df9c1a87d23f6a1154ede347530c464b80a7bedf/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L30-L75",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "EXPIRED允许CANCELLED，EXPIRE_PENDING允许CANCEL_PENDING。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选cancel",
+        "url": "https://github.com/sssqqeer/vllm/blob/df9c1a87d23f6a1154ede347530c464b80a7bedf/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L327-L400",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "terminal/deferred/refresh分开，EXPIRED重复abandon-refresh返回true。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 reserve/complete",
+        "url": "https://github.com/sssqqeer/vllm/blob/df9c1a87d23f6a1154ede347530c464b80a7bedf/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L128-L269",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "expired可移除并重试、cancelled直接返回；完成deferred走终态。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选release与tombstone",
+        "url": "https://github.com/sssqqeer/vllm/blob/df9c1a87d23f6a1154ede347530c464b80a7bedf/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L439-L549",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "清空follower.writer_id、释放buffer、TTL/容量淘汰。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "作者tested固定cancel",
+        "url": "https://github.com/sssqqeer/vllm/blob/5381ef2516ab838b275eeb1cea8fae8d87488d25/vllm/distributed/ec_transfer/ec_connector/mooncake/reservation.py#L327-L400",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "与现在head仅差新增EXPIRED重复refresh两行；不把作者测试当最终head。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选回归测试",
+        "url": "https://github.com/sssqqeer/vllm/blob/df9c1a87d23f6a1154ede347530c464b80a7bedf/tests/v1/ec_connector/unit/test_mooncake_fail_fast.py#L469-L680",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "writer/follower、pending、late refresh与pool-full案例。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "EXPIRED可在reserve时移除旧记录并再分配，而CANCELLED保留墓碑时不再给写许可；终态取消必须覆盖此前可重试过期。",
+        "sourceIndices": [
+          0,
+          2,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "有active writer的终态取消先将EXPIRE_PENDING升级为CANCEL_PENDING并保留allocation，writer完成或明确abandon才释放。",
+        "sourceIndices": [
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "墓碑是TTL/容量有界，作者CPU在较早tested提交；head新增重复refresh处理。跨shard运输、真实encoder数据、GPU/NPU未核实。",
+        "sourceIndices": [
+          0,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "EXPIRED和CANCELLED为什么不能合成一个状态？",
+      "为什么cancel返回true不能说明writer已释放槽位？",
+      "tombstone到期或容量淘汰后如何验证重试协议不会误恢复？"
+    ],
+    "related": [
+      {
+        "title": "EPD多模态交付契约",
+        "path": "/radar/vllm-epd-multimodal-handoff-cost/"
+      },
+      {
+        "title": "Ascend Encoder缓存异步准入",
+        "path": "/radar/vllm-ascend-encoder-cache-async-admission/"
+      },
+      {
+        "title": "Mooncake Store超时排空",
+        "path": "/radar/mooncake-classic-tcp-store-timeout-buffer-drain/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "vLLM EC Mooncake开放PR #78945 base1830a66ac3d2a656f6c5ffba8986c0a8e7f38977 / head df9c1a87d23f6a1154ede347530c464b80a7bedf；作者tested5381ef2516ab838b275eeb1cea8fae8d87488d25、基线799dad8118。本站三版实际 ConsumerReservationManager AST+stub内存/时钟，不运行真实Mooncake传输、模型或GPU。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：过期允许重试，终态取消必须阻止旧请求再次写",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "text": "在Encoder Cache（EC）跨阶段传输中，producer可对多shard逐一预留目标槽。一个shard资源不足时，之前成功的预留可能通过refresh回滚成EXPIRED；这个状态有意允许同transfer_id再次尝试。若随后用户请求已经终止，terminal cancel必须把它变成CANCELLED，否则producer的迟到重试可能又创建可写槽。这里不是普通decoder KV head或Store批读，而是EC传输预留生命周期。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "新候选允许EXPIRED→CANCELLED与EXPIRE_PENDING→CANCEL_PENDING，让终止意图优先于可重试过期，同时不提前交回仍被writer持有的内存。CANCELLED墓碑存在期间，相同ID再reserve返回不可写；其TTL和容量依然有界。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：一份预留同时承载两种责任",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                5
+              ],
+              "text": "Consumer端状态记录transfer_id、reservation_id、mm_hash、形状/类型与allocation等。WRITING正被远端writer使用；READY可交付；EXPIRE_PENDING与CANCEL_PENDING都表示目标可能还在写，不能直接释放，但最终状态不同。EXPIRED是可重新预留；CANCELLED用于阻止终止请求的同ID重试（尚未淘汰墓碑）。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6
+              ],
+              "text": "相同mm_hash的follower可借同一in-flight writer的分配，但follower不拥有真实写操作；解绑follower不能释放writer的独占槽。某个transfer_id的终态不等于所有共享者一起失败。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：终态取消覆盖过期意图，资源退场留给真实writer",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "可重试的过期与不可重试的终态取消，不是同一种退场",
+              "caption": "原创两泳道，事件顺序及状态边界；不是实际传输时序。tombstone有TTL与容量上限。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Writer 已获槽",
+                  "detail": "TP某shard预留成功",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "另一shard拒绝",
+                  "detail": "refresh回收，EXPIRED可重试",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "用户终态cancel",
+                  "detail": "旧EXPIRED兜底失败或抛错",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "同transfer重试",
+                  "detail": "可能创建新槽，写已取消请求",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "EXPIRE_PENDING",
+                  "detail": "writer仍持有分配",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "终态cancel 升级",
+                  "detail": "变CANCEL_PENDING，不提前free",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "完成/确认abandon",
+                  "detail": "终态CANCELLED，释放一次",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "后续同ID reserve",
+                  "detail": "tombstone存在时拒绝写",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "部分回滚"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "终态信号"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "旧可复活"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "保留ownership"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "writer退场"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "保留墓碑"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · TTL/refresh后仍可错误重试",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 状态升级与资源退场分离",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "旧cancel在EXPIRED分支通常不属于active而返回false；残留writer_id的follower可能走不允许的EXPIRED→CANCELLED并抛异常。EXPIRE_PENDING对非abandon取消可能直接返回true但没有更改终态，随后complete仍得到EXPIRED。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                6
+              ],
+              "text": "候选新增状态转移；terminal cancel在非abandon情况下只对非follower的writer-owned态defer到CANCEL_PENDING；其他允许路径直接terminate。_terminate包含状态转换、_release与墓碑期限设置。新_release清空已解绑follower的writer_id，防止残留关系将已经过期的记录再当follower。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                7
+              ],
+              "text": "若writer仍在CANCEL_PENDING，收到明确abandon的refresh可在释放后保留CANCELLED，不再因refresh重新降回EXPIRED；普通WRITING/EXPIRE_PENDING refresh退场仍是EXPIRED。当前head还增加EXPIRED重复abandon-refresh直接返回true的幂等分支，作者旧tested提交没有这两行。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者测试与当前head必须分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者reported：测试commit5381ef2、基线799dad8118；与本站固定当前head不完全相同。",
+              "columns": [
+                "项目",
+                "作者结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "新增11参数化用例/7函数",
+                    "原基线8项失败；tested30 passed",
+                    "follower/TTL/活跃writer/late refresh与TP2部分rollback"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "更广EC CPU套件",
+                    "75 passed",
+                    "fail_fast、metrics、reset_local_cache；不是GPU目标准入"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "当前head新增差异",
+                    "EXPIRED时重复abandon-refresh返回true",
+                    "本站逐文件diff确认仅两行；作者表中的EXPIRED refresh false属于旧tested"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者没有提供在用户硬件的真实EC传输性能或长尾时延；这类修复属于终态与所有权，不能通过平均吞吐或HTTP码证明。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：不提前free，但终态墓碑也不是永久拒绝名单",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6
+              ],
+              "text": "CANCEL_PENDING保留allocation直到complete或明确abandon；这样不会以控制面cancel成功为“物理内存已安全”。如果writer迟迟不释放，需要验证等待时间、退出路径及后台传输，而不是用缩短TTL代替物理退场。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6
+              ],
+              "text": "墓碑设定lease_ttl并受tombstone_limit约束，过期或者容量超限后会移除记录。当前candidate不是全局永久重复请求保护；当producer迟到重试超过这个窗口时，仍需独立证明外部协议停止重试或更强身份隔离。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：把启动、可重试回滚与请求真正终态分开记账",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                6
+              ],
+              "text": "对齐EC transfer_id/reservation_id、mm_hash、shard和attempt。保留producer每轮reserve结果、partial rollback类型、cancel参数、consumer状态、slot归属和writer完成/abandon回执；不要只写“push failed”或cancel success。确认不同transfer的同mm_hash共享者、同batch的其他活跃任务在失败后仍正确。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                8
+              ],
+              "text": "对照同ID重试、旧reservation_id、合法新请求和过期/容量淘汰；绑定真实交付终态、encoder数据完整和资源计数。线上不通过异常请求试探；先在授权隔离环境记录状态和复验。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：三版真实状态管理器与内存stub",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际类AST执行，stub RLock内存分配/释放及fake monotonic。旧/作者tested/当前head各跑同9场景。",
+              "columns": [
+                "对照",
+                "旧 / tested / head",
+                "关键观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "refresh→终态；follower解绑；EXPIRE_PENDING→取消后complete/refresh；READY TTL过期；迟到refresh保留另一个live",
+                    "6失败 / 6通过 / 6通过",
+                    "墓碑存在时reserve不再可写，writer仍持有直到退场"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "pending writer明确abandon释放",
+                    "通过 / 通过 / 通过",
+                    "非回归负控；正确资源计数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "EXPIRED重复refresh + stale reservation_id",
+                    "失败 / 失败 / 通过",
+                    "current head两行新增幂等；新任期拒绝旧id"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "墓碑TTL过期",
+                    "通过 / 通过 / 通过",
+                    "超期限后可重新reserve，非永久保护"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "墓碑capacity=1，新增另一个取消ID",
+                    "当前head旧墓碑被淘汰后可新reserve",
+                    "独立负控，容量限制按源码保留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6,
+                8
+              ],
+              "text": "CPU仅使用实际状态管理器、stub memory与单线程RLock；检查已分配/释放对象计数和wait_for_writers(timeout=0)。不复现真实EC控制server、TP2 fanout网络、encoder tensor或GPU/NPU，不能把另一个live transfer逻辑成功视为真实batch性能。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：延迟回执、重试、同batch存活和资源计数",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议隔离受控复验矩阵。",
+              "columns": [
+                "场景",
+                "需要的证据",
+                "错误判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "部分shard预留失败→refresh→用户cancel",
+                    "同transfer墓碑、重试不可写；其他shard状态一致",
+                    "仅看某shard rollback完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "活跃writer过期→terminal cancel",
+                    "CANCEL_PENDING仍持有allocation，complete/明确abandon才释放",
+                    "cancel true就free"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "follower解绑/迟到refresh",
+                    "writer_id清空、其他活跃transfer正常结束、无额外失败事件",
+                    "关闭整个batch"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "TTL/墓碑容量/旧reservation id",
+                    "停止迟到重试可证明，old ID不能伤害新的任期",
+                    "把tombstone永久化假设"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实EC链路",
+                    "encoder语义、完整交付、P95/队列、资源复归与版本对照",
+                    "拿CPU状态机替代真实传输"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：合并、真实跨shard传输及长尾恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                6,
+                7
+              ],
+              "text": "当前PR开放未合并，作者较早提交的CPU测试与head的新增幂等分支已区分。需继续跟踪正式release，独立复验真实encoder数据、跨shard失败及超过墓碑窗口的协议行为。没有生产证据前不得用本报告直接修改生产。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
