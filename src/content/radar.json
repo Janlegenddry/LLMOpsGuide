@@ -168148,5 +168148,811 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-router-kv-snapshot-gap-repair-cursor-contract",
+    "kind": "analysis",
+    "title": "SGLang KV 感知路由：事件漏了5批，为什么缓存树还有20个已删除块？",
+    "summary": "12/30开放#63097叠加#62538（engine #54706已合入main）：初次种树、replay补洞与权威snapshot替换；作者真实ZMQ+fake worker集合比对及固定Rust源码，区分publisher/cursor、30s限频与失败后旧树。未实测H20/NPU/生产。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "服务调度",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang router #63097 · gap后重新获取 engine snapshot",
+        "url": "https://github.com/sgl-project/sglang/pull/63097",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "开放且叠加#62538，作者CPU模拟worker与真实ZMQ publisher；无模型/生产。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang router #62538 · Engine-first bootstrap",
+        "url": "https://github.com/sgl-project/sglang/pull/62538",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "开放，首次连接/重启种树；作者CPU真实ZMQ fake worker。"
+        },
+        "publishedAt": "2026-12-28"
+      },
+      {
+        "title": "SGLang engine #54706 · snapshot生产端",
+        "url": "https://github.com/sgl-project/sglang/pull/54706",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "创建12/2，12/23已合入main abf7e829；默认关闭、开销、限制与作者测量，不等于router已合入。"
+        },
+        "publishedAt": "2026-12-02"
+      },
+      {
+        "title": "固定 subscriber.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/subscriber.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "实际 next_gap_snapshot、replay timeout、gap计算及每rank循环。"
+        }
+      },
+      {
+        "title": "固定 engine_snapshot.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/engine_snapshot.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "Coverage includes的publisher/cursor匹配、30s状态接收、分块合并。"
+        }
+      },
+      {
+        "title": "固定 index/graft.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/index/graft.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "apply_engine_snapshot clear_worker(rank)、cursor、状态恢复及None分支。"
+        }
+      },
+      {
+        "title": "固定 index/tests.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/index/tests.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "作者engine_snapshot_repairs_a_gap_without_replay回归。"
+        }
+      },
+      {
+        "title": "固定 index.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/index.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "注册、pump、bootstrap状态与worker event。"
+        }
+      },
+      {
+        "title": "固定 discovery.rs",
+        "url": "https://github.com/mileschintw/sglang/blob/b63fcb56f130514660f2b963b9f4f9fcb8087b6d/sgl-router/src/state/kv_events/discovery.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "发现snapshot endpoint、按DP rank计算。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Engine快照生产端已合入main但router bootstrap和gap repair仍开放；成功快照清旧rank并应用cursor，而非merge旧树。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "依赖可见后续序列检测gap，失败仍保旧树，不能把router ready或event计数当实际缓存一致。",
+        "sourceIndices": [
+          0,
+          1,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未验证真实模型、多DP、多节点、尾部漏事件router检测及生产路由收益。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "同一个rank漏掉最后一个Remove后，如何知道Router报出的命中不是真实命中？",
+      "为什么snapshot要替换而不是追加旧树，publisher ID和cursor如何配对？",
+      "只有stream尾部漏批、后续没有事件时，这条router修复是否能发现？"
+    ],
+    "related": [
+      {
+        "title": "KV事件副本身份与Router准确性",
+        "path": "/radar/sglang-kv-event-copy-identity-router-accuracy/"
+      },
+      {
+        "title": "Agent分支KV引用与阶段切换",
+        "path": "/radar/evolving-infra-agent-branch-kv-refcount-phase-contract/"
+      },
+      {
+        "title": "KV恢复 copy 与DMA",
+        "path": "/radar/perry-kv-restore-copy-count-dma-scatter/"
+      },
+      {
+        "title": "推理排障路线",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "12/30 SGLang router #63097开放，叠加12/28 #62538开放；其engine producer #54706于12/23合入main而非正式版本保证。固定候选 b63fcb56 及作者CPU ZMQ+fake worker证据，独立集合与时序教学，不运行真实模型或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：Cache-aware router 的缓存索引是可丢失的视图，而不是权威真实状态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Router订阅KV Store/Remove事件维护前缀树。漏掉一个最后的Remove，可能让Router持续相信某个worker有已不存在的块；漏Store则造成假缺失。只统计lost count或重放部分批次不能证明视图已收敛。作者新候选以engine的完整快照替换该rank，再按publisher/cursor接续实时事件。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "工程状态要拆成三层：生产端#54706已合入主干但默认关；初次router bootstrap #62538仍开放；gap repair #63097叠加前者仍开放。不能把engine snapshot存在、Base CI通过或router /readyz直接说成生产已具备自恢复缓存索引。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么重启与漏事件，两种情况都只靠后续delta不够",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "冷router重启时engine已有大量KV，router却从当前实时事件起步，历史Store无法凭未来事件自动恢复。peer bootstrap可以从另一个router取视图，但其视图也可能缺块。#62538从engine authority取得初始状态；在peer bootstrap开启时engine优先，失败后才尝试peer，关闭时router ready可以先于snapshot。",
+              "sourceIndices": [
+                1,
+                2,
+                5,
+                7
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "运行中已跟上流的router可能因SUB落后漏消息。ZMQ replay可在有endpoint且buffer仍持有范围时补齐缺失；若关闭（默认）或仅部分可取，router虽继续跟随新事件却已有历史洞。#63097就是为该残余缺口，而非每次事件都全量取快照。",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：按rank识别残余gap、限频获取snapshot、替换并续接",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从 delta 丢失到重新同步：路由树不是实际 KV 的唯一账",
+              "caption": "双泳道原创：gap引发误索引，快照成功替换rank而非简单追加。未实现尾部丢失的router检测，不对GPU实际传输作性能断言。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Engine真实状态",
+                  "detail": "rank持有 KV blocks",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "b",
+                  "label": "ZMQ事件漏批",
+                  "detail": "Store / Remove 部分丢失",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "Replay不完整",
+                  "detail": "Router仍有旧块 / 缺少新块",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "旧树继续路由",
+                  "detail": "假命中可能选错worker",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "Engine快照",
+                  "detail": "全部Store状态加cursor和publisher",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "f",
+                  "label": "按rank请求",
+                  "detail": "gap恢复，限频30s",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "替换该rank",
+                  "detail": "clear old / apply snapshot",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "后续live事件",
+                  "detail": "同publisher≤cursor丢弃",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "事件流"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "缺seq"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "仍持有旧树"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "权威状态"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "完整响应"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "cursor衔接"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "增量流有缺口 · 旧路由视图",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "快照恢复 · 按rank替换与续接",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "固定subscriber.rs：sequence()发现seq>last+1时尝试replay；REPLAY_TIMEOUT=2s。fill_gap保留已取回批次，即使后续出错；当推进的seq差大于返回event数时，标记open_gap。snapshot endpoint不存在则无新行为。timer在每rank snapshot请求结束后至少30s；间隔内新gap记住，即使没有后续事件也会等timer触发。",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "固定engine_snapshot.rs：snapshot请求30s timeout，只接受期望格式、OK状态及连续chunk index；收集完所有chunk得到cursor/publisher。Coverage.includes仅在相同publisher且live seq≤cursor时跳过；新publisher复用相同seq不是已覆盖。若snapshot失败（FAILED/BUSY/timeout），返回None。",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "固定graft.rs apply_engine_snapshot：成功清该rank的旧树、旧cursor和held，再应用完整快照（cursor<0表示尚无发布），标为Recovered；不是把新Store与旧树简单求并集。已bootstrap完成时，None不会清树，仍沿live stream。初次未完成时与peer bootstrap的fallback交互另行处理。",
+              "sourceIndices": [
+                4,
+                5,
+                7
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "等待快照时各rank独立；只有当前rank新事件被该subscriber阻在后面，旧tree仍用于路由。这位作者显式保留的取舍，不是强一致路由。现版未提供stream尾部漏事件而没有后续seq暴露gap的router检测；engine端可cursor请求，不等于已实施此检查。",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：初始缺块与运行中假命中是两种指标",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "#62538 作者CPU真实ZMQ + fake HTTP worker；集合比对",
+              "columns": [
+                "配置",
+                "Router块 / engine持有",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "原main，engine endpoint on",
+                    "402 / 1810",
+                    "router尚不读取endpoint"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "候选快照OK，三轮",
+                    "1786/1786；1778/1778；1758/1758",
+                    "作者明确集合相同，非只比count"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "FAILED / 未设 / 超时",
+                    "390/1780；402/1795；408/1813",
+                    "继续live，旧行为；无模型"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "#63097 作者CPU真实ZMQ+fake worker，故意漏5批（4 removal、1 store）",
+              "columns": [
+                "配置",
+                "Router / worker 数",
+                "已删除仍在Router"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#62538 replay off",
+                    "762 / 744",
+                    "20"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "#62538 replay buffer2",
+                    "780 / 762",
+                    "20"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "#63097 replay off 三轮",
+                    "741/741、745/745、686/686",
+                    "0；作者比较集合完全相等"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "候选 replay buffer2",
+                    "747/747",
+                    "0"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "候选 replay buffer10000",
+                    "723/723",
+                    "0，完全replay，无snapshot"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "候选 snapshot FAILED",
+                    "762/744",
+                    "20，旧状态仍在"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "另一轮作者报告第一次修复后又漏5批，暂时20个假块，32秒后再次检查集合相同，与30秒限频语义一致；并不是“所有故障32秒必恢复”。作者#62538 1954 Rust tests通过、#63097 1955通过，排除chat_render_parity_matrix；本站没有运行整个Rust测试。未测真实模型、ZMQ自己掉消息、BUSY/timeout gap、多DP。",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "basis": "author"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：快照成本、故障期间旧视图、分布式恢复负载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "发动机producer #54706是已合主干、默认关的可选能力，一份发布state有CPU内存开销。作者公开早期/不同build和H100测量：endpoint开但无请求，ITL p99为1.075×，峰RSS较高100–120MiB；另一H100实验未见差异。不能用该值作为用户H20开关成本。默认min interval1s、max_blocks1M超限后丢state并FAILED至engine重启，64等待、4个并发回复；这些是不同层级限制，router gap限频30s。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "author"
+            },
+            {
+              "type": "paragraph",
+              "text": "因此不能把snapshot当无成本的全量心跳。故障恢复时大量router同时向engine各rank索要状态，可能带来额外负担；需要观测snapshot shadow blocks、等待数、导出时延、状态码、router gap和恢复窗口。其有效性仍要看真实cache hit与TTFT，而非只有索引命中计数。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：将路由命中、实际复用和快照新旧三份账分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "核对目标引擎与router实际commit/镜像，是否设置snapshot_endpoint、replay buffer、publisher标识、KV role订阅范围。结合授权只读流量与指标，区分router声称命中与engine实际缓存前缀长度、未缓存token、TTFT、fallback；如果只有索引计数，不能判断收益。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                7,
+                8
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "隔离实验可用有限事件流构造完整/部分/无replay、末尾漏事件无后续、同seq不同publisher、FAILED/BUSY/timeout、重复gap限频，分别核验集合、cursor、一致性恢复窗口、成本和请求完成；避免在生产制造丢包、flush或重启。",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "若业务发生假命中，需要保留实际worker和请求证据；依既有流程判断是否暂时降低有问题rank的路由信任，而非凭router计数直接修改全局路由。候选默认等待时仍路由旧树，未提供自动安全隔离承诺。",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立教学：集合相等不是数量相同，cursor必须绑定publisher",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站独立事件集合模型（非原Rust、无ZMQ/Tensor）",
+              "columns": [
+                "反例",
+                "教学预期",
+                "对应源逻辑"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "漏Remove X / Store Y，旧树数量仍相同",
+                    "两集合不同，假命中X和假缺失Y同时存在",
+                    "只看count失效"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "replay全部补齐",
+                    "router集合一致，不用snapshot",
+                    "sequence / fill_gap"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "replay不完整 + snapshot OK",
+                    "替换该rank为权威集合；后续同publisher旧seq丢弃",
+                    "clear_worker+cursor"
+                  ],
+                  "sourceIndices": [
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "新publisher的同seq",
+                    "不视作snapshot已覆盖",
+                    "必须匹配publisher"
+                  ],
+                  "sourceIndices": [
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "snapshot FAILED/timeout",
+                    "旧视图导流风险仍存在；不能标收敛",
+                    "None不clear"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "尾部漏事件无后续seq",
+                    "本router路径不能检测；仍缺证据",
+                    "PR明确TBD"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "交互为独立合成事件/集合的逐步对照，时间不代表实测。实际更新门槛与集合证据参照固定源码和原作者试验，而不是将教学模型当原Rust执行。",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：快照完整、代际正确、路由一致及业务指标四层",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离环境建议矩阵（未实际线上执行）",
+              "columns": [
+                "门",
+                "可核对证据",
+                "失败分支"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "完整状态",
+                    "快照status OK、chunk完整、来自同rank的publisher/cursor",
+                    "收到部分chunk或状态失败，不宣称恢复"
+                  ],
+                  "sourceIndices": [
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "恢复与顺序",
+                    "比对集合而不只count；不重复已覆盖live；不同publisher独立",
+                    "同count但不同block；尾漏、状态代际变化"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "成本与隔离",
+                    "重复gap限频，导出耗时、等待、RSS、旧树暴露时间",
+                    "多router同时重启或snapshot不可用"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "实际服务",
+                    "匹配负载的真实prefix reuse、SLO、输出完整、路由及回退",
+                    "仅router命中或ready不充分"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实生产 KV 路由的强度与适配",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "尚不证明engine merged#54706在具体正式版本或用户现网启用；router两个PR尚开放，作者未跑真实模型、多DP、跨节点或真正ZMQ丢包，gap BUSY/timeout与末尾漏批检测仍未覆盖。每个组件实际配置、用户H20/910以及跨rank效果、服务tail和收益均待独立验证。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
