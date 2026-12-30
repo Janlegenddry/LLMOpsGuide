@@ -940,6 +940,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#62959仍Open，作者CPU和模拟engine数据与本站固定AST 8种合成CPU线程条件均非真实RDMA/生产实测；join请求3s在本站封装缩短为0.08s，不是实际延迟。'
   },
 
+  {
+    id:'weight-update-integrity',short:'权重同步完整性',symptom:'权重同步返回成功，模型却输出异常或训练—推理概率对不上',
+    question:'是参数覆盖、rank/worker身份、基线代际、固定序列概率，还是实际上使用了不同上下文？',
+    first:'只在独立测试环境固定对应引擎、checkpoint、量化、拓扑与更新后端。先确认所有目标rank、每个worker实例和预期参数清单；同步成功或相同版本号不等于写入完整。线上环境只读核对已有证据，不执行清零或故障注入。',
+    evidence:[
+      {name:'初次安装与覆盖',look:'逐endpoint核对DP/PP/PCP/TP、worker identity、预期参数manifest和前后digest；初次清零后漏写全零张量仍可相同，必须独立补充覆盖证明。'},
+      {name:'增量状态与恢复',look:'核对当前seed、旧actor与接收version、传输是否部分开始、远端是否真正结束；候选不确定时保留暂停并按受控full seed重新验收。vime固定tag的sparse路径要求推理PP=1/PCP=1。'},
+      {name:'固定序列与业务输出',look:'固定prompt/decode token IDs、逐token logprob及截断/clamp状态，分别核对完整trace、自然生成业务输出、同版本SLO和服务恢复。相同短文本或HTTP200不证明一致。'},
+    ],
+    branches:[
+      {condition:'digest相同但写入覆盖、worker身份、接收代际或远端终态缺失',next:'标记未验证；不要继续假定基线可用。保留证据并依既有流程使用受控测试资源复核完整seed、实际worker和失败恢复。'},
+      {condition:'独立安装覆盖、参数值、版本与固定trace均通过',next:'继续验证目标硬件、量化、流量、完整自然生成终态、灰度及回退。RL rollout固定trace通过不等于生产API业务成功。'},
+    ],
+    links:[
+      {stage:'原理',title:'vime 初次 Weight Checker 与增量恢复',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-mechanism',task:'区分初次hash检查、全零遗漏、rank覆盖与后续delta seed的证据。'},
+      {stage:'公开案例',title:'稀疏payload、rollout和完整训练步的不同收益',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-evidence',task:'复算56.87→0.38GiB与31.63→12.58s，勿把局部同步开销当端到端服务收益。'},
+      {stage:'动手验证',title:'vime 8场景交互与30条CPU局部验证',href:'/radar/vime-v040-weight-sync-checker-trace-replay-contract/#report-experiments',task:'对照全零与非零漏写、同version的新worker、PP2及短trace，核对建议的独立验收门。'},
+      {stage:'补充反例',title:'CUDA/NIXL：管理返回不等于资源结束',href:'/radar/async-resource-retirement-cuda-vmm-nixl-contract/#report-mechanism',task:'若异步更新报错，区分本地执行、传输终态及待隔离旧资源，不直接重用。'},
+    ],
+    quiz:{context:'教学：首次同步后同一endpoint所有rank均有digest，零张量X未写入，因为reset后本来全零，前后hash一致；另一个worker身份发生变化，仍报告同一version。',question:'此刻能否继续按旧基线进行增量同步？',choices:[
+      {label:'能，所有hash一样、version也一样。',feedback:'最终值相同不证明覆盖；同version不能代替worker实例身份。'},
+      {label:'不能确认；补齐独立写入覆盖和worker身份，取得完整基线再验收。',feedback:'正确。字节、覆盖及代际是三份相互补充的证据；真实服务须另外验收。'},
+      {label:'直接比较一条生成文本，相同即可。',feedback:'短文本相同不排除参数遗漏、概率差异或不同版本混用。'},
+    ],correct:1},
+    boundary:'vime v0.4.0固定tag及公开RL实验、本站30条CPU局部复验均不证明用户实际H20/910、TP8/PP2、量化或生产服务可直接采用该路径；不在真实服务上清零权重或触发故障。'
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

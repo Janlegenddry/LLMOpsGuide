@@ -11,7 +11,7 @@ export type FieldCategory = typeof fieldCategories[number]['id'];
 const groups: Record<Exclude<FieldCategory,'all'>,string[]> = {
   request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity','certified-admission','literal-think-tool-boundary'],
   cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback','tiered-kv-shard-read','pd-host-receive-drain','multi-prompt-pd-child-identity','pd-role-switch-drain'],
-  release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout'],
+  release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout','weight-update-integrity'],
   performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration'],
 };
 // Explicit local labels: do not expand a term to unrelated routes.
@@ -39,6 +39,7 @@ const aliases: Record<string,string[]> = {
   'capacity-isolation-gate':['长上下文','容量准出','租户隔离'],
   'multimodal-release-gate':['多模态','图像视频','首请求'],
   'request-migration-contract':['请求迁移','无损升级','checkpoint'],
+  'weight-update-integrity':['权重同步完整性','Weight Checker','全零张量','稀疏增量','固定trace','权重更新校验'],
   'weight-token-attribution':['权重热更新','token归属','weight_versions','overlap'],
   'pd-revision-rollout':['P/D滚动升级','revision配对','多版本发布','CurveBender'],
   'rsi-gate':['独立准出','推理RSI'],

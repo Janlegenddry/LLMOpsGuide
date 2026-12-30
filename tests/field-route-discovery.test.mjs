@@ -23,6 +23,9 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('字面think tool','request'),['literal-think-tool-boundary']);
  assert.deepEqual(ids('多prompt 串请求','cache'),['multi-prompt-pd-child-identity']);
  assert.deepEqual(ids('P/D角色切换 MR注销','cache'),['pd-role-switch-drain']);
+ assert.deepEqual(ids('Weight Checker','release'),['weight-update-integrity']);
+ assert.deepEqual(ids('全零张量','release'),['weight-update-integrity']);
+ assert.deepEqual(ids('全零张量','cache'),[]);
  assert.deepEqual(ids('warmup','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
