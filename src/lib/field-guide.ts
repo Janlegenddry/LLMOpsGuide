@@ -76,6 +76,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'Mooncake DCP 条带归属调查',href:'/radar/vllm-ascend-mooncake-dcp-rank-identity/#report-evidence',task:'分别核对逻辑身份和物理坐标；开放 PR 不表示正式版本已修复。'},
       {stage:'动手验证',title:'KV 身份与 Canary 实验',href:'/labs/kv-identity/',task:'对照 TP4/TP8 等长错头、安全 miss 和 Canary 覆盖，亲自验证命中不等于正确。'},
       {stage:'补充反例',title:'SGLang Decode Radix 的复用与释放',href:'/radar/sglang-decode-radix-ownership/#report-experiments',task:'用有意保留零命中的最小样例核对回收责任，不仅比较最终输出。'},
+      {stage:'源码复验',title:'DeepSeek-V4.1 SWA：重算后被共享页覆盖',href:'/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments',task:'看900→800时页对齐边界、late-layer写入身份和候选自己的尾窗；CPU合成oracle不等于实际输出验证。'},
     ],
     quiz:{context:'教学状态：缓存读回成功，两个版本的缓存块数与总字节一致；但 writer 与 reader 的 DCP 逻辑 rank 排列不同，未核对目标条带映射。',question:'对这个复用组合应怎样判断？',choices:[
       {label:'证据不足，先核验分片身份，做匹配负控。',feedback:'正确。物量与传输完成不足以证实逻辑归属；映射未确认，不应直接复用。'},
@@ -164,6 +165,12 @@ export const fieldPaths: FieldPath[] = [
         "title": "Pod Ready 不等于扩容生效",
         "href": "/radar/llmd-prefix-affinity-ready-to-goodput/#report-evidence",
         "task": "区分新实例持有计算能力与实际获得有效流量、满足SLO，避免把冷端未收到流量认成GPU慢。"
+      },
+      {
+        "stage":"源码复验",
+        "title":"昇腾Triton：相同tile遇到新的row-block数",
+        "href":"/radar/ascend-triton-request-shape-specialization-first-use-stall/#report-mechanism",
+        "task":"1024→1025→1040，逐条区分新编译、磁盘加载、进程内命中；作者单算子耗时不能替代真实服务TTFT。"
       }
     ],
     "quiz": {
@@ -600,6 +607,8 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'vLLM NIXL Push：PP层覆盖与对端缓存生命周期',href:'/radar/vllm-nixl-push-pp-layer-coverage-contract/#report-evidence',task:'读固定正式版本和开放候选范围，明确作者实验与本地CPU反例，拒绝未证实生产支持。'},
       {stage:'动手验证',title:'合成集合：唯一层归属、世代与能力、原子提交',href:'/radar/vllm-nixl-push-pp-layer-coverage-contract/#report-experiments',task:'使用纯教学集合验证全覆盖、缺失、重复、过期身份及失败重试；不要访问任何真实服务。'},
       {stage:'补充反例',title:'SGLang P/D与PP释放共识',href:'/radar/sglang-pd-pp-prefill-transfer-release-consensus/#report-mechanism',task:'对照数据完成与各阶段释放责任，识别只见局部完成为何无法证明整体可用。'},
+      {stage:'源码复验',title:'NIXL：请求远端TP与真实peer声明',href:'/radar/vllm-nixl-requested-remote-tp-handshake-contract/#report-mechanism',task:'区分请求缺省1、对端未声明、合法异构与查询不存在rank；新握手保护不是旧peer清理。'},
+      {stage:'源码复验',title:'SGLang DSA：Index-K声明与实际搬运分离',href:'/radar/sglang-pd-dsa-index-k-layout-registration-contract/#report-mechanism',task:'切换tv2/tv1及P/D布局，确认缺字段未知；按真实地址与读回验证另一份relayout候选。'},
     ],
     quiz:{context:'纯教学：一份层集合合同需要A、B、C三个唯一逻辑对象；只核对到A、B，并持有一个之前世代的成功回执。',question:'此时能否确认本次交接完整？',choices:[
       {label:'可以，之前已成功且收到新回执。',feedback:'旧世代回执和部分对象不能证明此次全部层身份、能力及完整性。'},
