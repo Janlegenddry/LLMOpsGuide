@@ -176734,5 +176734,719 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-nixl-requested-remote-tp-handshake-contract",
+    "kind": "analysis",
+    "title": "vLLM NIXL PD 分离｜Router 遗漏 tp_size，为什么 Decode 可能读错 KV Head？",
+    "summary": "开放#78944：新握手比较请求远端TP与peer实际transfer TP，阻止错误rank注册；旧peer缺字段不拒绝。本站实际握手AST stub 168组与60组rank映射；不包括真实RDMA或全部PP错误恢复。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "故障分析",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #78944",
+        "url": "https://github.com/vllm-project/vllm/pull/78944",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "CPU测试、dummy模型及模拟远端；只修新握手TP显式错配。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "问题 #78742",
+        "url": "https://github.com/vllm-project/vllm/issues/78742",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "多个TP/PP故障模式；不能认为本PR全部解决。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 TP缺省参数",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/metadata.py#L364-L382",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "请求tp_size缺省1，pp/dcp独立。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 rank映射",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/utils.py#L1010-L1062",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "按本机TP/DCP和请求远端TP/DCP选择目标rank。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 TP gate及agent登记",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L1222-L1275",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "校验engine、远端TP后走通知或真实数据agent。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 metadata定义",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/metadata.py#L90-L115",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "transfer_tp_size新增可选字段；None表示未声明。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 对端TP声明",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L1718-L1748",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "本地注册元数据将self.transfer_tp_size写入。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 已登记peer复用",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L1430-L1482",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "已有remote_agents跳过握手；不是纠正既存错误状态。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定原始 worker",
+        "url": "https://github.com/vllm-project/vllm/blob/17d1fbeb2cf4119e04ab42efcc29406341dee1e8/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L1101-L1270",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "原路径有其他兼容检查，新增TP字段校验不存在。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选旧Listener索引",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py#L422-L470",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "按请求(pp,tp)字典直接索引，范围/不存在键是独立待修问题。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选测试定义",
+        "url": "https://github.com/keith991001/vllm/blob/a300548400a41ebcc2c65c9aa427604792d87280/tests/v1/kv_connector/unit/test_nixl_connector.py#L5392-L5450",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "模拟TP、错误登记负例与更正后重试。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "请求中的远端tp_size≠实际P transfer TP时，目标rank选择错误；错误peer可能污染后续复用。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "新握手在注册数据/通知agent之前比较对端宣告与请求远端size；异构本地TP与远端TP不是自动错误。",
+        "sourceIndices": [
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "旧peer缺字段仍兼容，既存缓存、TP/PP越界和多stage部分失败回滚不是完整修复；未核实GPU/RDMA。",
+        "sourceIndices": [
+          0,
+          1,
+          5,
+          7,
+          9
+        ]
+      }
+    ],
+    "questions": [
+      "为什么应转发P的tp_size，而不是D的TP大小？",
+      "为什么engine ID正确也可能读错KV head？",
+      "旧peer无字段、部分stage登记异常与更正重试分别如何确认？"
+    ],
+    "related": [
+      {
+        "title": "NIXL Push PP层覆盖",
+        "path": "/radar/vllm-nixl-push-pp-layer-coverage-contract/"
+      },
+      {
+        "title": "NIXL接收布局",
+        "path": "/radar/vllm-nixl-receive-layout/"
+      },
+      {
+        "title": "DSA Index-K握手与数据面",
+        "path": "/radar/sglang-pd-dsa-index-k-layout-registration-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放#78944 base17d1fbeb2cf4119e04ab42efcc29406341dee1e8/heada300548400a41ebcc2c65c9aa427604792d87280；作者回归main ef0edb0bc5baa8dc5a52d9c78961d99864f63b91另有CPU扩展。本站实际AST握手/拓扑函数+stub，不运行NIXL、ZMQ网络、msgspec真实序列化或GPU。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：真实远端拓扑不能只相信Router请求参数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "NIXL pull 的D使用外部请求里远端tp_size来选P侧rank。如果P是TP2、D也是TP2，Router遗漏此字段或错误传1，D两rank都可能向P0索取metadata。在GQA非复制KV头情形，D1预期的head属于P1，却错误使用P0的状态。控制面能收到合法回复，但不能因此证明KV身份正确。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "开放候选增加对端transfer_tp_size，D的请求远端size与P宣告不相等时在agent登记前拒绝。它不要求D的本地TP=P的TP，也不覆盖整条issue的全部PP或恢复问题。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：KV头归属与握手目标rank不是请求字段本身",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "在DCP1简单案例，D2/P2映射是D0→P0、D1→P1；若请求宣称P1，二者都选P0。异构TP可以是合法模型结构，此时实际P4/D2，D0会查P0/P1，D1查P2/P3；不能为修这一问题而直接禁止异构。真实GQA head分片还取决于复制策略、模型等。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "handshake_target_ranks还把DCP共享模数与TP比例纳入。本文用DCP1分离变量，避免把教学rank映射直接外推到DCP、MLA复制和各种PP组合。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：把请求远端TP与对端宣告核对，再建agent",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Router 丢 TP 元数据，可把 D rank1 引向 P rank0",
+              "caption": "原创两泳道，DCP1、非复制GQA示例。箭头为源码依赖，不是实际RDMA或时延测量。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "P 实际TP2",
+                  "detail": "rank0/1分别持有不同KV头",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "Router遗漏tp_size",
+                  "detail": "默认请求远端TP1",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "c",
+                  "label": "D rank0/1选P0",
+                  "detail": "选错远端rank;元数据无真实TP",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "d",
+                  "label": "旧peer登记",
+                  "detail": "可能以错误拓扑写入缓存",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "P宣告transfer_tp_size",
+                  "detail": "登记时加入实际transfer TP",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "D核对请求远端TP",
+                  "detail": "2≠1；不是对比D自己的TP",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "拒绝新agent登记",
+                  "detail": "数据/通知两个路径均先校验",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "更正后重试",
+                  "detail": "真实TP2时选P0/P1；完整输出另验",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "请求参数"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "rank映射"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "无TP比对"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "回包声明"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "显式不一致"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "更正请求"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 合法metadata不代表请求拓扑正确",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 请求远端TP必须等于对端宣告",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "请求构造读取kv_transfer_params.get(tp_size,1)。真实worker首先依据请求数算远端rank，逐个取meta并执行已有compatibility、parallel config与engine ID检查。如果meta中的transfer_tp_size不是None，且不等于请求里的 remote_tp_size，新guard直接抛错；随后才可能走data add_remote_agent或notif-only登记。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                7,
+                9
+              ],
+              "text": "这个检查发生在每个rank回包之后，不是发送query之前的边界验证。已缓存peer时握手可跳过；已登记一部分stage后出现另一错误，仍是独立回滚问题。缺字段声明None时沿旧逻辑兼容，不代表拓扑已确认。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者回归+CPU dummy端到端，网络仍模拟",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者测试源：main ef0edb0 与PR head a3005484，vLLM CPU扩展，模拟ZMQ/NIXL。",
+              "columns": [
+                "场景",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "回归：请求1、对端实际TP4",
+                    "main 1 fail → PR 1 pass，更正后重试",
+                    "无错误remote stage登记；作者测试"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "其他handshake/topology测试",
+                    "16 passed；mapping tests旧/新均931 passed",
+                    "CPU，非物理传输"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "dummy Llama两层 CPU smoke",
+                    "遗漏和显式1在recompute策略下本地重算、同greedy token、无坏peer；后续正常",
+                    "两层小模型，模拟远端，非GPU perf"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧/新metadata兼容",
+                    "旧schema忽略字段，新schema缺字段None",
+                    "作者msgspec roundtrip；本站未执行真实codec"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                9
+              ],
+              "text": "作者明确只解决新握手中的请求远端TP错配，未把issue内越界、listener异常、push缺参、部分stage回滚一起处理。旧listener按(pp,tp)直接索引是独立问题，不能宣称“整个PD握手故障已修复”。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：明确冲突先拒绝，但缺声明仍是兼容风险",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "text": "缺字段允许旧客户端与旧peer互通，代价是失败不一定能在此处发现。新旧混部需要在部署策略中区分已验证与未知；如果升级前有错误peer缓存，新的检查并不自动重扫既有登记，需要单独验证服务重建与回收行为。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "作者dummy测试使用recompute，合理回退可以给用户完整输出，但也可能增加P/D负载与TTFT。必须从正确性、失败传播、重算成本和后续请求恢复判断，而不是把“握手拒绝”本身当成服务可用性成功。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：Router转发字段、peer缓存和真实head读回三层证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                7
+              ],
+              "text": "检查AIGW或路由等对应外部组件转发的P tp_size、P/D实际transfer TP及DCP/PP配置。观察每个D rank询问的P rank、收到的声明、engine ID、是否已有peer、是否新增agent。不要仅比较客户端配置中的D本地TP，或把HTTP200当成KV头身份正确。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                7,
+                9
+              ],
+              "text": "离线构造合法同TP/异构TP组合，再注入字段遗漏、显式错值、旧协议缺声明、部分stage失败。验证拒绝时是否无新错误登记、完整请求终态、重算或回退、下一条合法请求的独立恢复；远端头的真实内容、延迟和资源计数须使用支持该路径的真实环境。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：实际握手AST与目标rankoracle",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "从固定base和head抽取真实_nixl_handshake及实际target ranks函数；fake ZMQ/msgspec/agents。",
+              "columns": [
+                "组",
+                "实际结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "DCP1 60组映射",
+                    "TP1/2/4/8两侧、local rank逐一符合独立区间oracle",
+                    "未模拟真实DCP/MLA/GQA数据头"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选168组握手",
+                    "local TP1/2/4，request TP1/2/4，peer None/1/2/4，data/notif两路",
+                    "显式错配无登记，等值/None走原路径；stub非真实ZMQ"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "基线vs候选 D1请求P1实际P2",
+                    "旧登记P0，候选抛错；更正P2登记P1",
+                    "真实源码执行到stub注册入口，非本地模型或KV读回"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧peer缺字段+部分超时",
+                    "请求P4，P0先登记，模拟P1超时；guard不能据None拒绝",
+                    "只证明局部函数先登记后错误，非缓存清理全流程"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    5,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5
+              ],
+              "text": "CPU测试中所有其他compat校验均用stub成功条件，单独验证TP guard语义与agent调用先后。未运行真实完整worker或序列化schema，不扩展到所有失败回滚，更不是GPU/RDMA数据路径成功率。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：匹配请求元数据 + 真实头身份 + 可恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议独立受控验收矩阵（未执行生产）",
+              "columns": [
+                "对照",
+                "要证明",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "D2/P2请求P1和遗漏",
+                    "新版有声明且无新增错误登记；更正后按rank重试成功",
+                    "只检查engine ID/字节数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "合法D2/P4异构",
+                    "D0查询P0/1、D1查询P2/3；真实KV head及完整输出",
+                    "粗暴要求D当地TP=P"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧peer缺声明",
+                    "兼容不是可信；独立校验版本和实际映射",
+                    "None直接算通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP/TP越界、部分stage失败、既有peer",
+                    "listener存活、清理缓存、中止/恢复及下一请求",
+                    "把局部guard视为全阶段回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实支持硬件",
+                    "一致负载下序列输出、TTFT/TPOT、重算和合格goodput",
+                    "以CPU小模型替代生产测量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：正式发布、真实GPU/RDMA及失效缓存的处置",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                7,
+                9
+              ],
+              "text": "目前PR开放未合并。需要跟踪正式版本并复查其他issue条目，尤其PP边界、旧peer与多stage中间错误。验证前保持现有生产变更审批与回退路径，不直接在线修改。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
