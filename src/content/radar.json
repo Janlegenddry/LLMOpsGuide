@@ -191868,5 +191868,678 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "impala-equal-time-prefill-dep-wave-gate",
+    "kind": "analysis",
+    "title": "Equal-Time Prefill｜DEP 为什么“每卡同样的 Token”却让七张卡等待？",
+    "summary": "Impala GLM-5.3 8×Blackwell Ultra：EQT按时间裁剪chunk，deferral/parking等可用group wave；同组吞吐+47.5%但P50 TTFT+39%。固定示例复算rank-ms、pairing误差和gate反例。",
+    "publishedAt": "2026-12-22",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "服务调度",
+      "GPU 通信",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Impala AI：Equal-Time Prefill for DEP Serving",
+        "url": "https://www.getimpala.ai/blog/how-eight-gpus-share-a-prefill-step",
+        "review": {
+          "category": "community",
+          "publisher": "Impala AI",
+          "status": "attributed",
+          "note": "公开作者报告或官方文档"
+        },
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "vLLM 官方：Wide-EP 和 collective 依赖",
+        "url": "https://vllm.ai/blog/2025-12-17-large-scale-serving",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "公开作者报告或官方文档"
+        },
+        "publishedAt": "2025-12-17",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "vLLM 官方 Data Parallel：Cross-DP Prefill Hold",
+        "url": "https://docs.vllm.ai/en/latest/serving/data_parallel_deployment",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "公开作者报告或官方文档"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SemiAnalysis AgentX harness",
+        "url": "https://github.com/SemiAnalysisAI/agentx-harness",
+        "review": {
+          "category": "community",
+          "publisher": "SemiAnalysis",
+          "status": "attributed",
+          "note": "公开作者报告或官方文档"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "同token数的同步rank因缓存前缀长度不同使实际计算成本变化，group step取最大值。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "EQT及deferral不同门；作者同组吞吐增加伴随P50 TTFT增加，不能只看吞吐。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者具体实现、H20/910适用及真实生产SLO仍需验证。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为什么cache hit后仍有长prefix成本？",
+      "同样2400 rank-ms为什么一个wave可放行一个不行？",
+      "为什么同组吞吐增加但P50 TTFT恶化？"
+    ],
+    "related": [
+      {
+        "title": "Chunked Prefill 停驻实验",
+        "path": "/labs/parked-prefill/"
+      },
+      {
+        "title": "Goodput 完整请求账",
+        "path": "/labs/goodput/"
+      },
+      {
+        "title": "GPU通信与并行选型",
+        "path": "/labs/parallel/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Impala 12/22 真实作者Blackwell Ultra数据与独立CPU算例分别标记；author benchmark pinned acceptance，未作H20/910或真实GPU实验。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：相同新 Token 数不代表相同 Prefill 工作，快 rank 被慢 rank 牵制",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "Impala 12月22日公开 GLM-5.3 的 DEP 混部优化。在 DP8+EP8 中各rank持本地attention cache，但MoE dispatch/combine需要同步。当一个rank的长已缓存前缀导致attention更慢，别的rank即使只有Decode也可能等待。Equal-Time Prefill（EQT）按共享时间预算而非统一token数量选择每rank新chunk；再通过prefill deferral与chunk parking使稀疏prefill wave等待更完整的group负载。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者五组构建最终generated throughput143.27→554.76 tok/s/GPU（3.87倍）包含很多变更，不是EQT单项。更可信的同组对照为EQT加deferral+parking：284.71→419.81（+47.5%），p50 TTFT反而6.34→8.79 s，p90 39.90→37.09 s。不要把吞吐增加称所有用户时延都变好。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么 KV hit 后的长上下文仍会增加 attention 工作",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Dense causal attention中新N个query依旧需要看P个已缓存位置及chunk内的因果三角：D=NP+N(N+1)/2。缓存避免重算历史K/V，不避免后续query访问cache。GLM-5.3是稀疏attention，不能将dense pair数当实际GPU FLOP或kernel时长；它只是直觉上的增长边界。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "DEP适用于attention DP/专家EP的同步组；EP dispatch和combine依赖各rank推进，idle rank也可能需要dummy forward。P/D解耦是减少两阶段干扰的另一架构路径；EQT是在混部前提下控制同步波次，不是P/D传输方案，也非既有模型服务可直接开启的参数。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：两个独立的调度门，一次选择 chunk，一次选择 wave",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一 DEP 同步组，等 Token 预算如何变成热 rank 与等待",
+              "caption": "根据作者的教学模型原创示意；EQT按时间选择局部chunk，所有rank仍同步，新增deferral/parking控制整组prefill wave。不是实际同步时序。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "token",
+                  "label": "旧 rank0：250K前缀",
+                  "detail": "8192新token，局部900ms",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "peers",
+                  "label": "旧 rank1–7：4K前缀",
+                  "detail": "8192新token，局部120ms",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "wait",
+                  "label": "MoE 同步等待",
+                  "detail": "7×780 rank-ms",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "step",
+                  "label": "同步一轮900ms",
+                  "detail": "最慢rank决定",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "time",
+                  "label": "候选 rank0",
+                  "detail": "1408新token约199ms",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "others",
+                  "label": "候选 rank1–7",
+                  "detail": "有足够工作15040新token约200ms",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gate",
+                  "label": "共享wave判定",
+                  "detail": "可装入预算之和+等待上限",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "next",
+                  "label": "按时间选下一轮",
+                  "detail": "局部长请求仍需多chunk",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "token",
+                  "to": "wait",
+                  "label": "长attention"
+                },
+                {
+                  "from": "peers",
+                  "to": "wait",
+                  "label": "先到"
+                },
+                {
+                  "from": "wait",
+                  "to": "step",
+                  "label": "同步"
+                },
+                {
+                  "from": "time",
+                  "to": "gate",
+                  "label": "限制"
+                },
+                {
+                  "from": "others",
+                  "to": "gate",
+                  "label": "共享"
+                },
+                {
+                  "from": "gate",
+                  "to": "next",
+                  "label": "放行"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "等 token：局部成本不同",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "token",
+                      "peers",
+                      "wait",
+                      "step"
+                    ]
+                  },
+                  {
+                    "title": "等时间：协调实际波次",
+                    "tone": "control",
+                    "nodeIds": [
+                      "time",
+                      "others",
+                      "gate",
+                      "next"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者教学模型：8个rank每rank相同8192新token但rank0的P=250000局部900ms，其他P=4000局部120ms。整组T=max(t_r)=900ms，等候W=sum(T−t_r)=5460 rank-ms，占总7200 rank-ms约76%。按200ms目标，长rank可选1408新token，短rank有足够排队工作时可选15040；作者预测199.41与199.85ms，等待约0.44 rank-ms。并行组缩短一轮不等于单个长请求变快。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "候选按拟合T=A+sN评估当前rank的整体候选batch。A随段数和总prefix统计，s随均值/最长prefix变化；先尝试完整剩余，超限再按KV块粒度搜索最大可容纳chunk。无已接纳工作且没有块符合时间目标可接纳最多一块保证进展；KV分配失败回滚，此处时间预算不是绝对硬上限。实际模型拟合系数未完整公开，本站只复算文章给出的单shape A=54ms、s≈0.10327与阈值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "即使EQT让有工作rank的chunk同耗时，其他rank可能仅Decode甚至空闲。deferral与parking对齐group选择：all-gather统一ready，F=sum(min(u_r,C))，若F≥(1−ε)RC或等待达到上限/无Decode则放行prefill；否则继续Decode。必须让全部rank得出同一决策，不得局部自行切换collective。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "真实作者数据：多个构建的组合改进与同组deferral消融",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者NVFP4 GLM-5.3，8 Blackwell Ultra，vLLM/Dynamo1.7.0/NIXL1.5.0；AgentX 160会话，15–30分钟，固定模拟接受3.61。",
+              "columns": [
+                "构建",
+                "generated tok/s/GPU",
+                "证据边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "stock vLLM0.34.0",
+                    "143.27",
+                    "原CUTLASS MoE baseline"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "EQT baseline",
+                    "284.71",
+                    "同时改graph capture与路由等，非EQT独立收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "+deferral/parking",
+                    "419.81",
+                    "与上组同graph/EQT，加入这两项；+47.5%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "+chunked KV offload",
+                    "548.47",
+                    "增量构建不同"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "+MoE workspace chunking/KV sizing",
+                    "554.76",
+                    "整体42,325→55,011 KV blocks，非单调度项收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "单独实接受+calibration及其它kernel变化",
+                    "587.86",
+                    "独立build，不和前五组作为相同控制实验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "匹配组：EQT同graph，仅增加deferral与parking。",
+              "columns": [
+                "指标",
+                "基线",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "generated tok/s/GPU",
+                    "284.71",
+                    "419.81"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "P50 TTFT",
+                    "6.34s",
+                    "8.79s（+39%）"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "P90 TTFT",
+                    "39.90s",
+                    "37.09s（-7%）"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "含模型真实接受长度的另一个构建不能直接归因calibration；作者在基准后加入在线校准。本文没有H20/910实际profile、真实任务终态正确性和goodput对照。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：时间模型会漏掉段配对，整组快也可能让个体长请求慢",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者显式指出其fit按段数、prefix总量、均值、最长及总新token拟合。若P为250K与4K，将1024/7168新token在两个段互换，总N、均值、max不变，模型都预测660.23ms；dense eligible pairs却0.311B→1.822B，差1.511424B。拟合未编码每个n_j和p_j配对，在线校准也不消除特征缺失。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "长请求按200ms预算被拆为7轮（1408、1344×5、64），作者预测局部总工时1.24秒（原900ms）。额外每轮有固定开销且prefix越来越长。deferral额外推迟首chunk或已有chunk续跑来保护decode组；必须限定等待步数，也测真实wall-clock与TTFT。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "当四个rank各有600ms、一共2400 rank-ms排队，cap300、ε5%、8rank threshold2280，只能装入1200；相同2400平均分八rank能装2400并放行。区别是每轮可装的工作而不是全局排队总数。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "现场应用：定位同步消费空洞，而不是只提高 batch/token cap",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "在目标部署读同层各rank的真实nsys/NPU profiler，匹配请求、cache prefix长度、new tokens、P/D角色、MoE dispatch/combine、collective wait与rank批次时间；区分网络慢、路由倾斜、attention长前缀和worker健康。若热点是local attention迟到，调通信参数不必然解决；P/D分离后组内仍需看同角色实际瓶颈。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "隔离测试同模型、硬件、引擎、cache热/冷、到达过程与MTP真实接受长度；核验时间预测误差、最长等待、KV allocation与rollback、所有rank一致选择、chunk停驻的引用与取消；同时记录P50/P95/P99 TTFT、TPOT、完整终态、goodput与峰值，不能仅看group step。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 复算：固定教学模型、分配与同步门负例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "用文章明确给的时间点+独立公式，不拟合未知系数、不执行GPU。",
+              "columns": [
+                "算例",
+                "结果",
+                "界限"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "900ms与七个120ms vs 199.41/199.85ms",
+                    "5460 rank-ms / 7200总；0.44 rank-ms等待",
+                    "固定教学值，不是真实profile"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "两个segment交换新token1024/7168",
+                    "dense pair差1,511,424,000；prefix摘要相同",
+                    "不是实际稀疏attention运算量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "单rank A54/s.10327，target200，64块",
+                    "1408；短尾整体、最小进展、无KV回滚都覆盖",
+                    "仅作者展示的示例参数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "4×600 vs 8×300，cap300、ε5%、8 rank",
+                    "排队同2400，fit1200 vs2400，门2280；等待超时/无Decode/无prefill反例",
+                    "CPU教学决策不运行真实all-gather"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "三项独立单测覆盖计算、负控与阈值。不存在本站H20、910或Blackwell服务QPS/latency测量。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收卡：EQT候选不能用 P90 变好掩盖 P50 变差",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "目标服务实证应独立保存。",
+              "columns": [
+                "检查",
+                "必须证明",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "按rank测量",
+                    "同一层同请求，prefix/new tokens配对、local kernel与collective等待",
+                    "仅全局util或token数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "时间/容量边界",
+                    "预测误差、实际分块、进度、KV回退、引用和取消终态、同组一致",
+                    "无限停车、一个rank自行放行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实用户效果",
+                    "完整输出、TTFT各分位、TPOT、goodput、真实acceptance、相同到达负载",
+                    "吞吐3.87倍等同EQT收益或所有TTFT下降"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "可靠性",
+                    "真实部署冷启、峰值、长prompt、稀疏wave、故障回退、SLO恢复",
+                    "作者PoC或CPU动画代替线上准入"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：预测模型、源代码、真实服务形态的差异",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "未找到可直接核验的作者完整EQT实现与固定commit。vLLM官方Cross-DP Prefill Hold使用wall-clock deadline，作者方案按Decode步数；不能把二者称同一实现。未来需确认预测误差、实际模型和硬件泛化、拒绝/取消语义及实际长请求SLO。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
