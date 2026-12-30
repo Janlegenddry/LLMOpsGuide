@@ -180246,5 +180246,670 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-minimax-sparse-kv-retraction-cpu-copy-contract",
+    "kind": "analysis",
+    "title": "SGLang稳定性｜MiniMax 稀疏 KV 低压正常，为什么一遇 Decode 撤回就崩？",
+    "summary": "开放#63142补齐Hopper稀疏组合池与K-only CPU备份，主池先行并校验layout。固定真实函数13项CPU raw-byte mock通过；H20多机P/D、昇腾真机及真实恢复仍须验证。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "PD 分离",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63142 开放PR（作者复现与测试）",
+        "url": "https://github.com/sgl-project/sglang/pull/63142",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "开放PR作者实验与范围"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定基线KVCache fallback",
+        "url": "https://github.com/sgl-project/sglang/blob/74cee8b0f9cb3726c09fb78b1aa17b34cfbfa85f/python/sglang/srt/mem_cache/memory_pool.py#L2521-L2527",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定基线备份/恢复调用",
+        "url": "https://github.com/sgl-project/sglang/blob/74cee8b0f9cb3726c09fb78b1aa17b34cfbfa85f/python/sglang/srt/mem_cache/common.py#L440-L497",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Paged allocator 委托",
+        "url": "https://github.com/sgl-project/sglang/blob/74cee8b0f9cb3726c09fb78b1aa17b34cfbfa85f/python/sglang/srt/mem_cache/allocator/paged.py#L454-L469",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 MHA K/V、scale 与布局门禁",
+        "url": "https://github.com/torpedo-leaf/sglang/blob/14e8961cf502355597ab81635fdbb2195a38b802/python/sglang/srt/mem_cache/memory_pool.py#L3370-L3436",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 K-only physical page / chunks",
+        "url": "https://github.com/torpedo-leaf/sglang/blob/14e8961cf502355597ab81635fdbb2195a38b802/python/sglang/srt/mem_cache/memory_pool.py#L7255-L7377",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 MiniMax composite 命名池",
+        "url": "https://github.com/torpedo-leaf/sglang/blob/14e8961cf502355597ab81635fdbb2195a38b802/python/sglang/srt/mem_cache/memory_pool.py#L7868-L7891",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选独立测试",
+        "url": "https://github.com/torpedo-leaf/sglang/blob/14e8961cf502355597ab81635fdbb2195a38b802/test/registered/unit/mem_cache/test_minimax_sparse_pool_host_unit.py#L65-L148",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "固定提交源码或测试"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "组合池基线没有CPU copy覆盖，Paged allocator实际直接委托底层，候选按名字备份和恢复所有存在的子池。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "主池非NHD拒绝，K-only raw rows分块还原到目标slot；主池先行不等同于多池事务。",
+        "sourceIndices": [
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放PR作者H100局部复验不证明H20多机P/D、910真机或完整服务恢复。",
+        "sourceIndices": [
+          0,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么正常请求不触发基类未实现分支？",
+      "K-only索引数据与主KV为什么都要恢复？",
+      "主池先行能保证什么、不能保证什么？"
+    ],
+    "related": [
+      {
+        "title": "运行中 KV 回收 H20 实证",
+        "path": "/radar/sglang-hicache-backup-lock-last-decode-oom/"
+      },
+      {
+        "title": "异步资源退场",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      },
+      {
+        "title": "P/D Decode 队首阻塞",
+        "path": "/radar/sglang-pd-decode-head-of-line-reserve/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开PR#63142固定基线74cee8b0与候选14e8961c；本站真实helper AST配合numpy raw uint8 mock 13项，不运行Torch/GPU/NPU/模型、实际传输或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：常规 Decode 通过，不代表 KV 压力下的撤回能恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "SGLang开放#63142指出，Hopper等非SM100环境的MiniMax稀疏模型使用MiniMaxSparseKVPool；P/D Decode选择cpu_tensor回退路径时，第一次实际KV撤回调用未实现的get_cpu_copy，作者报告NotImplementedError导致worker树退出。此问题在低并发正常生成时未必出现。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "候选为K-only pool实现按slot分块的CPU copy，为稀疏组合池加入按名称的保存/恢复；主池先行、拒绝不兼容布局。作者局部H100通过但未运行多节点SM90 P/D恢复或Ascend NPU真机；H20仍需独立适配和压力验收。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Retract 如何将处理中请求暂时从设备上撤下",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "当运行中Decode的KV预算不足，一条策略是先备份请求的历史kv再释放/重新分配slot，待准入恢复后载入新slot；另有重计算或拒绝等策略。实际backup_to_cpu从请求映射读取至seqlen-1的token indices，把allocator结果、可能的Mamba与draft状态封装到RetractionBackup。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "restore_from_cpu根据新的token映射读回目标slot，并恢复可能的Mamba、draft后清空备份引用。复制同样多字节并不够，每个层的逻辑身份与物理布局要一致；不是所有KV pool采用相同布局，也不是所有pool支持CPU备份。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：主池、稠密辅助池、稀疏索引池分别搬运",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "一次 Decode 撤回不仅保存主 K/V，还要保存各层索引状态",
+              "caption": "原创双泳道：旧路径调用未实现接口；候选按命名子池备份与恢复，先校验主池。箭头不表示已完成真实多机推理。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Decode KV 压力",
+                  "detail": "触发 retraction",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "backup_to_cpu",
+                  "detail": "读取旧请求 token 槽",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "c",
+                  "label": "MiniMaxSparseKVPool",
+                  "detail": "基线没有 get_cpu_copy override",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "NotImplementedError",
+                  "detail": "作者报告 worker tree 退出",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "候选 main 先行",
+                  "detail": "NHD 检查；主 K/V 与 scale",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "dense / index_kv",
+                  "detail": "存在时备份 K+V",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "index_k",
+                  "detail": "原始 K bytes 分块；无 V",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "新 token 槽恢复",
+                  "detail": "子池相同名字+顺序；未证明模型正确",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "回退"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "allocator委托"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "基线抛错"
+                },
+                {
+                  "from": "b",
+                  "to": "e",
+                  "label": "候选替代"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "主池通过"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "按需继续"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "完整payload"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧链：低压正常，回收时触发未实现接口",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选：按实际物理池搬运完整状态",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                6
+              ],
+              "text": "固定基线Paged allocator直接委托给self._kvcache；MiniMaxSparseKVPool和MHATokenToKOnlyPool没有覆盖基类get_cpu_copy/load_cpu_copy，而基类抛NotImplementedError。候选composite的_named_sub_pools先yield main，再按存在与否yield dense、index_kv、index_k；用相同迭代器构建dict并恢复，另用它统计KV字节。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6
+              ],
+              "text": "K-only _key_rows把每层buffer view为(-1,head_num,head_dim)，使有物理page轴的数组也按token slot访问；get按indices分chunk并搬至CPU，load校验最后短chunk长度后写入新slot；读写都在首尾调用platform.synchronize。普通MHA主池备份K/V及存在的per-token scales，拒绝HND或其他非NHD布局。没有凭空生成V，也不把uint8转成浮点做教学恢复。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者真实报告和本站局部CPU验证分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者测试与平台范围。",
+              "columns": [
+                "来源",
+                "已报告",
+                "尚不能推出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#63142基线",
+                    "首次回退进入basemethod，NotImplementedError",
+                    "每个MiniMax模型和所有pool必然崩"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者 Linux CPU / 1×H100",
+                    "13 tests: 12 pass /1 skip；额外SM90 allocator roundtrip通过",
+                    "H20及多机P/D真实撤回通过"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者NPU布局单测",
+                    "paged/FIA形状覆盖",
+                    "910B/910C端到端已验证"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "PR状态",
+                    "12/30公开开放候选；Base/Extra CI skipped；ROCm状态warning",
+                    "正式SGLang版本已包含"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4,
+                5,
+                6
+              ],
+              "text": "本站后续使用固定真实helper AST做numpy raw byte mock，独立检验主池与索引池次序、新slot及短chunk，不把这项局部验证冒充PyTorch/FP8/H100或真实NPU运行。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：支持 CPU offload 之前先排除无法安全搬运的布局",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                6,
+                7
+              ],
+              "text": "通用候选的主池NHD检查防止slot索引对着不兼容的buffer布局。先main失败可避免在该明确不兼容条件下复制辅助池，但这不是完整事务：如果后续某个子池失败，前面的池可能已完成复制或写入；实际异常清理、释放、重新准入依然需要独立证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "Hopper与SM100使用不同pool，已有SM100路径不等于H20可用。CPU数据搬运带来host内存、同步、PCIe以及排队开销，是否优于重算/拒绝取决于负载与实际资源，作者没有端到端时延或goodput测量。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：启动准入之外必须有真实运行中资源压力门",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "仅健康检查、正常短请求或首token不能覆盖此分支。独立预生产固定版本与确切pool、硬件、量化、P/D拓扑，在授权小规模测试中控制KV压力触发撤回，并记录原slot、RetractionBackup创建、释放、新slot分配、实际恢复、输出终止与正确性。不能在生产直接启动测试retract开关。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "检查主池和每个存在辅助池，特别是K-only raw bytes、量化scale、非页边界短chunk、同请求新slot和不相关slot保持不变。验证不支持路径得到明确拒绝；如果辅助池途中失败，追踪失败恢复、旧资源回收及健康请求是否受影响。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：真实函数AST加13项字节与次序检查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "Python 3.12 / numpy mock；只运行实际getter/loader/fallback函数，Tensor.to是同步数组复制，platform.synchronize只计数。",
+              "columns": [
+                "实验",
+                "本地结果",
+                "证据限度"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "基线缺失override",
+                    "继承真实KVCache函数抛NotImplementedError",
+                    "不加载引擎"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "8种roundtrip组合",
+                    "mixed/no mixed × paged/nonpaged × empty/nonempty；非空3槽按2+1 chunk保存，搬到新slot，主K/V/scale及索引raw bytes一致，其余slot255不变",
+                    "合成数组而非实际FP8/设备传输"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "4种主池拒绝",
+                    "合成拒绝池与真实非NHD检查；save/load均未触达secondary",
+                    "未实例化真实HiSparse设备池"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                7
+              ],
+              "text": "13项均通过。候选实际K-only view对显式physical page轴可读取和写回同一线性token行，但本站shape仅为原理反例，并非实际NPU FIA kernel、FP8解码、并发拷贝或生产恢复验证。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：按真实池类型和故障范围做正负控",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "以下是建议验收，不是已实测生产。",
+              "columns": [
+                "场景",
+                "必要证据",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "H20对应pool",
+                    "真实CPU copy执行、长短chunk、主/辅助KV、移动后完整模型输出",
+                    "只验证SM100或成功短请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "量化和布局",
+                    "实际bytes和scale；NHD/HND/nonNHD明确支持范围",
+                    "用相同字节数或单个pool成功替代全状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "撤回全链路",
+                    "P/D真实压力、备份-释放-接管-恢复、流式终态、TTFT/TPOT",
+                    "CPU roundtrip冒充端到端稳定性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "失败隔离",
+                    "main拒绝、后续secondary异常、资源无泄漏，健康请求继续",
+                    "worker crash或失败后旧状态混入"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：PR最终状态、真实H20/910和故障隔离",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                7
+              ],
+              "text": "截至12月30日15:40北京#63142仍开放。作者H100单测和局部allocator通过，NPU布局在单测中覆盖；未运行多节点SM90 P/D retraction与Ascend真机，未提供端到端模型准确性、性能、CPU内存或优雅恢复证据。后续关注合并、正式release和真实场景回归。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

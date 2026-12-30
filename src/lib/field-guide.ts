@@ -418,6 +418,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'HiCache：B已结束却持有回收锁，H20的A报错',href:'/radar/sglang-hicache-backup-lock-last-decode-oom/#report-evidence',task:'查看作者真实A6000/H20配对数据，辨别普通EOS负控、已关闭未合并的drain候选、HTTP200末事件500。'},
       {stage:'动手验证',title:'Chunked Prefill 停驻 KV：池内有B、回收集合无B',href:'/labs/parked-prefill/',task:'比较默认缺503 slots与小chunk不缺槽、续段合法、一slot边界等教学对照。'},
       {stage:'补充反例',title:'P/D 空 Decode 池却队首阻塞',href:'/radar/sglang-pd-decode-head-of-line-reserve/#report-mechanism',task:'判断空池下队首未入场与已经占池的B导致A中止是不同故障，不将等待和用户500混为同一根因。'},
+      {stage:'回退反例',title:'MiniMax 稀疏 KV 撤回缺少 CPU copy',href:'/radar/sglang-minimax-sparse-kv-retraction-cpu-copy-contract/#report-mechanism',task:'演示有压力才触发的retract分支；核验主K/V、辅助索引、布局与新slot，不把普通Decode通过当稳定性门禁。'},
     ],
     quiz:{context:'教学：B已返回正常EOS、仍有write-through备份ACK在途，锁住的KV足以覆盖A缺槽。A流HTTP200，但末事件abort/500，当前allocator仍无余量。没有观察到chunked_req持有B。',question:'哪项判断最有依据？',choices:[
       {label:'B已结束，说明其KV必然已经可分配；A的500应忽略。',feedback:'完成、备份ACK、锁释放、可驱逐与实际可分配是不同状态，流末错误不能由HTTP200掩盖。'},
