@@ -981,6 +981,59 @@ export const fieldPaths: FieldPath[] = [
     boundary:'vime v0.4.0固定tag及公开RL实验、本站30条CPU局部复验均不证明用户实际H20/910、TP8/PP2、量化或生产服务可直接采用该路径；不在真实服务上清零权重或触发故障。'
   },
 
+  {
+    id:'input-semantic-integrity',short:'最后一问消失',symptom:'完整输出、HTTP 200，模型却像没有看到最后一条用户消息',
+    question:'实际送进模型的输入是否仍包含最新问题，而非仅有正确终态或截断字段回显？',
+    first:'在授权隔离环境用人工合成的多轮历史H1…H4、最新用户标记U1/U2、固定模板与tokenizer核验原始输入和最终实际输入。不要收集生产用户明文；留脱敏角色、位置与摘要标识。',
+    evidence:[
+      {name:'API 与输入契约',look:'记录endpoint、truncation的省略/null/disabled/auto、全局长度flag、模板和role边界；不同协议的截断语义不能互相代替。'},
+      {name:'实际模型输入',look:'从渲染模板、分词后到引擎接收，检查最新用户标记、历史删除方向与输入长度。合成超限负控验证拒绝或按协议删除，而不是只看回显和token计数。'},
+      {name:'输出预算与终态',look:'输入成功准入后独立记录输出预算调整、首有效输出、业务字段、终止原因及完整响应；流式错误、非流式HTTP状态分别核验。'},
+    ],
+    branches:[
+      {condition:'最新用户标记在推理输入中被静默删除，或协议要求拒绝却继续执行',next:'先定位请求适配、服务全局截断与tokenizer边界；保留匹配负控，不把它归结为模型幻觉或直接扩大上下文。'},
+      {condition:'输入完整，合法预算独立缩短，但输出仍错误或未完成',next:'区分长度终止、模板/解析、模型效果或真实流式错误；使用同输入的直连与网关比较、任务判定及终止协议。'},
+    ],
+    links:[
+      {stage:'原理',title:'请求级 SLO 与完整成功',href:'/radar/inference-request-level-slo-goodput-contract/#report-mechanism',task:'定义业务成功的输入契约、首有效输出与完整终态，不能只看传输成功。'},
+      {stage:'公开案例',title:'SGLang Responses 截断与最新用户消息',href:'/radar/sglang-responses-truncation-request-input-output-contract/#report-mechanism',task:'检查旧全局 head-slice 与 candidate disabled/auto 行为，识别公开 PR 边界。'},
+      {stage:'动手验证',title:'同一多轮对话的截断反例',href:'/radar/sglang-responses-truncation-request-input-output-contract/#report-experiments',task:'逐个切换4种truncation、全局flag、输入长度与输出预算，验证最新U1/U2是否真的进模型。'},
+      {stage:'补充反例',title:'dLLM 超时 503 为什么曾变 HTTP200 空答',href:'/radar/sglang-dllm-running-timeout-reason-fdfo-release-contract/#report-evidence',task:'比较作者非流式旧/新结果与CPU资源回归，区分输入语义、终态传播和资源清理。'},
+    ],
+    quiz:{context:'教学：客户端最新问题 U1/U2 位于长历史 H1…H4 后。Responses 请求明确 disabled；实际引擎只收到 H1…H4，服务生成完整文本且返回HTTP200。',question:'现在最先应该判定什么？',choices:[
+      {label:'生成已完成，可以认为模型只是理解能力差。',feedback:'实际计算缺失最新问题；输出正常不能证明输入契约满足。'},
+      {label:'确认输入完整性违约，定位截断与模板；输出预算和任务效果独立验证。',feedback:'正确。先证明模型实际收到请求的关键语义，再判断模型效果及输出。'},
+      {label:'直接打开更大的上下文上限，不再检查实际输入。',feedback:'增加上下文可能暂时绕过反例，但无法证明超限行为符合协议，亦可能引入容量风险。'},
+    ],correct:1},
+    boundary:'固定公开 SGLang #63152 / #63168 仍需正式版本与实际模型/网关复验；本站只执行局部CPU源码及教学例，不证明用户的线上模型或路由存在此故障。',
+  },
+  {
+    id:'kv-pending-pin-pressure',short:'缓存不可驱逐',symptom:'CPU KV 缓存有很多 resident，但可驱逐容量下降，等待中的 promotion 长时间不完成',
+    question:'真实数据在途，还是已失效 key 被误当成 pending，间接锁住其他可读对象？',
+    first:'只读对齐同一 CPU primary、缓存 key/版本、不同 tier、promotion job 与等待计划。记录每个对象的真实可读性、失效标记、在途操作、pin 持有人与 step live 状态。总缓存量、命中率和 GPU 空闲都不能替代可分配证据。',
+    evidence:[
+      {name:'有效性与发现',look:'区分 primary HIT/MISS/HIT_PENDING、invalidated 与 inflight；secondary 发现不等于已读到或可成功 promotion。比较 discovery/commit/claim 三个入口的每key分类。'},
+      {name:'计划与可驱逐容量',look:'记录 mixed plan 中未到达K、resident R的引用或pin、live_plan_req_ids、schedule-end前后可驱逐与真实可分配容量；其他有效 pending 排除后才能判断长期保pin。'},
+      {name:'物理传输与业务',look:'保留传输完成、失效世代、晚写丢弃及实际释放证据；配对冷重算验证正确输出，测相同负载完整成功、TTFT/TPOT，不将 pending数量当服务收益。'},
+    ],
+    branches:[
+      {condition:'K 已失效且不可能命中，却被 batched lookup 误标给未调度 plan',next:'比较 cache discovery 与 commit/claim 的 invalidation guard；用正反例核对该计划能否解除 R 的 pin，保留实际数据面释放栅栏。'},
+      {condition:'K 仍有效且真实 promotion 等待，或其他 live/有效 pending 继续持有 R',next:'不能一律解除保护；核对传输/分配/队列预算和活跃计划，确认真实读回后再衡量容量及延迟。'},
+    ],
+    links:[
+      {stage:'原理',title:'多层 KV：逻辑命中与真实分片读回',href:'/radar/llmd-tpu-tiered-kv-queue-and-shard-contract/#report-mechanism',task:'将目录命中、tier选择、实际读回、排队和业务表现分别列证据。'},
+      {stage:'公开案例',title:'vLLM CPU KV 失效 pending 与 mixed plan pin',href:'/radar/vllm-tiered-kv-invalidated-pending-mixed-plan-pin/#report-evidence',task:'核对作者旧版新commit/recommit和未调度计划的CPU回归，识别三行候选的范围。'},
+      {stage:'动手验证',title:'改变 invalidated / inflight / secondary / held',href:'/radar/vllm-tiered-kv-invalidated-pending-mixed-plan-pin/#report-experiments',task:'分别操作有效在途、失效在途和secondary MISS；观察 commit 与 claim 为何不同。'},
+      {stage:'补充反例',title:'Mooncake TCP 超时与旧 buffer 晚写',href:'/radar/mooncake-classic-tcp-store-timeout-buffer-drain/#report-mechanism',task:'对照逻辑失效与物理传输终态，不因标记失败就立即复用尚有在途写入的内存。'},
+    ],
+    quiz:{context:'教学：CPU primary 的 R 可读，K 已 invalidated 且有 inflight promotion。某非 live mixed plan 仅等待 K，却仍 pin R；K 的旧传输尚未结束，没有证据表明 R 还有其他 owner。',question:'此时哪一项最合理？',choices:[
+      {label:'K在途，所以一定会变为可读；R继续无限保pin。',feedback:'invalidated 可能让这次在途写无法成为有效命中，需修正等待语义。'},
+      {label:'K已失效，可以立即复用 K 的物理内存并释放所有pin。',feedback:'逻辑不可读与物理传输结束不同；只能在条件满足时解除该计划对R的pin，不能提前回收K。'},
+      {label:'检查失效guard与非live计划，证明R解除可驱逐限制；K仍等待真实传输结算。',feedback:'正确。分类、计划持有与物理转移三项证据独立，其他有效owner也必须保留。'},
+    ],correct:2},
+    boundary:'公开 vLLM #78980 的测试为CPU tiering；Mooncake TCP是不同实现和传输链路。本站局部源代码复验不代表H20/910或用户实际共享KV架构已复现、可直接改配置。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
