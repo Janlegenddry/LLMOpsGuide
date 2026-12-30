@@ -8,8 +8,10 @@ test('problem-driven pathways reference distinct existing evidence and specific 
   const ids=new Map(radar.map(r=>[r.id,r]));
   for(const p of fieldPaths){
     assert.ok(p.first&&p.boundary&&p.evidence.length===3&&p.branches.length===2);
-    assert.deepEqual(p.links.map(l=>l.stage),['原理','公开案例','动手验证','补充反例']);
-    assert.equal(new Set(p.links.map(l=>l.href)).size,4);
+    const expectedStages=['原理','公开案例','动手验证','补充反例',...(p.id==='rsi-gate'?['独立裁判']:[])];
+    assert.deepEqual(p.links.map(l=>l.stage),expectedStages);
+    assert.equal(new Set(p.links.map(l=>l.href)).size,expectedStages.length);
+    if(p.id==='rsi-gate')assert.equal(p.links.at(-1).href,'/rsi/#mindie-matched-audit');
     for(const link of p.links){
       assert.match(link.href,/^\/(?:[a-z0-9-]+\/)+(?:#[a-z0-9-]+)?$/);
       assert.ok(link.task.length>8);

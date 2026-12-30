@@ -101,6 +101,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'EvoServe H20：饱和吞吐与重启失守',href:'/radar/evoserve-h20-restart-slo-rsi/#report-evidence',task:'分开两组负载，并核对重启单次复测的结论，不照抄吞吐数字。'},
       {stage:'动手验证',title:'RSInfer 独立冷启动验证矩阵',href:'/radar/rsinfer-cold-rebuild-release-gate/#report-experiments',task:'在站内实验矩阵中选择暖态、独立冷启动、回退对照，列出各组排除的假设。'},
       {stage:'补充反例',title:'Particle：真实形态回放否决微基准优化',href:'/rsi/#tracebench-decision',task:'比较155→85ms与371→443ms时区分人口；固定到达、依赖、终态及driver lag，拒绝用小基准代替真实SLO。'},
+      {stage:'独立裁判',title:'MindIE A3：封存候选后ABBA配对复验',href:'/rsi/#mindie-matched-audit',task:'区分Decode阶段吞吐和P+D墙钟；任一独立轮次失败/负载失配则不计正式提升。仅公开规范和CPU合成证据。'},
     ],
     quiz:{context:'教学状态：候选在匹配暖态请求下吞吐提升 15%，完整输出和时延目标均通过；独立冷启动后的同组验证未通过。',question:'允许候选自动推全吗？',choices:[
       {label:'允许，既然平均吞吐明显提高。',feedback:'暖态提升并不能抵消独立冷启失败，尤其是重启/新副本后可能恢复到不同状态。'},
