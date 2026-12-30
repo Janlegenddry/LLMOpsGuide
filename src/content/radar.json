@@ -23694,7 +23694,7 @@
     "id": "inference-ready-first-request-warmup-coverage",
     "kind": "analysis",
     "title": "推理服务 Ready 之后，为什么第一条业务请求仍然慢？",
-    "summary": "固定 SGLang v1.0.1 与 vLLM v0.36.0 的启动、健康检查、CUDA Graph、KV pool、请求 grammar 与 prefix cache 路径。区分进程可用、设备探针、形态覆盖和业务 SLO，使用 14 项 CPU 教学断言对首慢、同形态不同前缀、同前缀不同 schema、持续 eager fallback 及网关等待做配对反例。",
+    "summary": "固定 SGLang v1.0.1 与 vLLM v0.36.0 的启动、健康检查、CUDA Graph、KV pool、请求 grammar 与 prefix cache 路径。区分进程可用、设备探针、形态覆盖和业务 SLO，使用 14 项 CPU 教学断言对首慢、同形态不同前缀、同前缀不同 schema、持续 eager fallback 及网关等待做配对反例。 补充v0.36.0官方SM90 FP8 KV 首次有前缀命中的prefill JIT caveat。",
     "publishedAt": "2026-12-25",
     "reviewedAt": "2026-12-29",
     "topics": [
@@ -23798,6 +23798,21 @@
         "title": "SGLang skip warmup 默认值",
         "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/arg_groups/fields/serving.py",
         "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.36.0 固定FA版本选择：Hopper native FP8 分支",
+        "url": "https://github.com/vllm-project/vllm/blob/770a0d5eab903ce8c34f7fd24334cb190dabae94/vllm/v1/attention/backends/fa_utils.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.36.0 固定FA4DenseAttentionKernel.get_warmup_keys",
+        "url": "https://github.com/vllm-project/vllm/blob/770a0d5eab903ce8c34f7fd24334cb190dabae94/vllm/v1/attention/backends/flash_attn.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "vLLM #63139：Hopper SM90 FP8 native FA4",
+        "url": "https://github.com/vllm-project/vllm/pull/63139",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -23839,6 +23854,15 @@
         "status": "pending",
         "text": "未运行引擎、GPU/NPU、集群或真实网关；本文不将任何单一冷启动原因视为实际已发生。",
         "sourceIndices": []
+      },
+      {
+        "status": "confirmed",
+        "text": "vLLM v0.36.0发布说明明确Hopper SM90、FP8 KV、head_dim 64/96/128/192/256且选中FA4时首次prefix-cached prefill可能触发一次CuTeDSL JIT；固定源码的dense float warmup key枚举排除量化KV。",
+        "sourceIndices": [
+          1,
+          18,
+          19
+        ]
       }
     ],
     "questions": [
@@ -24335,6 +24359,16 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "真实 TTFT 的阶段可能重叠，第二张图的可加值只用于逻辑反例；生产不能把独立的全局 P95 指标直接相减求各阶段耗时。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                18,
+                19
+              ],
+              "text": "固定flash_attn.py中FA4DenseAttentionKernel.get_warmup_keys在KVQuantMode不为NONE或dtype非BF16/FP16时直接返回空列表。故这个专用dense float warmup枚举不会涵盖FP8 KV，不等于引擎完全不warmup或所有其他路径皆无覆盖。首次普通请求可快，首次重复前缀触达另一kernel形态仍可能慢；只有实际profiler与配对首/再次命中才可验证这一因果。"
             }
           ]
         },
@@ -24503,6 +24537,16 @@
                 7
               ],
               "text": "vLLM 的 compile cache 持久化与模型/配置/代码等身份有关。第一条业务请求即使 GPU kernel 已经编译，前端结构化处理可能仍然首次发生。若怀疑某个 kernel 在业务侧首次编译或 allocator 扩容，要有 per-request trace 或相应日志，不能靠现象反推。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                1,
+                18,
+                20
+              ],
+              "text": "12月29日新增具体版本反例：vLLM v0.36.0正式release（770a0d5eab903ce8c34f7fd24334cb190dabae94）Known caveats明确，在Hopper SM90 FP8 KV且head_dim∈{64,96,128,192,256}的FA4路径，首次有prefix cache的prefill可能单次CuTeDSL JIT。固定fa_utils.py的get_flash_attn_version在FA3、SM90、FA4可用、并满足无显式版本覆盖、head_size_v相容、无softcap及非batch invariant等条件时有native FP8升级分支。它不是所有FP8权重量化或所有H20必然FA4：需核对实际attention backend、KV dtype、设备与effective config。"
             }
           ]
         },
@@ -24751,6 +24795,15 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "同一个“首慢第二快”观测有多组互相独立的形成原因；用图解和脚本练习设计反例。14 项断言已在本地纯 CPU 执行通过，没有启动任何推理服务。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                18,
+                19
+              ],
+              "text": "额外CPU核验：只AST提取正式tag中native FP8 upgrade条件与dense warmup早退guard，synthetic SM90外层路径假定已进入；head_dim128/FP8/无版本覆盖的局部条件通过；非FP8、head512、Q/V head不相等、softcap、batch invariant、显式FA3 override均使这一局部FP8分支不成立；FP8规格命中dense warmup早退，其他条件相同的BF16规格不命中。此局部检查不是完整attention selector、编译执行或硬件证据，head512还可能走其他FA4分支。"
             }
           ]
         },
@@ -24843,6 +24896,16 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "若问题仅是业务首次 schema 编译，不要改硬件或 graph；若仅 cache miss，目标是正确管理 cache 与前缀路由；若从未进到引擎，先处理网络/路由。措施服务于被证实的瓶颈。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                18,
+                19
+              ],
+              "text": "新增配对：相同副本、固定真实KV dtype/attention backend/head shape，先不同前缀的cold prefill，再同prefix第一次命中与再次命中；记录实际命中token、编译活动、完整终态、TTFT，另设真实不使用该FA4路径的对照。若仅第一次命中出现JIT且复测消失才可归因；如持续慢、网关等待、缓存未命中或编译记录缺失，另查证据而非简单扩大warmup或直接关闭加速。"
             }
           ]
         },
@@ -42263,9 +42326,9 @@
     "id": "sglang-v1-0-1-release",
     "kind": "release",
     "title": "SGLang v1.0.1：默认值变了，P/D 传输真的会换网卡吗？",
-    "summary": "正式版升级到 CUDA 13.4/PyTorch 2.15；TENT 最近网卡策略与构建依赖存在版本边界，Hopper AllReduce Fusion 和路由重试默认值也变化。拆解实际运行路径与验收。",
+    "summary": "正式版升级到 CUDA 13.4/PyTorch 2.15；TENT 最近网卡策略与构建依赖存在版本边界，Hopper AllReduce Fusion 和路由重试默认值也变化。拆解实际运行路径与验收。 补充路由旧参数、Python直接字段、gRPC及benchmark迁移准入。",
     "publishedAt": "2026-12-22",
-    "reviewedAt": "2026-12-22",
+    "reviewedAt": "2026-12-29",
     "topics": [
       "SGLang",
       "GPU 通信",
@@ -42324,6 +42387,66 @@
           "note": "已核对作者对重试条件、目标选择及 deadline 约束的说明；不代表其他网关。"
         },
         "accessedAt": "2026-12-22"
+      },
+      {
+        "title": "v1.0.1 固定router CLI：reorg默认与legacy验证测试",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/sgl-router/src/config/cli.rs",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定ServerArgs：LoRA CLI alias与旧关键字转换",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/server_args.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 Engine kwargs实例化路径",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/entrypoints/engine.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 LoRA结构字段",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/arg_groups/fields/lora.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 serving hook：native gRPC兼容门",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/srt/arg_groups/serving_hook.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 benchmark serving旧名兼容",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/benchmark/serving.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 benchmark one_batch_server旧名兼容",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/benchmark/one_batch_server.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "v1.0.1 固定 benchmark one_batch旧名兼容",
+        "url": "https://github.com/sgl-project/sglang/blob/48602b700b00aab999a28a1925c8012bec4c604a/python/sglang/benchmark/one_batch.py",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "PR #55467：作者历史路由CLI测试",
+        "url": "https://github.com/sgl-project/sglang/pull/55467",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "PR #58025：LoRA容量名及直接结构字段边界",
+        "url": "https://github.com/sgl-project/sglang/pull/58025",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "PR #52996：Python native gRPC bridge 移除",
+        "url": "https://github.com/sgl-project/sglang/pull/52996",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "PR #57391：benchmark entry重命名与删除",
+        "url": "https://github.com/sgl-project/sglang/pull/57391",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -42348,6 +42471,21 @@
         "status": "pending",
         "text": "实际镜像 digest、加载库、跨节点端口选择、H20 业务 SLO 未独立验证。",
         "sourceIndices": []
+      },
+      {
+        "status": "confirmed",
+        "text": "v1.0.1固定CLI默认reorg与power_of_two，legacy-only参数需要显式legacy；直接ServerArgs使用新LoRA字段，而Engine旧kwargs经转换；native gRPC旧Python bridge已移除；benchmark旧入口仅暂时兼容。",
+        "sourceIndices": [
+          0,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ]
       }
     ],
     "questions": [
@@ -42589,6 +42727,83 @@
                   ]
                 }
               ]
+            },
+            {
+              "type": "table",
+              "caption": "12月29日补核：迁移准入不是同名版本标签",
+              "columns": [
+                "范围",
+                "固定源码／官方发布事实",
+                "升级/回退门"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "路由模式",
+                    "默认reorg+power_of_two；旧round_robin/random/load_based等策略及route-by-uncached-tokens/旧压力控制属legacy路径",
+                    "分别核对裸启动及显式模式；不要为启动把有语义的旧参数一律删除"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    6,
+                    14
+                  ]
+                },
+                {
+                  "cells": [
+                    "LoRA容量",
+                    "CLI旧alias及Engine旧kwargs转换到max_host_loras、max_device_loras、device_lora_eviction_policy并警告；直接ServerArgs是新字段，重复新旧kwargs抛TypeError",
+                    "检查父进程到底是组装CLI、Engine kwargs还是ServerArgs对象；同样参数文本不表示同入口兼容"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "native gRPC",
+                    "--grpc-port / SGLANG_GRPC_PORT无Rust server时拒绝；旧Python sglang.runtime.v1 bridge已移除，Rust使用sglang.api.v1",
+                    "不得理解为所有gRPC都删除；encoder --grpc-mode separate；native gRPC与Ray/encoder-only/API key组合另有显式限制，不能通过撤销鉴权规避"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    10,
+                    16
+                  ]
+                },
+                {
+                  "cells": [
+                    "benchmark脚本",
+                    "serving→server_traffic，one_batch_server→server_batch，one_batch→model_batch；旧名仅暂时代理并FutureWarning，发布说明offline_throughput已删除",
+                    "迁移自动回归入口和解析字段；不能把脚本失败/空输出计作性能退化也不能假设结果完全同口径"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0,
+                    11,
+                    12,
+                    13,
+                    17
+                  ]
+                },
+                {
+                  "cells": [
+                    "媒体/制品",
+                    "发布说明默认拒绝私有/回环/link-local等媒体地址；其他平台镜像仓库迁移，Ascend镜像CANN 9.2.0",
+                    "若本来处理获准的内部媒体，先做独立授权与目的地校验；不能为恢复可用性而直接放开网络保护；核对目标image digest而不只换名"
+                  ],
+                  "basis": "official",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -42635,6 +42850,15 @@
                 0
               ],
               "text": "发布笔记还列出 PD 后端/控制面版本协商、元数据布局不匹配拒绝、取消通知及迟到 abort 处理等变化。这里仅将它们列为滚动升级及故障窗口验证项，不声称各功能可覆盖所有后端或证明混部升级安全。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "official",
+              "sourceIndices": [
+                6,
+                14
+              ],
+              "text": "Rust router当前CLI实际测试固定：默认policy PowerOfTwo、proxy.max_attempts=2；--policy cache_aware结合--route-by-uncached-tokens在reorg拒绝，显式legacy对照通过。Legacy是兼容路径且有未来移除警告；这不是所有旧策略在新实现已等价。若使用独立网关，需先确认真实运行链路，而非将新默认强加给所有部署。"
             }
           ]
         },
@@ -42697,6 +42921,20 @@
                   "sourceIndices": []
                 }
               ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7,
+                8,
+                11,
+                12,
+                13
+              ],
+              "text": "本站12月29日增量CPU局部核验：只提取固定ServerArgs的translate_renamed_kwargs，旧三项转成新名并各发警告；同时存在旧/新同一参数会抛TypeError；仅新字段不改变。未import或构造完整ServerArgs/Engine。读取tag内Rust CLI实际测试（未执行cargo）以及三个benchmark shim，offline_throughput固定raw为404与发布说明一致。正式上线仍需在目标构建用实际父进程入口做无设备参数预检，脚本与回退版本一起管理。"
             }
           ]
         },
@@ -47586,7 +47824,7 @@
     "id": "vllm-ascend-q1-2027-roadmap-serving-contracts",
     "kind": "reading",
     "title": "vLLM Ascend 2027 Q1 路线图：生产推理 SRE 该验收哪四类稳定性契约？",
-    "summary": "六份官方仓库开放路线图/RFC交叉读取，Q1 的权重同步、非连续 KV 与动态容量、P/D 组合及 A5 RAS，如何转成版本身份、物理布局、故障终态、SLO容量验收。区分已有正式版本、候选PoC、Q2/H2规划。",
+    "summary": "六份官方仓库开放路线图/RFC交叉读取，Q1 的权重同步、非连续 KV 与动态容量、P/D 组合及 A5 RAS，如何转成版本身份、物理布局、故障终态、SLO容量验收。区分已有正式版本、候选PoC、Q2/H2规划。 12月29日新增EPLB官方Q1子议题与Auto EPLB纯CPU初始候选，区分规划、实现和生产验收。",
     "publishedAt": "2026-12-16",
     "reviewedAt": "2026-12-29",
     "topics": [
@@ -47755,6 +47993,102 @@
         "url": "https://github.com/vllm-project/vllm-ascend/releases/tag/v0.35.0rc1",
         "publishedAt": "2026-12-22",
         "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "12月29日新增官方Q1子议题：EPLB #29238",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/29238",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Auto EPLB初始draft #29275：作者CPU验证、未接入运行时",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29275",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选 b79cb84：Auto EPLB纯CPU判断函数",
+        "url": "https://github.com/MingjieXu2026/vllm-ascend/blob/b79cb84cc0632f13c0dc3894e9a3de39fdae83e0/vllm_ascend/distributed/eplb/auto.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "固定候选 b79cb84：Auto EPLB三组作者测试",
+        "url": "https://github.com/MingjieXu2026/vllm-ascend/blob/b79cb84cc0632f13c0dc3894e9a3de39fdae83e0/tests/ut/distributed/eplb/test_auto.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "上游EPLB生命周期对齐 #28465：Open",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28465",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-25",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "零拷贝专家迁移 #28983：Draft",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28983",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "KV pooling QoS #15483：Open RFC",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/15483",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-09-01",
+        "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "EPLB fused load stats #28975：Open",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28975",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend 原 issue/PR 作者",
+          "status": "attributed",
+          "note": "公开原始issue/PR或固定候选源码，本次未运行NPU、服务或完整上游测试。"
+        },
+        "publishedAt": "2026-12-28",
+        "accessedAt": "2026-12-29"
       }
     ],
     "claims": [
@@ -47805,6 +48139,17 @@
           9,
           10,
           11
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "总表#26546于12月22日移除draft标题并加[Roadmap]，但仍开放Backlog；12月29日新增#29238 EPLB子项。#29275仍Draft且仅纯CPU决策函数，无已接入mode/跨rank/NPU效益；项目6–8为Q1设计证据、Q2可能交付。",
+        "sourceIndices": [
+          0,
+          14,
+          15,
+          16,
+          17
         ]
       }
     ],
@@ -47868,6 +48213,15 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "区别于新增通用效果准出：稳定性职责可以集中在每次变更或故障后，证明正在接流量的实例究竟使用哪个版本、哪些缓存、哪些路径、能否稳定服务。是否增加独立测试需依据现有团队已有覆盖；不要重新造一套模型评测、监控、自愈或性能平台。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                14
+              ],
+              "text": "12月29日补核：#26546原issue活动记录显示12月16日置顶、12月22日由作者移除标题[draft]并加[Roadmap]。当前官方页面仍Backlog、living roadmap，明确只列未完成工作，三项子议题0/3 completed；12月29日freyfwt新增子议题#29238 EPLB。这是官方公开Q1规划证据的更新，并不是2027年度全部功能已批准或版本已交付。"
             }
           ]
         },
@@ -47952,6 +48306,17 @@
                 3
               ],
               "text": "#26566 是 CP Draft，Q1的核心不是直接把 dynamic CP 上线，而是混合 attention PCP 兼容上游、完成P侧PCP+DCP+pool组合、fine-grained TP 对齐并讨论移除 interleave 手动参数；没有给出具体测试设计。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                14,
+                15,
+                18,
+                19
+              ],
+              "text": "EPLB子路线#29238由freyfwt 12月29日发布，当前RFC/Backlog、无正式assignee；MingjieXu2026当天认领workstream2并开Draft #29275。前五条可并行推进；6–8只以Q1设计共识与实验/仿真证据为目标，Q2才可能进入生产落地。与上游生命周期对齐的#28465仍Open，零拷贝#28983仍Draft。"
             }
           ]
         },
@@ -48245,6 +48610,16 @@
                 5
               ],
               "text": "#27278 第一阶段本身明确不支持 DSv4.1 槽内组件偏移、contiguous component、HiSparse/KVPP等；#27704的目标是未来通过 #27699 启用单段block-outermost VMM，因此二者不是同一天同时已经可用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                15,
+                16,
+                17
+              ],
+              "text": "独立读固定#29275 b79cb84cc0632f13c0dc3894e9a3de39fdae83e0：can_skip_rearrangement只消化每model已完成的EP-reduced ratio_sum/count，要求完整count=层数×窗口、各model平均≥1且严格小于threshold；空模型、无window、非法阈值、缺失或不完整、零负载被排除导致缺项均保守保留planning。所有reduce必须先结束，局部短路不能证明跨rank一致。初始函数尚无mode字段、rearrange挂接、尾layer guard、NPU执行；不能据CPU分支推实机吞吐。"
             }
           ]
         },
@@ -48380,6 +48755,78 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "复算：75/1029=7.29%；额外2.04GiB。原表 max KV tokens 784145→841299，是配置容量报告，并非单请求可用context或实测TPS；28.15→0.03是一段capture期间承诺KV差额，不是整个模型峰值少28.12GiB。目标2–4GiB/card及zero regression还需跨模型/平台验证。"
+            },
+            {
+              "type": "table",
+              "caption": "EPLB新增路线：SRE价值与成熟度（12月29日）",
+              "columns": [
+                "工作流",
+                "确切现状",
+                "服务验收边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Auto EPLB",
+                    "Q1提议均衡时跳过planner/迁移；#29275仅初始CPU函数，作者3 isolated tests + 3125 rational算例；未接runtime/config",
+                    "所有EP ranks一致决策，target/draft分别判定；均衡不唤醒planner，倾斜正常迁移；比较P50/P99 TPOT、迁移开销及完整输出"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14,
+                    15,
+                    16,
+                    17
+                  ]
+                },
+                {
+                  "cells": [
+                    "后台通信QoS",
+                    "HIXL engine-scoped优先级隔离计划，#15483开放RFC；A3/A5、节点内外链路硬件差异待验",
+                    "后台迁移打开/关闭与同前台负载对照；记录collective、TPOT P99、迁移时间，不以QoS字段存在判有效"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14,
+                    20
+                  ]
+                },
+                {
+                  "cells": [
+                    "专家迁移/冗余池",
+                    "#28983 Draft提议quiesce→direct HIXL READ→activate，作者只执行py_compile/diff check，CI/NPU待验；472–944MiB/card是RFC估计而非实测释放",
+                    "不可覆盖仍可路由读的slot；失败/取消/回退后仍完整。预先省下HBM须在memory profiling后变真实KV容量；按同HBM冗余预算对照。该方向属于Q1讨论/证据、生产可能Q2"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14,
+                    19
+                  ]
+                },
+                {
+                  "cells": [
+                    "3D NZ与draft模型",
+                    "目标覆盖draft static/dynamic EPLB、A2/A3/A5多量化和graph/backend，逐组合验证后才删除clone路径",
+                    "target/draft版本、布局/权重完整、原格式与实际图replay一致；任何未验证组合保留旧路径"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14
+                  ]
+                },
+                {
+                  "cells": [
+                    "统计与循环MoE",
+                    "#28975 fused stats仍Open且公开CI gate失败/未E2E；looped MoE是open discussion",
+                    "均值不能掩盖尾部layer或串行loop峰值；无正式新配置可直接上线"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    14,
+                    21
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -48410,6 +48857,14 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "Ready恢复但旧流未终态、旧DMA仍在、冷路径没热过、剩余池容量不足，分别是真实风险；不能让重启成功覆盖上一批未完请求。图捕获和热更新有独立边界，不能为省内存放松原始VA检查。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                14
+              ],
+              "text": "Looped MoE的另一边界在RFC里还只是讨论：两rank串行两loop分别负载(10,0)、(0,10)，累计负载(10,10)看似完全均衡，但每loop受当轮最大rank约束，总临界耗时单位10+10=20，而累计后取最大10。该算例不是硬件性能实测，不能从聚合balance直接推端到端低延迟。"
             }
           ]
         },
@@ -48543,6 +48998,16 @@
                   "sourceIndices": []
                 }
               ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                15,
+                16,
+                17
+              ],
+              "text": "本站增量实际候选CPU函数AST隔离验证（fixture.py，13行assert）：target16个有效项ratio_sum16，draft2项sum3（均值1.5），整体19/18≈1.056看似低于1.125，但分别检查拒绝跳过；缺draft、部分窗口、阈值相等、NaN/Inf、空模型均拒绝。另一个自有反例：target 16项中15个ratio1、1项ratio2，均值17/16=1.0625仍通过，说明尾层可能被掩盖；当前草案未实现tail guard。没有运行任何实际权重迁移/EP通信/NPU。"
             }
           ]
         },
@@ -48642,6 +49107,19 @@
               "basis": "inference",
               "sourceIndices": [],
               "text": "后续每月以正式 tag 和可实际运行的配置/硬件组合更新成熟度，不把路线标记为已交付。若当前工作不包含热权重更新，就保留该事务模式作为新模型发布/恢复验收参考，而非新增一条并不需要的生产链路。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                14,
+                15,
+                18,
+                19,
+                21
+              ],
+              "text": "截至12月29日新增EPLB子路线仍开放；#29275只是初始CPU决策，无运行时配置、EP agreement、tail-layer guard、A2/A3匹配负载实测。#28465与#28975未合并，#28983未就绪。路线中的QoS、MoonEP A5、NZ验证、零拷贝迁移与跨层pool仍逐项等待实现和证据；保留原六份路线的历史边界，不把新增子项当新正式发行。"
             }
           ]
         }
