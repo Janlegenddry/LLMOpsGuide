@@ -1,0 +1,36 @@
+---
+import {retirementCases,retirementFrame} from '../lib/resource-retirement.mjs';
+const initial=retirementFrame('nixl-stuck',3);
+const steps=['已有任务在途','停止新增提交','收集完成证据','判断资源退场'];
+const stateLabel={retained:'保留资源',blocked:'禁止过早回收',eligible:'具备回收资格',quarantine:'资源隔离'};
+---
+<section class="rr-box" data-retirement aria-labelledby="rr-title">
+ <header><small>机制实验 / RESOURCE LIFETIME</small><h3 id="rr-title">超时不是完成：从停止入场到退场决策</h3><p>对照直接回收与受控退场；选择本地 CUDA 或 NIXL 场景，逐步观察未决任务和资源所有权。抽象 CPU 教学模型，无实测时间、设备访问或故障复现。</p></header>
+ <div class="rr-controls" data-rr-controls hidden><label>场景 <select data-rr-case>{retirementCases.map(c=><option value={c.id} selected={c.id==='nixl-stuck'}>{c.label}</option>)}</select></label><button type="button" data-rr-play aria-pressed="false">播放</button><button type="button" data-rr-next>下一步</button><input aria-label="退场进度" data-rr-seek type="range" min="0" max="3" value="3" /></div>
+ <ol class="rr-timeline">{steps.map((s,i)=><li data-rr-stage={i} data-active={i===3?'true':'false'}><b>0{i+1}</b>{s}</li>)}</ol>
+ <div class="rr-ledger" data-rr-state={initial.controlled}>
+  <div><small>入场状态</small><b data-rr-admission>已停</b></div><div><small>受控路径未决任务</small><b data-rr-pending>{initial.pending}</b><div class="rr-tasks" data-rr-tasks>{[1,2].map(i=><span data-task={i}>未决 {i}</span>)}</div></div><div><small>完成证据</small><b data-rr-proof>{initial.proof}</b></div>
+ </div>
+ <div class="rr-compare">
+  <article data-rr-direct={initial.direct}><h4>直接回收（反例）</h4><strong data-rr-direct-label>{stateLabel[initial.direct]}</strong><p>不把函数返回或超时解释成完成；初始仍有未决任务时直接回收不满足契约。</p></article>
+  <article data-rr-controlled={initial.controlled}><h4>受控退场</h4><strong data-rr-controlled-label>{stateLabel[initial.controlled]}</strong><p>确认终态才具备回收资格；未知时保留资源并隔离旧代际，新服务准入仍需另验。</p></article>
+ </div>
+ <p class="rr-note">CUDA 的本地同步与 NIXL 的传输终态是不同证据。进程级隔离可能占用显存，不能以“已隔离”代替容量或恢复验收。</p>
+ <noscript><p>当前静态反例：NIXL 预算耗尽、两项未决，禁止过早回收并保留资源。</p></noscript>
+</section>
+<script>
+import {retirementFrame} from '../lib/resource-retirement.mjs';
+const root=document.querySelector<HTMLElement>('[data-retirement]');if(root){
+ const select=root.querySelector<HTMLSelectElement>('[data-rr-case]')!,seek=root.querySelector<HTMLInputElement>('[data-rr-seek]')!,play=root.querySelector<HTMLButtonElement>('[data-rr-play]')!,next=root.querySelector<HTMLButtonElement>('[data-rr-next]')!,motion=matchMedia('(prefers-reduced-motion: reduce)');
+ const stateLabels={retained:'保留资源',blocked:'禁止过早回收',eligible:'具备回收资格',quarantine:'资源隔离'};
+ let step=3,timer:number|undefined,watched=false;
+ const el=(s:string)=>root.querySelector<HTMLElement>(s)!;
+ const draw=()=>{const f=retirementFrame(select.value,step);seek.value=String(step);root.querySelectorAll<HTMLElement>('[data-rr-stage]').forEach((n,i)=>n.dataset.active=String(i===step));el('[data-rr-admission]').textContent=f.admission==='open'?'开放':'已停';el('[data-rr-pending]').textContent=String(f.pending);el('[data-rr-proof]').textContent=f.proof;el('[data-rr-state]').dataset.rrState=f.controlled;el('[data-rr-direct]').dataset.rrDirect=f.direct;el('[data-rr-controlled]').dataset.rrControlled=f.controlled;el('[data-rr-direct-label]').textContent=stateLabels[f.direct as keyof typeof stateLabels];el('[data-rr-controlled-label]').textContent=stateLabels[f.controlled as keyof typeof stateLabels];root.querySelectorAll<HTMLElement>('[data-task]').forEach((n,i)=>{n.hidden=i>=f.pending});};
+ const stop=()=>{if(timer!==undefined)clearInterval(timer);timer=undefined;play.textContent='播放';play.setAttribute('aria-pressed','false')};const manual=()=>{watched=true;stop()};const start=()=>{stop();if(step===3)step=0;draw();play.textContent='暂停';play.setAttribute('aria-pressed','true');timer=window.setInterval(()=>{step++;draw();if(step===3)stop()},1200)};
+ el('[data-rr-controls]').hidden=false;select.onchange=()=>{manual();step=3;draw()};seek.oninput=()=>{manual();step=Number(seek.value);draw()};next.onclick=()=>{manual();step=(step+1)%4;draw()};play.onclick=()=>{watched=true;timer===undefined?start():stop()};
+ motion.addEventListener('change',()=>{if(motion.matches)stop()});document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){if(!watched&&!motion.matches){watched=true;start()}}else stop()},{threshold:.2}).observe(root);draw();
+}
+</script>
+<style>
+.rr-box{border:1px solid #bed1d9;background:#f4f8fa;border-radius:12px;padding:clamp(12px,2vw,22px);margin:1.2rem 0;color:#213b47}.rr-box header small{font-size:.72rem;color:#287488;font-weight:700}.rr-box h3{margin:.3rem 0;color:#203744;font-size:1.3rem}.rr-box p{color:#526872;line-height:1.6;font-size:.83rem}.rr-controls{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:.8rem 0}.rr-controls label{display:flex;align-items:center;gap:.35rem;max-width:100%;font-size:.8rem}.rr-controls select,.rr-controls button{min-height:40px;border:1px solid #9db6c0;border-radius:6px;background:white;color:#213b47;padding:.4rem;max-width:100%;font-size:.8rem}.rr-controls label select{min-width:0}.rr-controls input{flex:1;min-width:80px;accent-color:#287488}.rr-box [hidden]{display:none!important}.rr-timeline{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem;list-style:none;padding:0;margin:.75rem 0}.rr-timeline li{border:1px solid #b4c9d2;border-radius:7px;background:#e9eff2;padding:.6rem;font-size:.8rem;line-height:1.4}.rr-timeline li b{display:block;color:#287488;font-size:.7rem}.rr-timeline li[data-active=true]{background:#cbe8e8;box-shadow:inset 0 0 0 2px #287488}.rr-ledger{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem}.rr-ledger>div,.rr-compare article{background:white;border:1px solid #c2d1d7;border-radius:7px;padding:.7rem;min-width:0}.rr-ledger small,.rr-ledger b{display:block;overflow-wrap:anywhere}.rr-ledger small{font-size:.68rem;color:#58717b}.rr-ledger b{font-size:1.1rem;margin:.25rem 0}.rr-tasks{display:flex;gap:.3rem;flex-wrap:wrap}.rr-tasks span{font-size:.65rem;background:#fff0d3;color:#805221;border:1px solid #e3bf7a;border-radius:3px;padding:.2rem}.rr-compare{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.6rem}.rr-compare h4{font-size:.83rem;margin:0 0 .3rem}.rr-compare strong{font-size:1rem;color:#287488}.rr-compare [data-rr-direct=blocked],.rr-compare [data-rr-controlled=quarantine]{background:#fff0d3;border-color:#d7a858}.rr-compare [data-rr-controlled=eligible]{background:#e1f2e9;border-color:#a7cdb6}.rr-compare p{margin:.3rem 0 0}.rr-note{margin:.7rem 0 0;font-size:.75rem!important}@media(max-width:560px){.rr-timeline{grid-template-columns:repeat(2,minmax(0,1fr))}.rr-ledger{grid-template-columns:1fr 1fr}.rr-ledger>div:last-child{grid-column:1/-1}.rr-compare{grid-template-columns:1fr}}
+</style>

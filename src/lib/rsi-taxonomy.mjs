@@ -31,6 +31,7 @@ const entries={
  'drex-decision-model-serving-contract':['related','diagnose','决策模型的服务质量与计量标准'],
  'vllm-sleep-drain-wake-control-race':['related','promote','排空、唤醒与完整服务准入的状态一致性'],
  'vllm-resumable-streaming-output-ledger-contract':['related','verify','生成、连接、交付与确认分别记账'],
+ 'async-resource-retirement-cuda-vmm-nixl-contract':['related','promote','异步资源排空、隔离和代际恢复契约'],
  'evolving-infra-agent-branch-kv-refcount-phase-contract':['related','experiment','分支引用、KV 生命周期与 P/D 角色切换']
 };
 export function classifyRsi(record){

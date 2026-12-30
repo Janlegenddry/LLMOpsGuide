@@ -165018,5 +165018,767 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "async-resource-retirement-cuda-vmm-nixl-contract",
+    "kind": "analysis",
+    "title": "推理服务退场｜CUDA Graph 与 NIXL：为何控制面已返回，显存却还不能回收？",
+    "summary": "12/29 SGLang #62956/#62980 与 vLLM #78793/#78832（两条修复均开放）：对照本地 kernel 排空、异步传输账本与隔离 arena；固定源码局部 CPU AST 校验退场顺序、在途和失败条件，不外推生产或 GPU 实测。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "vLLM",
+      "GPU 通信",
+      "故障分析",
+      "服务调度",
+      "推理 RSI"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang issue #62956 · VMM graph input 退场问题",
+        "url": "https://github.com/sgl-project/sglang/issues/62956",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang community",
+          "status": "attributed",
+          "note": "作者 RTX PRO 5000 实验及讨论；未独立实机验证。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang PR #62980 · 本地 kernel 排空",
+        "url": "https://github.com/sgl-project/sglang/pull/62980",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang community",
+          "status": "attributed",
+          "note": "开放 PR ad91bc5，作者 RTX 5090 局部测试与明确未测多卡。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "SGLang 原始 VMM 函数固定版本",
+        "url": "https://github.com/sgl-project/sglang/blob/0bcaed99456df5bdaf9a7036ca66eac81d91e4a1/python/sglang/srt/utils/cuda_vmm_utils.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "原始 close 与 release_mappings；直接下载并局部 AST。"
+        }
+      },
+      {
+        "title": "SGLang PR 版本 VMM 函数",
+        "url": "https://github.com/eust-w/sglang/blob/ad91bc5ec45007602dc70747a53871484fa8eefe/python/sglang/srt/utils/cuda_vmm_utils.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "候选源码固定 SHA；局部 AST 对照。"
+        }
+      },
+      {
+        "title": "vLLM issue #78793 · sharded NIXL 权重同步退场",
+        "url": "https://github.com/vllm-project/vllm/issues/78793",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM community",
+          "status": "attributed",
+          "note": "作者 RTX PRO 5000 / UCX 观察；非 KV connector。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "vLLM PR #78832 · 保留未完成 receive arena",
+        "url": "https://github.com/vllm-project/vllm/pull/78832",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM community",
+          "status": "attributed",
+          "note": "开放 PR cfdff8c，作者 RTX 2070 / UCX、单卡测试及失败状态假设。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "vLLM 原始 sharded NIXL 实现",
+        "url": "https://github.com/vllm-project/vllm/blob/8f66f59cca2be36122b3a3f4d62fbbe48802c00e/vllm/distributed/weight_transfer/sharded_nixl_engine.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "固定源码 get、read_done、unpin。"
+        }
+      },
+      {
+        "title": "vLLM 候选 sharded NIXL 实现",
+        "url": "https://github.com/sarvadnya2030/vllm/blob/cfdff8c9511c8dfa8ad5acc9df2b09733ba515be/vllm/distributed/weight_transfer/sharded_nixl_engine.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "固定候选 _settle_reads / _finish_reads 与读取账本；CPU 局部 AST。"
+        }
+      },
+      {
+        "title": "vLLM sharded engine 原始退场链",
+        "url": "https://github.com/vllm-project/vllm/blob/8f66f59cca2be36122b3a3f4d62fbbe48802c00e/vllm/distributed/weight_transfer/sharded_engine.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "_drop_plan / shutdown 原样固定源码。"
+        }
+      },
+      {
+        "title": "SGLang CustomAllReduceV2 原始 close",
+        "url": "https://github.com/sgl-project/sglang/blob/0bcaed99456df5bdaf9a7036ca66eac81d91e4a1/python/sglang/srt/distributed/device_communicators/custom_all_reduce_v2.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "上层 close / __del__ 退场顺序。"
+        }
+      },
+      {
+        "title": "NVIDIA CUDA Driver API · Virtual Memory Management",
+        "url": "https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__VA.html",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "blog",
+          "publisher": "NVIDIA",
+          "status": "attributed",
+          "note": "API 语义：VA 预留、映射、解除映射与释放地址不同于运行任务的完成。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "根据固定源码及作者公开 PR，两条候选 分别显式增加本地 CUDA 排空与未终止读资源保留。",
+        "sourceIndices": [
+          1,
+          3,
+          5,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "资源回收必须基于执行与传输终态，不应依赖管理操作成功。",
+        "sourceIndices": [
+          1,
+          5,
+          8
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实多 rank / 多机、H20/910、正式版本与生产 SLO 未验证。",
+        "sourceIndices": [
+          1,
+          5
+        ]
+      }
+    ],
+    "questions": [
+      "如何在停止新提交后核验每个执行者和未完成读请求？",
+      "资源隔离长期累积时，如何定义重启及重新准入条件？",
+      "两个修复在真实多 rank / 多机环境中能否满足完整输出与恢复 SLO？"
+    ],
+    "related": [
+      {
+        "title": "vLLM Sleep/Wake 控制竞态",
+        "path": "/radar/vllm-sleep-drain-wake-control-race/"
+      },
+      {
+        "title": "Mooncake P/D 角色切换排空",
+        "path": "/radar/sglang-mooncake-pd-role-switch-executor-drain/"
+      },
+      {
+        "title": "推理 RSI 专题：独立验收",
+        "path": "/rsi/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "对照 12 月 29 日两条公开问题及尚未合并的修复，结合固定源码局部 CPU AST 与独立教学状态机。侧重模型服务退场与恢复治理，不是漏洞复现指南；不运行 GPU 故障实验，也不证明 H20、Ascend、生产流量或正式发行版受影响。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：管理操作返回，不等于异步资源已经安全退场",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "两种故障有同一个生命周期不变量：先停止新增引用，再取得执行完成的证据，最后回收地址或接收区。同步接口、异常返回、超时、句柄释放都不能自动证明数据面不再访问内存。SGLang 候选在本地 GPU 排空后解映射；vLLM 候选跨传输异常保留未终止资源，未知则隔离。两者均不能直接当生产修复。",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                5,
+                10
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "SRE 最值得沉淀的不是一个额外的 sleep，而是按资源代际和真实持有者可核验的退场契约。任何改动都要区分管理返回时间、数据面终态时间、资源实际释放时间和恢复服务时间。",
+              "sourceIndices": [
+                1,
+                5,
+                8
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：地址、物理内存、执行和控制状态各有生命周期",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "CUDA VMM 可以先预留 VA、将实际分配映射到 VA、设置访问权限，最后分别解除映射和释放地址。映射存在不等于 kernel 已结束；同一物理 allocation 可能有多个进程的独立导入引用。",
+              "sourceIndices": [
+                2,
+                10
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "另一条是 vLLM sharded_nixl 权重传输，不是 P/D KV connector：trainer 提供 bucket，worker 将数据拉入已注册 receive arena；同步过程出现异常时，仍可能有其他传输未结束。_drop_plan 与 shutdown 分别负责上层计划及 API 退场。",
+              "sourceIndices": [
+                4,
+                6,
+                8
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：排空本地 CUDA 与隔离未终止传输是两种动作",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两类异步资源退场：同一安全不变量，不同完成证据",
+              "caption": "原创机制关系：CUDA 计算流本地排空与 NIXL 传输句柄不能混用；不是原始实测时序。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5,
+                6,
+                7,
+                8,
+                10
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "CUDA Graph / kernel",
+                  "detail": "本地 stream 仍可能读 VMM VA",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "停止入场并排空",
+                  "detail": "本地 device 完成证据",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "c",
+                  "label": "解除本地 VA",
+                  "detail": "unmap 后再释放地址预留",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "d",
+                  "label": "重新准入",
+                  "detail": "多 rank 与完整输出另验",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "e",
+                  "label": "NIXL READ",
+                  "detail": "异步写入 receive arena",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "f",
+                  "label": "持久 READ 账本",
+                  "detail": "异常退出仍保留未完成句柄",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "终态或隔离",
+                  "detail": "确认完成才 unpin；未知则保留",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "h",
+                  "label": "新代际 / 回收",
+                  "detail": "持有资源不等于可继续服务",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "to": "b",
+                  "label": "停止新引用",
+                  "from": "a"
+                },
+                {
+                  "to": "c",
+                  "label": "本地完成",
+                  "from": "b"
+                },
+                {
+                  "to": "d",
+                  "label": "验证新路径",
+                  "from": "c"
+                },
+                {
+                  "to": "f",
+                  "label": "计入在途",
+                  "from": "e"
+                },
+                {
+                  "to": "g",
+                  "label": "确认终态",
+                  "from": "f"
+                },
+                {
+                  "to": "h",
+                  "label": "隔离或释放",
+                  "from": "g"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "CUDA VMM · 本地执行与 VA 映射",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "NIXL · 异步传输与接收 arena",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "SGLang 原始 VmmGraphInputManager.close() 有映射便直接进入 release_mappings；后者解除每个 mapped chunk 并释放 VA reservation。候选 ad91bc5 保留无映射早退，再在本地设备同步后进入释放链。上层 CustomAllReduceV2.close / __del__ 会调用它，但其余 workspace 资源、全局入场和异常全链并未由该局部修改直接证明。",
+              "sourceIndices": [
+                2,
+                3,
+                9
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "vLLM 原始 get() 的在途列表是方法局部；候选 cfdff8c 把它保存在 consumer。issue 会检查旧读取是否已收敛，unpin 与 close 先 settle；若预算内还存在未终止读取，保留 agent、arena、read list 到进程级 _stuck，而不是正常解除注册。对于已经报告异常的句柄，_poll_reads 将其从账本移除；其底层是否停止访问仍是独立合同。",
+              "sourceIndices": [
+                6,
+                7,
+                8
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "不能把 CUDA synchronize 替换为传输端完成证明。它等待本地 CUDA 工作；外部异步 DMA/通信的完成与失败语义须由传输 API、注册区和端点生命周期独立证实。反过来，通信完成也不证明本地计算对已收到数据的最后一次使用完成。",
+              "sourceIndices": [
+                1,
+                5,
+                7,
+                10
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：分开看作者单卡实验、候选验证和正式版本状态",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "12 月 29 日作者自测，不是本站 GPU 测量",
+              "columns": [
+                "来源与边界",
+                "对照结果",
+                "仍没有得到的证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "SGLang #62956 · RTX PRO 5000",
+                    "作者原始路径报告 CUDA illegal address；同步后 checksum 正常",
+                    "多 rank / H20 / 线上版本"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "#62980 · RTX 5090，driver 580.196.07",
+                    "旧 3/3 失败；候选 6/6 通过、复制数据正确；忙设备 close 等约 95 ms，空闲前后约 0.2 ms",
+                    "多 GPU 测试未运行；PR 仍开放"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "vLLM #78832 · RTX 2070，NIXL 1.6 / UCX",
+                    "七条新增测试旧失败、候选通过；总 26 个测试通过",
+                    "多 GPU / 多节点 / IB / NVLink 未测"
+                  ],
+                  "sourceIndices": [
+                    5
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "#78832 · 独立局部传输负例",
+                    "作者报告仅释放句柄不足；保留 arena 后三轮未观察到下一分配数据受影响",
+                    "真实 failed 状态是否已停止写入仍未验证"
+                  ],
+                  "sourceIndices": [
+                    5
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "固定源码检查",
+                    "两条 PR 在 12:21 核对为 open、merged=false；分别固定 ad91bc5、cfdff8c",
+                    "尚无正式版本、CI 多卡实测及生产回归证明"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5,
+                    7
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "结果只对报告列出的硬件与自测条件负责。不能将 95 ms 当作 SGLang 稳态推理开销，也不能用单卡 NIXL 正常权重同步输出替代异常路径、多 rank 一致性和新版本语义验收。",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：阻塞排空、隔离泄漏和故障域",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "本地同步移除早回收风险，但关闭时间会包含尚未完成的工作；必须划清关闭路径与请求热路径，避免无意给每个 token 加全设备同步。PR 作者认为各 rank 独立映射和导入持有即可保护 peer；社区讨论建议 barrier。当前没有多卡证据，不能把 barrier 当唯一答案，也不能认定局部等待充分。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                10
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "保留不可确认的接收区可避免过早复用，却可能使进程显存持续占用。每次故障要有旧代际隔离、留存字节、隔离时长、剩余容量及重启边界；若持续积累则隔离实例并使用经过验收的恢复路径，不把继续接受新工作自动视为安全。候选本身没有证明生产可用的预算或告警。",
+              "sourceIndices": [
+                5,
+                7,
+                8
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：把关停、异常和重建都设计成独立验收路径",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "先查实际引擎镜像、通信组件、公开 commit 与功能开关；只有确实走相应 CustomAllReduceV2 VMM / sharded_nixl 权重同步路径才作进一步关联。普遍 GPU 700、Xid、RDMA error 或空闲卡本身不能唯一定位同一根因。",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                6,
+                9
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "需要的事实链：停止新提交的时间戳、当前 rank/代际、CUDA stream/event 或 transfer completion、未决读数量、隔离字节与释放确认；随后核对新代际加载完成、完整输出一致性、服务 SLO 及重启/回退。给真实服务的验收须包含正常路径和异常后恢复，而不是把管理接口 HTTP 200 当最后一个 gate。",
+              "sourceIndices": [
+                1,
+                5,
+                7,
+                8
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "不要在生产实例上刻意触发非法访问或清空共享显存。使用独立测试资源、受控的故障注入与测试命名空间，先确认回退和隔离策略，再逐步覆盖分布式拓扑。",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 检查：固定函数顺序与未决账本",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "直接从四份固定源码抽取局部 AST，替换为无 GPU、无网络的事件 Stub",
+              "columns": [
+                "测试条件",
+                "实际 CPU 观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "SGLang 无映射关闭（两版本）",
+                    "无 sync / release 调用",
+                    "仅控制流"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "SGLang 有映射关闭（两版本）",
+                    "旧 release；候选 sync → release",
+                    "不证明真实等待耗时"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "NIXL 完成 / 稍后完成",
+                    "poll 到终态再 unpin",
+                    "模拟时钟和 transport"
+                  ],
+                  "sourceIndices": [
+                    7
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "NIXL 持续未终止 / 失败与另一个在途并存",
+                    "保留进程级 agent 与 arena；无 unpin",
+                    "不执行 DMA 或真实异常"
+                  ],
+                  "sourceIndices": [
+                    7
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "NIXL 已报告失败，另一读取完成",
+                    "局部方法最终 unpin",
+                    "真实 FAILED 是否停止写是未证实假设"
+                  ],
+                  "sourceIndices": [
+                    5,
+                    7
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "NIXL close 时仍在途",
+                    "_stuck 保留 agent/arena；API 当前 agent 被清除",
+                    "仅替身对象；无法证明实际底层资源行为"
+                  ],
+                  "sourceIndices": [
+                    7
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "教学回放另建独立状态机：选择本地 CUDA 或 NIXL、完成证据和未知状态，比较直接回收与受控退场。所有状态为合成事实，不提供 GPU 故障复现参数。",
+              "sourceIndices": [
+                2,
+                3,
+                6,
+                7
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：四张账同时闭合才宣布恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线前建议（未执行真实 GPU / NPU）",
+              "columns": [
+                "账本",
+                "独立通过条件",
+                "反例 / 处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "入场与代际",
+                    "停止新提交且仅当前代际允许入场",
+                    "旧 callback 后到达，不得污染新代际"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "本地执行",
+                    "最后一个关联 stream/event 完成，所有 relevant rank 证据齐",
+                    "仅观察 CUDA API 返回或单 rank idle 不充分"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "传输 / 资源",
+                    "所有在途对象终态；未知保留原 arena，记账并设置隔离回收策略",
+                    "仅超时或 handle release，不予复用"
+                  ],
+                  "sourceIndices": [
+                    5,
+                    6,
+                    7,
+                    8
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "服务恢复",
+                    "新代际 Ready、正确完整输出、资源预算、同 workload SLO 与可回退",
+                    "状态、输出或资源任一不明则阻断灰度"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    5,
+                    7
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：两条修复的分布式边界与后续版本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#62980 仍开放；多 GPU、跨 rank 物理引用和完整上层 workspace 退场未实测。#78832 仍开放；真实失败状态、传输 backend 停止语义、进程级保留资源的长期预算及多机路径未实测。对照固定版本仅证明局部代码和作者环境，不能断言正式 v1.0.1 / v0.36.0 或 Guanzhi 的 H20/910 环境存在同一问题。",
+              "sourceIndices": [
+                1,
+                5,
+                7
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
