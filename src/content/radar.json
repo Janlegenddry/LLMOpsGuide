@@ -183962,5 +183962,724 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-pcp-mtp-hidden-state-lifetime-overlap",
+    "kind": "analysis",
+    "title": "Ascend PCP × MTP｜为什么全局 hidden-state 在 draft 阶段仍占着显存？",
+    "summary": "开放 #29452：延后一次 global rows 恢复到 sampler 局部，避免与 sharded MTP 工作集重叠；理论 BF16 30k×6144 为 351.56 MiB/rank，实际 NPU peak 待测。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "NPU/昇腾",
+      "vLLM",
+      "投机解码",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 PR #29452：PCP/MTP hidden-state lifetime",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29452",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定基线 sample_tokens",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/3b80e093ed07e54225da8130aa63322bc5373d28/vllm_ascend/worker/v2/model_runner.py#L443-L475",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 sample_tokens gate 和 finally",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/60de7f5c80f21e7ba859dd4632df994781139087/vllm_ascend/worker/v2/model_runner.py#L443-L495",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 sampler 恢复",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/60de7f5c80f21e7ba859dd4632df994781139087/vllm_ascend/worker/v2/model_runner.py#L1445-L1470",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 PCP gate 与 restore_for_sampling",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/60de7f5c80f21e7ba859dd4632df994781139087/vllm_ascend/worker/v2/pcp_manager.py#L658-L697",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 restore_hidden_states 与 padding",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/60de7f5c80f21e7ba859dd4632df994781139087/vllm_ascend/worker/v2/pcp_manager.py#L611-L631",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "作者 regression test",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/60de7f5c80f21e7ba859dd4632df994781139087/tests/ut/worker/test_model_runner_v2.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributors",
+          "status": "attributed",
+          "note": "公开候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "候选仅改变 eligible PCP + sharded MTP prefill 的 restored hidden 引用范围，而不减少恢复次数。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "30k × 6144 × 2 = 368,640,000 B 是理论单rank活跃张量，非实测峰值。",
+        "sourceIndices": [
+          0,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实HCCL、NPU峰值、端到端准确率与性能尚未验证。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "PCP global rows 和 local draft rows 为什么同时存在？",
+      "理论释放 351.56 MiB 为什么可能没有 NPU 峰值收益？",
+      "什么分支不应该启用延迟恢复？"
+    ],
+    "related": [
+      {
+        "title": "Ascend PCP 长回答效果验收",
+        "path": "/radar/vllm-ascend-pcp-long-answer-quality-gate/"
+      },
+      {
+        "title": "RecoverSSM 的 PCP 全局状态",
+        "path": "/radar/vllm-ascend-recoverssm-pcp-global-step/"
+      },
+      {
+        "title": "MTP2 Host KV 长度镜像",
+        "path": "/radar/ascend-v030-serial-mtp2-rejection-kv-length-mirror/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放 #29452；固定 base 3b80e093 / candidate 60de7f5c；作者 CPU/Gloo 与本站 52 次实际源码 AST stub 分开。不运行 Torch/NPU/HCCL/模型，不宣称峰值收益。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：少持有一次全局张量，并不等于少做一次通信",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "Ascend #29452 开放候选针对 PCP + sharded MTP：旧 V2 上游采样父栈把 global hidden rows 持有过 MTP proposal，即使 draft 只需要 local shard。候选仅在满足特定条件时推迟到 _sample_impl 恢复 global rows，结束后不让父栈继续拥有该引用；恢复仍做一次，采样看到的 global rows 应相同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "以每调度步 30,000 global tokens、hidden width 6,144、BF16 为例，理论全局张量 368,640,000 B（351.5625 MiB）/rank；其与 draft 工作集的生命期重叠有机会消失。但真实 NPU 峰值可能不降、缓存分配器 reserved 也不一定变化。该 PR 未提供硬件端到端验证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：PCP 切分长输入，采样与 draft 却需要不同的 rows",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "PCP prefill context parallelism 将同一调度步的 token/序列计算分给多 rank，而采样恢复全局 token 顺序，可能包含 padding 对齐。sharded MTP draft 使用本地 rows；需区分 hidden-state bytes 与 KV cache bytes、模型权重及 logits。这里不是 KV 量化，也不是减少 PCP 通信次数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "宽度乘以每步 global rows 乘 dtype bytes 才是此单张量理论存储；整个长 prompt 可能分多 step，不能直接用 max_model_len 或输入总 token 数代替每步 rows。PCP16 的总和是每 rank 重复持有的 16 份，而非单卡节省。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：恢复动作不变，改变持有范围",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同样恢复一次全局 hidden rows，改变的是父栈持有的引用",
+              "caption": "原创示意：当前 token step 的 PCP local shard 与 global rows；仅比较 sharded MTP、real prefill、最后PP rank、无额外消费者。全局 tensor 大小不是 NPU peak。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "旧：本地 shard",
+                  "detail": "PCP rank 的局部hidden",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "b",
+                  "label": "父栈恢复全局",
+                  "detail": "父 sample_tokens 持有全量rows",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "Sampler",
+                  "detail": "LM-head读取全局rows",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "MTP proposal",
+                  "detail": "全局引用仍在，局部draft同时工作",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "候选：本地 shard",
+                  "detail": "父 sample_tokens 保持local rows",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "f",
+                  "label": "Sampler 内恢复",
+                  "detail": "一次恢复全局，正确的row顺序",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "g",
+                  "label": "Sampler 结束",
+                  "detail": "局部 global 引用退出，无别名时释放",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "h",
+                  "label": "MTP proposal",
+                  "detail": "父栈仍只持有本地rows",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "restore"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "global rows"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "仍持有引用"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "local + metadata"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "sample结束"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "global不再活跃"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧：父栈保留",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选：采样后释放",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "基线在 super().sample_tokens 内由 restore_for_sampling 返回恢复后的主 hidden tensor；该局部变量在后续 proposal 仍活跃。候选设置 per-step defer_sampling_restore，PCP 返回 local rows + global batch metadata。_sample_impl 开头恢复 global rows，随后原 LM-head 非TP或TP路径计算；采样返回后局部引用退出。finally 重置 flag，异常也不能泄漏到下一 step。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "仅 is_last_pp_rank、有 speculator 且 method=mtp，默认 sample、sharded prefill、有 restore index、非 dummy、真正 prefill，无 aux hidden/connector 和 prompt scoring 才启用。pure decode、treated-as-decode、replicated draft、其他 speculative methods 等沿旧路径。LM-head TP 的既有 prompt scoring 限制保持。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者 CPU/Gloo 与实际 NPU 验证分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开 PR 作者实验，非本站设备。",
+              "columns": [
+                "证据",
+                "观察",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CPU source harness",
+                    "3个 vLLM pin 各 28 paired cases；采样 rows、draft输入和collective数一致",
+                    "device/model stub；每版本18 pass+1 skip"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实双进程 CPU Gloo",
+                    "17 paired cases，每rank34次真实 all-gather",
+                    "不是 HCCL/NPU"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "合成 30k×6144 BF16",
+                    "proposal entry 的 restored tensor 活跃存储 368,640,000 B→0",
+                    "无外部alias，仅 reference lifetime"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "包级回归",
+                    "环境缺 vllm.utils.torch_utils，pytest collection未完成",
+                    "不能视为全包测试通过"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "硬件验证",
+                    "等待 multi-card PCP/MTP、mixed batch、graph replay、LM-head TP 等验证",
+                    "NPU峰值/accuracy/throughput仍未知"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "本站独立用固定源码 AST + mock parent/rows/gather 验证控制流，不安装 torch、不执行真实通信；与作者 Gloo 以及作者合成张量测量严格区分。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：别把全局 tensor 的引用删除误当成 NPU 内存下降",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "BF16 hidden width 6144、无额外 padding 或 aliases 的理论量。",
+              "columns": [
+                "每步 global tokens",
+                "每 PCP rank",
+                "PCP16 累计"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "8192",
+                    "96 MiB",
+                    "1.50 GiB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "16384",
+                    "192 MiB",
+                    "3.00 GiB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "30000",
+                    "351.56 MiB",
+                    "5.49 GiB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "65536",
+                    "768 MiB",
+                    "12.00 GiB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "Allocator 可能保留已释放 memory block，硬件 peak 可能发生在 restore、模型 forward、通信 workspace 或另外的阶段，实际节省为零也完全可能。应分别记录 allocated、reserved、峰值位置、padding 和并发。不要据此直接降低安全余量或增大 token budget。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：长上下文 OOM 要看“重叠阶段”，不只看权重 + KV",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "对于 Ascend 910 系列，先定位 OOM 所在的调度步、PCP rank、global token rows、hidden width/dtype、是否 MTP、aux/prompt scoring、图模式。采样阶段与 draft proposal 同时持有内存才是本候选的切入点；NPU HCCL collective 顺序、row order 和全局输出语义必须保持。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "隔离环境同版本同模型、输入、调度预算、硬件、并发和随机种子，对照官方已有 V2 与候选，每 step 记录 restore call 次数、张量shape、真实内存peak、acceptance length、TTFT、TPOT、完整结果及reload后恢复；不能拿 H20/非 PCP 或只测一个短请求替代。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU：52 次真实源码方法调用，验证条件门与引用生命期",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定基线/候选实际 sample_tokens、_sample_impl、restore_for_sampling AST；简化 parent、Tensor rows、gather 和设备。",
+              "columns": [
+                "场景",
+                "旧路径 parent 所持rows",
+                "候选 parent 所持rows"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "real prefill + sharded MTP 默认采样",
+                    "global [1,2,3,4]；global 引用仍活跃",
+                    "local [1,3]；采样 global 引用退出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "pure decode/dummy/缺restore index",
+                    "global",
+                    "global，门未开启"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "replicated/no speculator/非last PP/custom sampler",
+                    "global",
+                    "global，门未开启"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "aux / connector / prompt scoring / fixed scores / eagle3",
+                    "global",
+                    "global，门未开启"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "13场景×正常/注入异常×2版本",
+                    "采样 rows 均相同，模拟恢复恰1次",
+                    "eligible 才改变引用；finally 后 flag=false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "本地只模拟非 LM-head TP 分支、无真实 tensor bytes 和实际 vLLM 父栈，证明上述固定方法在该简化调用上下文里的分支和弱引用观察；非端到端验证、非性能测试。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：引用生命期、行顺序、内存峰值分别证明",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议的独立硬件验收。",
+              "columns": [
+                "阶段",
+                "通过证据",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "eligible真实PCP MTP",
+                    "采样恢复一次且row order一致，proposal前无不必要的global引用",
+                    "只看理论内存公式"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "不适用门和异常",
+                    "decode/dummy/aux/scoring/replicated/custom sampler 不误入；下一步不中毒",
+                    "只跑 happy path"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "硬件性能",
+                    "同负载各rank allocated/reserved与峰值时间；TTFT/TPOT、goodput、draft接受率",
+                    "将累计16卡量算作单卡节省"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务稳定性",
+                    "长短混合请求、实际完成语义、一致输出和异常恢复",
+                    "只看到 Ready 或 allocator 指标下降"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：开放 PR，HCCL/NPU 与生产适用范围",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "截至 12 月 30 日 16:42 北京，#29452 公开候选未合并。作者明确称 A3/A5 sharded MTP 理论模型相同，但多卡真实 runtime、图模式、LM-head TP、准确率和内存峰值均未完成；不能由此断言所有 910B/910C、现有 vLLM-Ascend 服务均受益。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
