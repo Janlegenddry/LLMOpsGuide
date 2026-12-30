@@ -79915,9 +79915,9 @@
     "id": "agent-trace-replay-workload-fidelity-llmd",
     "kind": "analysis",
     "title": "真实 Agent 负载回放：为什么保留跨会话共享 Prefix，才能发现容量与路由问题？",
-    "summary": "补录IBM/Red Hat 11月19日研究：目标模型trace仅达公共trace约半最优并发、60%每卡吞吐，跨session共享工具定义暴露路由偏置。固定Inference Perf v0.7.1依赖图、失败传播、工具替换与marker；11组实际函数CPU反例，回放不等于模型质量。",
+    "summary": "补录IBM/Red Hat 11月19日研究：目标模型trace仅达公共trace约半最优并发、60%每卡吞吐，跨session共享工具定义暴露路由偏置。固定Inference Perf v0.7.1依赖图、失败传播、工具替换与marker；11组实际函数CPU反例，回放不等于模型质量。 12/30补充Particle生产形态回放否决调度优化：微基准短请求p99改善，回放全请求p99与吞吐反向。",
     "publishedAt": "2026-11-19",
-    "reviewedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
     "topics": [
       "vLLM",
       "SGLang",
@@ -80018,6 +80018,28 @@
           "note": "公开论文作者结果；本站未独立复测原始部署。"
         },
         "accessedAt": "2026-12-29"
+      },
+      {
+        "title": "Particle TraceBench Agentic：调度候选被回放否决",
+        "url": "https://particle.ai/blog/tracebench-agentic",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Particle engineering team",
+          "status": "attributed",
+          "note": "作者公开工程实测，微基准短请求与回放全请求为两个实验人口；CPU/GPU overlap是作者推测。"
+        }
+      },
+      {
+        "title": "TraceBench固定 README 与数据边界",
+        "url": "https://github.com/ParticleAI/tracebench/blob/14cecc7c0c2f8a08d013eb9d9850755b3d011932/README.md",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "ParticleAI",
+          "status": "attributed",
+          "note": "公开runner与数据集，合成token、不测真实模型质量；默认dispatch lag 100ms。"
+        }
       }
     ],
     "claims": [
@@ -80090,7 +80112,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "2026-12-29补录IBM Research/Red Hat AI arXiv:2611.25905v1 (11/19)；另固定Inference Perf v0.7.1 fb31686a48d79682f761a4620101b961c5052874 (11/28)文档及选定实际函数。作者80任务、8×H200 coverage和四MoE部署证据与本站11组CPU测试分开；没有真实工具、GPU/NPU、API重放或生产数据。 根另独立核对官方tag commit及上述固定raw完整文件82,959B、116,997B、3,277B和实际行范围，未运行真实HTTP。",
+      "scope": "2026-12-29补录IBM Research/Red Hat AI arXiv:2611.25905v1 (11/19)；另固定Inference Perf v0.7.1 fb31686a48d79682f761a4620101b961c5052874 (11/28)文档及选定实际函数。作者80任务、8×H200 coverage和四MoE部署证据与本站11组CPU测试分开；没有真实工具、GPU/NPU、API重放或生产数据。 根另独立核对官方tag commit及上述固定raw完整文件82,959B、116,997B、3,277B和实际行范围，未运行真实HTTP。 12/30新增Particle TraceBench Agentic公开工程博客与固定README，作者B200案例与上述IBM研究分立；本站仅合成到达-排队算例。",
       "sections": [
         {
           "id": "conclusion",
@@ -80504,6 +80526,78 @@
                   ]
                 }
               ]
+            },
+            {
+              "type": "table",
+              "caption": "独立补录：Particle在4×B200 / SGLang + DSpark / DeepSeek V4.1 Flash 1214的调度对照（作者实测；与上表IBM研究不能混算）",
+              "columns": [
+                "负载与统计范围",
+                "原始 → 候选",
+                "决定证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "构造请求混合 · 短请求p99 TTFT",
+                    "155 → 85 ms",
+                    "每5条约1条32K–64K unseen prefix；短请求先调度有利"
+                  ],
+                  "sourceIndices": [
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "生产形态回放 · 全请求p99 TTFT",
+                    "371 → 443 ms",
+                    "原/候选配对重复，两次方向均退化"
+                  ],
+                  "sourceIndices": [
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "生产形态回放 · 全请求p99 TPOT",
+                    "9.22 → 11.23 ms",
+                    "尾延迟退化"
+                  ],
+                  "sourceIndices": [
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "生产形态回放 · 输出吞吐",
+                    "5842 → 5634 tok/s",
+                    "作者未采用候选"
+                  ],
+                  "sourceIndices": [
+                    8
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "作者候选是在下一个16K prefill chunk launch前再给短请求一次调度机会。作者怀疑CPU/GPU overlap下降导致GPU间隙，未独立证实。TraceBench公开5,000 coding episode、122,793顺序请求、25个窗口，抽取六周某免费端点筛选流量；合成文本/token保留共享及依赖，不能外推其他业务或模型质量。",
+              "sourceIndices": [
+                8,
+                9
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "另一个burst首轮的两引擎都完成1951 calls，最后新增episode到达186s，SGLang末响应246s、vLLM287s；尾段分别60/101s。这不是上述调度对照，不能合并成一项收益。收敛到固定episode开始、逐请求响应后加原暂停、最后终态完成，保留失败/driver lag。",
+              "sourceIndices": [
+                8
+              ],
+              "basis": "inference"
             }
           ]
         },
@@ -80706,6 +80800,28 @@
                   ],
                   "basis": "inference",
                   "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "固定到达与闭环负控",
+                    "同负载固定episode起点，内部按依赖与pause；记录最后到达、最后完成、失败、未完和driver lag。只在配对匹配前提下比较，不能用闭环自动降负载证明容量。"
+                  ],
+                  "sourceIndices": [
+                    8,
+                    9
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "冻结判据与首输出定义",
+                    "作者默认100ms dispatch-lag budget，TTFT可含reasoning、first content/tool单列；实际门禁按自身SLO预先定义。重新放宽deadline得出的goodput是重评分而非加速。"
+                  ],
+                  "sourceIndices": [
+                    8,
+                    9
+                  ],
+                  "basis": "inference"
                 }
               ]
             }

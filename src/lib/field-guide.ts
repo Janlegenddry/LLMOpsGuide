@@ -100,7 +100,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'原理',title:'Herschel 产业实证：线上机制→受控实验→专家放量',href:'/radar/herschel-production-inference-rsi-evidence-loop/#report-mechanism',task:'保留引发瓶颈的真实依赖、同负载独立验证；把作者测量与本地教学分开，并识别专家灰度职责。'},
       {stage:'公开案例',title:'EvoServe H20：饱和吞吐与重启失守',href:'/radar/evoserve-h20-restart-slo-rsi/#report-evidence',task:'分开两组负载，并核对重启单次复测的结论，不照抄吞吐数字。'},
       {stage:'动手验证',title:'RSInfer 独立冷启动验证矩阵',href:'/radar/rsinfer-cold-rebuild-release-gate/#report-experiments',task:'在站内实验矩阵中选择暖态、独立冷启动、回退对照，列出各组排除的假设。'},
-      {stage:'补充反例',title:'Harness：原则、目标、实证三层规则',href:'/harness/#principles-goals-empirical-research',task:'用完整成功下降或样本不匹配的负例测裁判，而不是新增一套通用准出平台。'},
+      {stage:'补充反例',title:'Particle：真实形态回放否决微基准优化',href:'/rsi/#tracebench-decision',task:'比较155→85ms与371→443ms时区分人口；固定到达、依赖、终态及driver lag，拒绝用小基准代替真实SLO。'},
     ],
     quiz:{context:'教学状态：候选在匹配暖态请求下吞吐提升 15%，完整输出和时延目标均通过；独立冷启动后的同组验证未通过。',question:'允许候选自动推全吗？',choices:[
       {label:'允许，既然平均吞吐明显提高。',feedback:'暖态提升并不能抵消独立冷启失败，尤其是重启/新副本后可能恢复到不同状态。'},
@@ -459,7 +459,7 @@ export const fieldPaths: FieldPath[] = [
     ],
     links:[
       {stage:'原理',title:'Herschel：保留触发依赖的受控实验',href:'/radar/herschel-production-inference-rsi-evidence-loop/#report-mechanism',task:'判断缩小部署后是否仍保留原瓶颈触发条件，而非只比较不同配置的峰值。'},
-      {stage:'公开案例',title:'IBM/Red Hat：目标Agent trace暴露路由偏置',href:'/radar/agent-trace-replay-workload-fidelity-llmd/#report-evidence',task:'分清会话token比值、真实共享prefix、每卡吞吐与作者现场容量测量，勿从输入P95推导延迟或质量。'},
+      {stage:'公开案例',title:'IBM/Red Hat：目标Agent trace暴露路由偏置',href:'/radar/agent-trace-replay-workload-fidelity-llmd/#report-evidence',task:'分清会话token比值、真实共享prefix与每卡吞吐；补读Particle调度否决对照，保留固定episode到达、依赖及最后终态，勿从输入P95推导延迟或质量。'},
       {stage:'动手验证',title:'Agent路由与调度对照实验',href:'/labs/agent-routing/',task:'比较prefix亲和与拥塞，并记录请求完成/归还槽，不把教学调度当实际llm-d复现。'},
       {stage:'补充反例',title:'请求级SLO与goodput门禁',href:'/radar/inference-request-level-slo-goodput-contract/#report-acceptance',task:'保留失败、错误后终态与取消的分母；在实际业务契约下选择匹配基线与受控复测。'},
     ],
