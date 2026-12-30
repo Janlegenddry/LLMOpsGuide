@@ -88,7 +88,7 @@ status: 持续更新
 #### 任务 7：用生产现象倒推证据（建议 5–8 小时）
 
 - 阅读：[请求级 SLO 与 goodput](/LLMOpsGuide/radar/inference-request-level-slo-goodput-contract/) → [GPU 不忙、TTFT 却高](/LLMOpsGuide/radar/sglang-nsys-profile-fault-domain-evidence/) → [推理排障路线](/LLMOpsGuide/field-guide/)。
-- 动手：[503 错误归因](/LLMOpsGuide/labs/endpoint-ejection/)；另选 Ready 后首次请求慢、P/D 交接或流式终态任一现象，操作对应实验，记录反例。
+- 动手：[503 错误归因](/LLMOpsGuide/labs/endpoint-ejection/)；另选 Ready 后首次请求慢、P/D 交接或流式终态任一现象，操作对应实验，记录反例。 然后完成[Goodput 与完整请求账](/LLMOpsGuide/labs/goodput/)，固定同一批请求，拒绝丢弃慢请求抬高成功者达标率的候选。
 - 巩固：模拟一次交付或故障复盘。固定 engine/image/模型/config/硬件/请求分布和时钟，先列两三个可区分的解释，再为每条列出能够推翻它的证据。把启动 Ready、真实流量、完整成功、首字及逐 token SLO 分开验收。
 - 通过条件：区分错误归因与错误码、可用性与结果正确性、排队和 kernel 时间；缺根因证据时明确未知。不因 HTTP 200、Pod Ready、nsys 命令成功或 GPU 均值偏低，就宣布服务恢复或定位完成。
 

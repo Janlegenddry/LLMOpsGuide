@@ -1,0 +1,88 @@
+---
+import {goodputLedger,goodputLabels,defaultSlo} from '../lib/goodput-lab';
+const lanes=[{id:'base',title:'基线',r:goodputLedger()},{id:'candidate',title:'候选 · 丢弃慢请求',r:goodputLedger('shed')}];
+const outcomes={good:'达标',late:'超阈值',error:'失败',unknown:'缺证',pending:'待揭示'};
+const num=(x)=>x==null?'—':Number(x.toFixed(1)).toString();
+---
+<section class="gp" data-gp aria-labelledby="gp-title">
+ <header class="gp-head"><div><p>01 / FIXED OFFERED COHORT</p><h2 id="gp-title">同一批请求，两种服务结果</h2></div><div class="gp-badge"><b>12</b> 条请求 / 10s 固定窗口</div></header>
+ <p class="gp-intro">每行对应同一请求 ID、到达时刻和计划生成长度。蓝色是首 token 等待，绿色区间是首至末 token，细线尾巴是终态接收；叉号是失败，不得从分母消失。所有时间、数量为教学构造，不是实测。</p>
+ <div class="gp-controls" data-gp-controls hidden>
+  <label>候选机制<select data-gp-mode><option value="shed">丢弃慢请求</option><option value="improve">真实改善（合成）</option><option value="missing">证据缺失</option></select></label>
+  <label>TTFT 上限<select data-gp-ttft><option>200</option><option selected>500</option><option>800</option></select><small>ms</small></label>
+  <label>TPOT 上限<select data-gp-tpot><option>25</option><option selected>40</option><option>80</option></select><small>ms</small></label>
+  <label>E2E 上限<select data-gp-e2e><option>1000</option><option selected>3500</option><option>5000</option></select><small>ms</small></label>
+  <label>最低达标率<select data-gp-target><option>50</option><option selected>75</option><option>90</option><option>95</option></select><small>%</small></label>
+ </div>
+ <div class="gp-player" data-gp-player hidden><button data-gp-play aria-pressed="false">播放逐条验收</button><button data-gp-reset>全部揭示</button><label for="gp-progress">已验收 <b data-gp-visible>12/12</b></label><input id="gp-progress" type="range" min="0" max="12" value="12" data-gp-progress /></div>
+ <div class="gp-legend"><span><i class="ttft"></i> 首 token 等待</span><span><i class="tokens"></i> 生成区间</span><span><i class="end"></i> 终态尾部</span><span><i class="error"></i> 错误</span><span><i class="unknown"></i> 缺证</span></div>
+ <div class="gp-lanes">
+ {lanes.map(({id,title,r})=><article class="gp-lane" data-gp-lane={id}>
+  <header><h3 data-gp-ltitle>{title}</h3><strong data-gp-decision={r.decision}>{r.decision==='pass'?'教学达标':'未达标'}</strong></header>
+  <div class="gp-measures"><div><small>用户达标率</small><b data-gp-fraction>{num(r.lower)}%</b><span data-gp-bound>{r.good}/{r.offered} 条达标</span></div><div><small>Goodput</small><b data-gp-rate>{r.goodput.toFixed(2)}</b><span>合格请求 / s</span></div><div class="survivor"><small>仅可计时成功者</small><b data-gp-survivor>{num(r.survivorFraction)}%</b><span>偏差对照 · 勿作准入</span></div></div>
+  <div class="gp-cohort" aria-label="完整请求结果">{r.rows.map(row=><span data-gp-tile={row.id} data-state={row.outcome} title={'R'+row.id+' '+row.reason}>R{row.id}</span>)}</div>
+  <div class="gp-counts" data-gp-counts>{r.good} 达标 · {r.late} 超阈 · {r.error} 失败 · {r.unknown} 缺证 · {r.pending} 待揭示</div>
+  <div class="gp-axis"><span>请求</span><div>{[0,2,4,6,8,10].map(v=><span>{v}s</span>)}</div><span>判定</span></div>
+  <div class="gp-rows">{r.rows.map(row=><div class="gp-row" data-gp-row={row.id} data-state={row.outcome}>
+   <div class="gp-rname"><b>R{row.id}</b><small>{row.tokens}tok</small></div>
+   <div class="gp-track"><i data-gp-arrive style={'left:'+row.arrive/100+'%'}></i><i data-gp-first hidden={row.ttft==null||row.last==null} class="ttft" style={'left:'+row.arrive/100+'%;width:'+(row.ttft??0)/100+'%'}></i><i data-gp-gen hidden={row.ttft==null||row.last==null} class="tokens" style={'left:'+(row.arrive+(row.ttft??0))/100+'%;width:'+((row.last??0)-(row.ttft??0))/100+'%'}></i><i data-gp-tail hidden={row.last==null||row.e2e==null} class="end" style={'left:'+(row.arrive+(row.last??0))/100+'%;width:'+Math.max(0,(row.e2e??0)-(row.last??0))/100+'%'}></i><b data-gp-mark hidden={row.outcome!=='error'&&row.outcome!=='unknown'} style={'left:'+(row.arrive+(row.e2e??0))/100+'%'}>{row.outcome==='error'?'×':''}</b></div>
+   <div class="gp-row-result"><b data-gp-result>{outcomes[row.outcome]}</b><small data-gp-reason>{row.reason}</small></div>
+   <div class="gp-values" data-gp-values>TTFT {num(row.ttft)} · TPOT {row.tokens===1?'N/A':num(row.tpot)} · E2E {num(row.e2e)} ms</div>
+  </div>)}</div>
+ </article>)}
+ </div>
+ <div class="gp-verdict" data-gp-verdict><strong>拒绝候选：</strong>成功请求看起来全都达标，但候选只完成了 8 条合格请求，基线有 9 条；固定 10s 下 Goodput 0.80 &lt; 0.90。被丢弃的 4 条请求仍占分母。</div>
+ <p class="gp-foot">本例假设终态已经过内容与协议校验，报错或缺证不算成功。单 token 的 TPOT 不适用，明确采用豁免规则，仍需满足 TTFT/E2E；其他缺失值不作零填充。未揭示请求与真实缺证分别计数。达标率区间上界假定缺证/未揭示全达标，并非观测结果。</p>
+</section>
+<script>
+import {goodputLedger,goodputLabels} from '../lib/goodput-lab';
+const root=document.querySelector<HTMLElement>('[data-gp]');
+if(root){
+ const q=(key:string)=>root.querySelector<HTMLElement>('[data-gp-'+key+']')!;
+ const select=(key:string)=>q(key) as HTMLSelectElement;
+ const progress=q('progress') as HTMLInputElement,play=q('play') as HTMLButtonElement,motion=matchMedia('(prefers-reduced-motion: reduce)');
+ const fmt=(n:number|null)=>n==null?'—':Number(n.toFixed(1)).toString();
+ const labels={good:'达标',late:'超阈值',error:'失败',unknown:'缺证',pending:'待揭示'};
+ const decisions={pass:'教学达标',fail:'未达标',insufficient:'证据不足',replay:'回放中'};
+ let timer:number|undefined,autoStarted=false;
+ function draw(){
+  const mode=select('mode').value,slo={ttft:+select('ttft').value,tpot:+select('tpot').value,e2e:+select('e2e').value,target:+select('target').value},visible=+progress.value;
+  root!.dataset.mode=mode;root!.dataset.visible=String(visible);
+  q('visible').textContent=visible+'/12';
+  const base=goodputLedger('base',slo,visible),candidate=goodputLedger(mode,slo,visible);
+  for(const [key,r] of [['base',base],['candidate',candidate]] as const){
+   const lane=root!.querySelector<HTMLElement>('[data-gp-lane="'+key+'"]')!,x=(k:string)=>lane.querySelector<HTMLElement>('[data-gp-'+k+']')!;
+   const title=key==='base'?'基线':'候选 · '+goodputLabels[mode];x('ltitle').textContent=title;
+   x('decision').dataset.gpDecision=r.decision;x('decision').textContent=decisions[r.decision];
+   x('fraction').textContent=fmt(r.lower)+'%';x('bound').textContent=r.good+'/'+r.offered+' 条达标'+(r.upper!==r.lower?' · 上界 '+fmt(r.upper)+'%':'');x('rate').textContent=r.goodput.toFixed(2);x('survivor').textContent=r.survivorFraction==null?'—':fmt(r.survivorFraction)+'%';
+   x('counts').textContent=r.good+' 达标 · '+r.late+' 超阈 · '+r.error+' 失败 · '+r.unknown+' 缺证 · '+r.pending+' 待揭示';
+   for(const row of r.rows){
+    const e=lane.querySelector<HTMLElement>('[data-gp-row="'+row.id+'"]')!,tile=lane.querySelector<HTMLElement>('[data-gp-tile="'+row.id+'"]')!,get=(k:string)=>e.querySelector<HTMLElement>('[data-gp-'+k+']')!;
+    const state=row.id>visible?'pending':row.outcome;e.dataset.state=state;tile.dataset.state=state;tile.title='R'+row.id+' '+labels[state];get('result').textContent=labels[state];get('reason').textContent=state==='pending'?'尚未揭示':row.reason;
+    const timed=state!=='pending'&&row.ttft!=null&&row.last!=null;
+    function bar(k:string,left:number,width:number,show:boolean){const z=get(k);z.style.left=left/100+'%';z.style.width=Math.max(0,width)/100+'%';z.hidden=!show;}
+    bar('first',row.arrive,row.ttft??0,timed);bar('gen',row.arrive+(row.ttft??0),(row.last??0)-(row.ttft??0),timed);bar('tail',row.arrive+(row.last??0),(row.e2e??0)-(row.last??0),timed&&row.e2e!=null);
+    const mark=get('mark');mark.style.left=(row.arrive+(row.e2e??0))/100+'%';mark.textContent=state==='error'?'×':state==='unknown'?'?':'';mark.hidden=state!=='error'&&state!=='unknown';
+    get('values').textContent=state==='pending'?'计时与终态待揭示':'TTFT '+fmt(row.ttft)+' · TPOT '+(row.tokens===1?'N/A':fmt(row.tpot))+' · E2E '+fmt(row.e2e)+' ms';
+   }
+  }
+  let message='';if(visible<12)message='回放中：固定分母 12，不因尚未揭示的请求缩小；完整判定等待所有请求。';
+  else if(candidate.decision==='insufficient')message='证据不足：缺失的终态或计时不能记作通过，也不能自动晋级。当前确认达标 '+candidate.good+' 条，乐观上界 '+fmt(candidate.upper)+'%。';
+  else if(candidate.decision==='fail')message='拒绝候选：当前目标 '+slo.target+'%，候选只有 '+fmt(candidate.lower)+'% 的全部请求达标。基线 / 候选 Goodput '+base.goodput.toFixed(2)+' / '+candidate.goodput.toFixed(2)+' req/s；仅成功者比例不能替代全量分母。';
+  else message='候选达到教学阈值：基线 / 候选 Goodput '+base.goodput.toFixed(2)+' / '+candidate.goodput.toFixed(2)+' req/s。'+(candidate.good>base.good?'同一批请求的合格数量增加。':'绝对达标不代表相对改善。')+' 真实上线仍需独立正确性、负载复验、资源与回退证据。';
+  q('verdict').textContent=message;q('verdict').dataset.decision=candidate.decision;
+ }
+ function stop(){if(timer!==undefined)clearInterval(timer);timer=undefined;play.textContent='播放逐条验收';play.setAttribute('aria-pressed','false')}
+ function start(){stop();progress.value='0';draw();if(motion.matches)return;play.textContent='暂停回放';play.setAttribute('aria-pressed','true');let dwell=0;timer=window.setInterval(()=>{if(+progress.value===12){if(++dwell<3)return;progress.value='0';dwell=0}else progress.value=String(+progress.value+1);draw()},600)}
+ for(const key of ['mode','ttft','tpot','e2e','target'])select(key).onchange=()=>{stop();progress.value='12';draw()};
+ progress.oninput=()=>{stop();draw()};play.onclick=()=>timer===undefined?start():stop();
+ q('reset').onclick=()=>{stop();progress.value='12';draw()};
+ motion.addEventListener('change',()=>{if(motion.matches){stop();progress.value='12';draw()}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+ new IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting)){if(!autoStarted&&!motion.matches){autoStarted=true;start()}}else stop()},{threshold:.15}).observe(root);
+ q('controls').hidden=false;q('player').hidden=false;draw();
+}
+</script>
+<style>
+.gp{--ink:#173446;--line:#b9cbd4;--blue:#4b8ac3;--green:#399878;border:1px solid #a8c1cc;background:#f1f7f8;color:var(--ink);border-radius:12px;padding:clamp(.7rem,2vw,1.6rem);margin:1.5rem 0}.gp [hidden]{display:none!important}.gp-head{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap}.gp-head p{font:700 .72rem var(--font-mono);color:#27617e;margin:0}.gp-head h2{margin:.3rem 0;font-size:clamp(1.3rem,2.5vw,2rem)}.gp-badge{background:#dceaf1;padding:.5rem .8rem;border-radius:6px;font-size:.78rem}.gp-badge b{font-size:1.4rem}.gp-intro,.gp-foot{font-size:.85rem;line-height:1.65;color:#4c6673}.gp-controls{display:grid;grid-template-columns:2fr repeat(4,1fr);gap:.5rem;margin:1rem 0}.gp-controls label{display:grid;gap:.3rem;font-size:.75rem;position:relative}.gp-controls select,.gp-player button{font:inherit;color:var(--ink);background:#fff;border:1px solid #92b0bf;border-radius:5px;padding:.5rem;min-height:42px;max-width:100%}.gp-controls small{position:absolute;right:1.5rem;bottom:.8rem;pointer-events:none;color:#617b85}.gp-player{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:.8rem}.gp-player input{flex:1;min-width:7rem;accent-color:#278672}.gp-legend{display:flex;flex-wrap:wrap;gap:.8rem;font-size:.72rem;margin:.7rem 0}.gp-legend span{display:flex;gap:.25rem;align-items:center}.gp-legend i{width:1rem;height:.65rem;display:inline-block;border-radius:2px}.ttft{background:#4d8eca}.tokens{background:#3aa283}.end{background:#849ba4}.error{background:#cb6445}.unknown{background:#d8aa55}.gp-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}.gp-lane{min-width:0;background:#fff;border:1px solid var(--line);border-radius:8px;padding:.7rem;color:var(--ink)}.gp-lane>header{display:flex;align-items:center;justify-content:space-between;gap:.4rem}.gp-lane h3{font-size:1rem;margin:.25rem 0}.gp-lane>header strong{font-size:.72rem;padding:.2rem .4rem;border-radius:4px;background:#e5edf3;color:#38566e;flex-shrink:0}.gp-lane>header strong[data-gp-decision=pass]{background:#e4f5eb;color:#26774f}.gp-lane>header strong[data-gp-decision=fail]{background:#ffece2;color:#a04b2f}.gp-lane>header strong[data-gp-decision=insufficient]{background:#fff2cf;color:#8e6819}.gp-measures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem;margin:.6rem 0}.gp-measures>div{border:1px solid #cbdce1;background:#eef8f6;padding:.5rem;border-radius:5px;display:grid;gap:.2rem;min-width:0}.gp-measures .survivor{background:#fff4e6;border-color:#eccea1}.gp-measures small,.gp-measures span{font-size:.64rem;line-height:1.4;overflow-wrap:anywhere;color:#4d6976}.gp-measures b{font:700 clamp(1.05rem,2vw,1.6rem) var(--font-mono);color:#176c58}.gp-measures .survivor b{color:#a46523}.gp-cohort{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:.2rem}.gp-cohort span{border:1px solid transparent;border-radius:3px;text-align:center;font:700 .59rem var(--font-mono);padding:.3rem 0}.gp-cohort [data-state=good]{background:#c9eddc;color:#1d7054}.gp-cohort [data-state=late]{background:#f7d8ac;color:#8e5919}.gp-cohort [data-state=error]{background:#f5cabf;color:#9e3c2b}.gp-cohort [data-state=unknown]{background:#fff0c6;color:#886718;border-color:#d3ad60}.gp-cohort [data-state=pending]{background:#edf1f3;color:#829ba8}.gp-counts{font-size:.69rem;margin:.45rem 0;color:#4c6673}.gp-axis,.gp-row{display:grid;grid-template-columns:2.2rem minmax(0,1fr) 4.2rem;gap:.35rem;align-items:center}.gp-axis{font-size:.64rem;color:#57727e;text-align:center}.gp-axis>div{display:flex;justify-content:space-between}.gp-rows{display:grid;gap:.3rem}.gp-row{border-bottom:1px solid #e4ecee;padding:.3rem 0 .35rem;min-height:3rem}.gp-rname,.gp-row-result{display:grid;gap:.1rem;line-height:1.2}.gp-rname b,.gp-row-result b{font-size:.76rem}.gp-rname small,.gp-row-result small{font-size:.57rem;color:#5f7681;overflow-wrap:anywhere}.gp-row[data-state=good] .gp-row-result b{color:#247c5b}.gp-row[data-state=late] .gp-row-result b{color:#9c651b}.gp-row[data-state=error] .gp-row-result b{color:#a44632}.gp-row[data-state=unknown] .gp-row-result b{color:#8e6a18}.gp-track{height:1.45rem;background:repeating-linear-gradient(90deg,#edf4f7 0,#edf4f7 calc(20% - 1px),#cadbe1 calc(20% - 1px),#cadbe1 20%);border:1px solid #d2e1e5;border-radius:3px;position:relative}.gp-track i,.gp-track b{position:absolute;top:0;height:100%}.gp-track [data-gp-arrive]{background:#2b4f69;width:2px;z-index:1}.gp-track .end{height:4px;top:40%}.gp-track b{color:#a34028;font-size:1.15rem;line-height:1.2;transform:translateX(-50%);z-index:2}.gp-row[data-state=unknown] .gp-track b{color:#a5772b}.gp-row[data-state=pending]{opacity:.4}.gp-values{grid-column:2/4;font:400 .63rem var(--font-mono);color:#526d79;overflow-wrap:anywhere}.gp-verdict{margin-top:.7rem;padding:.8rem;border-left:4px solid #bf704c;background:#fff0e8;font-size:.86rem;line-height:1.65}.gp-verdict[data-decision=pass]{border-color:#2e9472;background:#e1f4eb}.gp-verdict[data-decision=insufficient]{border-color:#b38b2c;background:#fff3d6}.gp-verdict[data-decision=replay]{border-color:#7198b4;background:#e4f0f8}@media(max-width:850px){.gp-lanes{grid-template-columns:1fr}.gp-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.gp-controls label:first-child{grid-column:1/-1}}@media(max-width:440px){.gp-lane{padding:.45rem}.gp-measures>div{padding:.35rem}.gp-measures span{font-size:.58rem}.gp-cohort{gap:.12rem}.gp-cohort span{font-size:.53rem}.gp-axis,.gp-row{grid-template-columns:1.8rem minmax(0,1fr) 3.6rem;gap:.25rem}.gp-values{font-size:.58rem}.gp-player button{flex:1}.gp-player input{flex-basis:100%}}
+</style>
