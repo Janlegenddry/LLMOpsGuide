@@ -163217,5 +163217,1166 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "perry-kv-restore-copy-count-dma-scatter",
+    "kind": "analysis",
+    "title": "Perry：KV Cache 从 CPU 恢复为何仍会卡住 Decode？把字节、队列和 SM 分开",
+    "summary": "原始12/18论文：vLLM页级DMA提交、输入copy队首阻塞与Strata SM竞争；DMA-bypass+stage-then-scatter避免混抢，同步双buffer保持正确。作者H100数据与原创50,400→1,800操作、224MiB容量算例分开。",
+    "publishedAt": "2026-12-18",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "GPU 通信",
+      "vLLM",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Perry · Reducing KV Cache Restoration Stalls in LLM Serving",
+        "url": "https://arxiv.org/html/2612.29939v1",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv / paper authors",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "详读§II–VI，作者H100/PCIe、LooGLE，对照与microbench分离。"
+        },
+        "publishedAt": "2026-12-18"
+      },
+      {
+        "title": "arXiv 2612.29939 版本信息",
+        "url": "https://arxiv.org/abs/2612.29939",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv / paper authors",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "预印论文，原始18 Dec；未取得公开实现或独立硬件复现。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "text": "3种恢复stall需分别测量而不是只看带宽。",
+        "status": "inference",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "text": "两次event区分fill完成和scatter完成。",
+        "status": "inference",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "text": "作者H100结果不等于目标平台收益。",
+        "status": "pending",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "CPU已经在调度，GPU为何仍空闲？",
+      "为什么相同PCIe字节却减少28倍copy提交？",
+      "双buffer ready和复用的门禁如何验收？"
+    ],
+    "related": [
+      {
+        "title": "SGLang异构P/D格式转换",
+        "path": "/radar/sglang-heterogeneous-pd-format-conversion-contract/"
+      },
+      {
+        "title": "Mooncake RDMA传输正确性",
+        "path": "/radar/mooncake-0315-rc1-qp-generation-npu-wheel-admission/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "arXiv v1 全文§II–VI及Fig5/6/9–12；作者H100 80GB PCIe5、Qwen2.5-7B/Phi3-14B结果。本站独立队列/容量和双缓冲安全教学，不执行Perry kernel、GPU或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：重叠KV恢复和推理不意味着可以消除等待",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "根因分三种：CPU提交了过多小copy填满队列；大批KV流量挡住紧急小模型输入copy；若改用SM持续搬数据，又可能抢计算和L2/HBM。Perry把小输入搬运留给轻量SM核，大KV块交给DMA，然后在GPU内部短时间scatter到非连续最终页。不是把复用问题简化为更快PCIe。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者H100实验中Perry整体接近可用PCIe带宽，原vLLM DMA本身也不慢，改善的重点是避免推理进度被提交/排队阻塞；不能用恢复GB/s一个指标取代完整TTFT/TPOT。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Block的逻辑连续不代表在GPU上物理连续",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "以作者Qwen2.5-7B例：每Block16 tokens、28层、每层Page32KB，一个Block为896KB。常见layer-major KV布局使各layer页位于不同区域；CPU侧恢复一个逻辑块时需涉及各layer目的地址。若按page逐项下发，恢复1,800 blocks需要50,400次copy，但数据只约1.6GB；队列按请求数而不是字节限容量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "低层GPU结构区别：CPU提交请求、DMA在PCIe/HBM间copy、SM执行forward及GPU-local copy。H2D输入元数据可能仅数KB，却是下一次forward流程依赖。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：大块走DMA、短输入走SM、双缓冲保证scatter完成",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "相同KV字节、不同copy粒度和GPU依赖",
+              "caption": "原创数据路径示意：旧单页copy和共享DMA；新阶段buffer A/B、event后scatter。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "Host KV：1,800 blocks",
+                  "detail": "每block28非连续页",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n1",
+                  "label": "CPU提交50,400 copy",
+                  "detail": "超作者H100约29K请求队列",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n2",
+                  "label": "bulk DMA恢复",
+                  "detail": "小步输入copy同DMA等待",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n3",
+                  "label": "Forward等小输入",
+                  "detail": "SM可空闲也不能开始",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n4",
+                  "label": "Host共1,800块",
+                  "detail": "每块聚合1次DMA到staging",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n5",
+                  "label": "DMA填 A/B",
+                  "detail": "大块交替填充，同时小输入SM bypass",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n6",
+                  "label": "完成event → SM scatter",
+                  "detail": "table决定最终页位置；另buffer可填",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n7",
+                  "label": "scatter完成 → Ready",
+                  "detail": "复用buffer需等待scatter event",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "第一条路径 / 独立维度",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "第二条路径 / 独立维度",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "单SM即可做小输入copy，因为作者2KB输入约5.8μs，增加SM主要不能降低launch固定费；GPU局部scatter反而用全部132SM更快结束，减少和计算重叠时间。选择128 blocks/缓冲，双buffer总224MB（按作者单位），而不是无限增加恢复缓存。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者队列、SM竞争与端到端实验分开读",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者独立微基准 H100",
+              "columns": [
+                "观察对象",
+                "作者结果",
+                "限定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CPU提交容量",
+                    "约29K ops内9ms；超量110ms并继续增长",
+                    "队列请求数、非跨卡RDMA"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DMA input阻塞",
+                    "256K copy ops时旧up to155ms；Perry低于0.03ms",
+                    "Fig11b input等待；不是服务TTFT"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Strata GEMM同时copy",
+                    "≤96 tokens/step≤4%；128为13%；384为36%",
+                    "特定负载和竞争"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Scatter限制SM",
+                    "4 SM 36.3GB/s；≥16达到54.4GB/s；16 SM延迟15.2%、132 SM 5.7%",
+                    "作者局部scatter实验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "全服务作者结果：均值变化范围",
+              "columns": [
+                "设备/负载",
+                "TTFT vs vLLM",
+                "TPOT / E2E"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Qwen2.5 7B，1 H100 10–50 req/s",
+                    "18%–96%降低（10–40 req/s）",
+                    "TPOT12%–85%降低；E2E14%–92%降低（10–40）"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Phi-3 14B，2 H100 TP2 8–24 req/s",
+                    "22%–96%降低",
+                    "TPOT23%–78%，E2E22%–92%降低"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen2.5恢复",
+                    "平均52.9GB/s，PCIe55.4GB/s的95%",
+                    "vs旧vLLM 1.11×、Strata1.54×；并非TTFT该倍率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者测试LooGLE 6K采样请求，Qwen2.5 H100 80GB PCIe Gen5x16、CPU offload160GB、max context256K、chunk prefill8192。Phi3用两H100 TP2、340GB CPU。不同请求率、不同基线，报近ideal不代表生产已验证；后者是论文理想对照。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：多一次GPU copy换少提交，不能忽略staging容量和等待",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "stage-then-scatter保持PCIe只跨一次，却多一次内部H2D完成后的GPU本地scatter。H100作者PCIe55.4GB/s对比GPU峰值内存3TB/s，说明可利用高本地带宽，但不是保证每个scatter无代价。单buffer填充和scatter会互等；双buffer必须分别确认fill和scatter完成。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者buffer 16 blocks CPU delay41.1ms，128时8.7ms；再增8倍容量只减少4.1ms但约1.8GB显存。大小需要随真实restore分布、页布局和KV容量预算选择。H20/910的GPU memory、DMA语义和copy实现不同，不能直接套用128。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：从Restore GB/s到调度实际前进做拆解",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "固定目标镜像、模型、KV精度、层和block结构、CPU pinned内存、GPU拓扑。测每请求恢复字节、copy数量/大小直方图、submit wall time、input metadata copy等待、GPU计算空隙、scatter event和完成queue。按输入长度和恢复频次做正负控制。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "故障情形模拟buffer过早复用、scatter未完成、目的页错配、OOM；页面未重新注册或事件未完成，不允许加入batch、不能只报DMA completion成功。指标以全请求质量、TTFT/TPOT、丢弃/recompute与实际卡时评估，保留原路径回滚。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU示例：请求数量可以越过队列边界而字节并未增加",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者参数代入原创算式，不是GPU测量",
+              "columns": [
+                "项目",
+                "旧逐页",
+                "stage聚合"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1,800 blocks ×28 pages",
+                    "50,400 DMA提交",
+                    "1,800 DMA提交"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同一payload 1,800×28×32KiB",
+                    "1,651,507,200 B",
+                    "相同PCIe payload，额外GPU scatter"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "29,000示意队列容量",
+                    "超过21,400 ops",
+                    "未超过容量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2×128 blocks、每block896KiB",
+                    "不适用",
+                    "234,881,024B =224MiB staging"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立双buffer事件模型：fill未完成→scatter必须拒绝；scatter未完成→fill复用必须拒绝；完成后先更新真实KV页ready，才能对调度开放。本地只验证状态/算术，没有真实GPU事件或吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：用阶段证据验证“恢复不卡推理”",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议隔离实验",
+              "columns": [
+                "检查",
+                "通过依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "队列",
+                    "相同字节不同copy粒度，记录CPU提交与输入copy等待"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "scatter映射全页、event次序、合法ready及数据checksum"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "同模型/同负载完整流，TTFT/TPOT/P99/吞吐同时报告"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "资源",
+                    "buffer额外显存和KV实际容量、PCIe/HBM与CPU消耗"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "恢复",
+                    "中途失败/取消后清理与原路径回滚"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实H20/910、完整公开实现及跨机效果",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "该预印本未核实同行评审，作者Perry实现与实验输入未获得可复现artifact。本文未运行真实H100，更未验证H20/昇腾、跨机RDMA、Mooncake或SGLang组合；仅作机制阅读和隔离实验设计。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "moe-inference-communication-calls-bytes-kv-granularity",
+    "kind": "analysis",
+    "title": "MoE 通信观测：为什么 Qwen KV 少传33%字节，却产生22倍 copy？",
+    "summary": "原始12/19 v2论文：单机8 B200 与2×4 P/D、NCCL输入bytes vs participant calls、KV pair copies及P侧保留。作者236请求trace，原创串行成本反例；不把trace外推RDMA或TPOT。",
+    "publishedAt": "2026-12-19",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "GPU 通信",
+      "PD 分离",
+      "KV Cache",
+      "服务调度",
+      "vLLM"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Measuring the Communication Demands of Mixture-of-Experts Inference v2",
+        "url": "https://arxiv.org/html/2612.27520v2",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv / paper authors",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "原始v2 §3–7，附录E/F；NCCL输入bytes不是NVLink实际物理流量，trace不适合测真实性能。"
+        },
+        "publishedAt": "2026-12-19"
+      },
+      {
+        "title": "arXiv 2612.27520 版本",
+        "url": "https://arxiv.org/abs/2612.27520",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv / paper authors",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "v1 12/16，v2 12/19题名；预印本。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "text": "按call和input bytes两维观察，不能以物理link流量解释NCCL输入byte。",
+        "status": "inference",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "text": "P/D KV保留由consumer read与release可能主导，需独立回传证据。",
+        "status": "inference",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "text": "trace与目标服务时延、跨节点通信待验证。",
+        "status": "pending",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么Decode调用多，Prefill字节多？",
+      "为什么Qwen copy密度高但传输字节少？",
+      "P侧长期保留KV到底是在等什么？"
+    ],
+    "related": [
+      {
+        "title": "Perry恢复队列与scatter",
+        "path": "/radar/perry-kv-restore-copy-count-dma-scatter/"
+      },
+      {
+        "title": "多机RDMA与宿主网络",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
+      },
+      {
+        "title": "异构P/D格式转换",
+        "path": "/radar/sglang-heterogeneous-pd-format-conversion-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "原始v2 §3–7、Fig3–8与Appendix E/F。作者A100/B200单机、236 request、Nsight修改vLLM记录。原始输入bytes/调用数非物理网络流量或可信真实时延；本站仅用原数据算术/假设串行copy开销。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：带宽很低时也可能是通信瓶颈，因为调用次数、消息粒度和等待证据不同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Prefill同时处理许多token，常占大部分collective输入字节；Decode每步较少token，却频繁进入collective同步。因此仅看GB/s或GPU利用率不能定位被通信提交/coordination拖住的路径。另一个证据是Qwen P/D搬KV字节较少，但因页很小有大量P2P copy。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文基于单机GPU traces，使用NCCL参与rank的输入tensor bytes而非实际NVLink链路字节，也不测可信真实服务latency，因为trace本身有overhead。不能据此直接决策生产跨机RDMA、TP16或某个算法更快。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：同样八卡，TP/EP/SP和P/D会改变通信原语",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者同一236请求工作负载，将ShareGPT prompt与BurstGPT时序/长度匹配；B200主要三模型 DeepSeek-V3、Maverick、Qwen3-235B。聚合8 B200 TP8/EP8/SP8，对比P/D两组4 B200各TP4/EP4/SP4，Maverick聚合BF16而P/D需FP8；A100只作更小模型内存可容纳的实验。vLLM custom AllReduce关闭，NCCL标准通信。PP跨stage与跨节点不在分析范围。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "定义collective input volume是参与各GPU rank输入tensor bytes总和；AG按每rank输入，RS按full reduction，不是线缆实际发收次数和bytes。与NCCL profiler中participant call计数也不要混用。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：分别看操作次数、bytes、数据复制颗粒度、P侧等待",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一个推理任务的通信路径：两种字节口径不能混合",
+              "caption": "原创概念图，论文实测分布见证据；P/D这里是单机peer copy非NIC/RDMA。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "Prefill activation",
+                  "detail": "多个输入token形成大tensor",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n1",
+                  "label": "NCCL collective",
+                  "detail": "按GPU参与操作输入byte",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "n2",
+                  "label": "大message volume",
+                  "detail": "作者P占82.3–83.0%输入bytes",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n3",
+                  "label": "带宽与协议",
+                  "detail": "不能由bytes推导实际链路",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "n4",
+                  "label": "Decode每步小batch",
+                  "detail": "高频较小collective",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n5",
+                  "label": "NCCL call次数",
+                  "detail": "作者D占59.6–77.5%calls",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n6",
+                  "label": "P/D KV成千page copies",
+                  "detail": "Qwen每copy4.096KB",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n7",
+                  "label": "提交+通知+保留",
+                  "detail": "累积API时间与P侧KV未释放",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "第一条路径 / 独立维度",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "第二条路径 / 独立维度",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "同Qwen3-235B TP8，EP1/SP1几乎都是AR输入bytes，EP8/SP8后AR/RS/AG混合；作者backend EP用AG与RS，不一定是AllToAll。RING/LL、NVLS/SIMPLE等取决于message size、GPU组和算法，不是EP必然一个协议。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：三组对照的量纲完全不同",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者Fig3–6统计",
+              "columns": [
+                "数据",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P/D：DeepSeek/Maverick/Qwen",
+                    "D 59.6–77.5% calls；P 82.3–83.0% bytes",
+                    "跨模型P/D四卡各组"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen TP8 EP1/SP1 → EP8/SP8",
+                    "AR99.6%→AR44.5%/RS44.1%/AG11.4%；calls2.28×，bytes+10.1%",
+                    "只此backend和配置"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "聚合8 vs P/D 4+4",
+                    "collective input bytes少46.2–50.4%",
+                    "切分和Maverick精度同改；非解耦单变量或物理总线"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者Fig8 P/D KV copies口径（四个D GPU累加）",
+              "columns": [
+                "模型",
+                "总GB",
+                "copy/GB",
+                "copy size"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "DeepSeek-V3",
+                    "22.22",
+                    "7,468",
+                    "可变，均133.9KB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Maverick",
+                    "15.26",
+                    "122,070",
+                    "8.192KB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3-235B",
+                    "14.94",
+                    "244,141",
+                    "4.096KB"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "bars",
+              "title": "作者Fig8：相同指标的copy密度，不与GB画成同轴",
+              "caption": "按GB归一化，非每请求或耗时；只比较copy数量。 横轴为千次copy/GB。",
+              "unit": "千次/GB",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "series": [
+                {
+                  "label": "DSV3",
+                  "segments": [
+                    {
+                      "label": "千次/GB",
+                      "value": 7.468
+                    }
+                  ]
+                },
+                {
+                  "label": "Maverick",
+                  "segments": [
+                    {
+                      "label": "千次/GB",
+                      "value": 122.07
+                    }
+                  ]
+                },
+                {
+                  "label": "Qwen3-235B",
+                  "segments": [
+                    {
+                      "label": "千次/GB",
+                      "value": 244.141
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者另取communication profiler关闭的captures：中位CUDA提交2.15–2.24μs相近，Qwen四workers累计提交29.30s（含command buffer waits15.48s），Maverick9.07s（wait3.21s）。累计 across workers非wallclock，不能把29.30s解释为请求延迟。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：P侧KV保留可能由Decode调度而不是传输速度主导",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者Qwen3-30B带内存跟踪两次baseline，P阶段完成到最终释放，median2.27–2.77秒、p95 35.83–36.92秒，峰值10.05GB，占KV pool61.9%。最长请求>97%时间在D发KV read之前。因消费者发起read并通知release，P驻留依赖D调度及通知，不必然是NIC速度差。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这条结果与上面大B200模型统计的硬件/模型不同，不能混写成同一测量。正确优化切点有：copy聚合/提交并发、consumer queue、P buffer生命周期、对齐传输完成。跨节点的RDMA/HCA/GDR是另一个测量维度。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：为H20/910的网络与并行排查建立至少两条独立证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先固定目标模型、TP/PP/DP/EP、硬件拓扑、KV layout、采样和负载，然后分P/D监控collective参与次数、输入体积、消息size分布、算子候选路径和拓扑。再读实际NVLink/RDMA/NIC计数、对照无trace的服务SLO。不要单看socket网络吞吐认定PP/TP瓶颈。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "KV路径按每request/worker追踪output metadata到read提交、read完成、scatter ready、release notify到P实际释放，量化按页面copy数与inflight、P侧水位和D队列。改善D消费速度可能减小P保留；归因需匹配请求和故障条件，真实压测再谈收益。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立算术：少33%字节却多22倍copy，为什么不矛盾",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "用作者Fig8数值计算：Qwen/DSV3字节14.94/22.22≈0.672；copy count按round(GB×copies/GB)，DSV3≈165,939、Qwen≈3,647,467（四舍五入近似）≈22倍。两者可以同时成立。"
+            },
+            {
+              "type": "table",
+              "caption": "假设串行模型 T=B/bw+N×α，仅教学敏感性",
+              "columns": [
+                "假设共同100GB/s",
+                "DSV3",
+                "Qwen3-235B"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "α=0ns",
+                    "约0.2222s",
+                    "约0.1494s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "α=100ns",
+                    "约0.2388s",
+                    "约0.5141s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "为什么反转",
+                    "较多bytes但少copy",
+                    "较少bytes但绝对copy次数高"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "此算式忽略真实GPU copy batching、并行、pipeline、device/host队列和实际拓扑。仅解释提交开销上升可以抵消字节减少；不是从论文trace拟合服务时延，不预测任何硬件收益。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：不要让trace自己影响SLO结论",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "目标环境待验证矩阵",
+              "columns": [
+                "变量",
+                "检查项"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "拓扑/并行",
+                    "逐rank collective calls/bytes与实际物理link统计分列"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P/D分阶段",
+                    "相同请求混合、prefill/decode/混合step归属明确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "KV granularity",
+                    "bytes/copy、每GB copy、submission与wait、inflight完成"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "P retention",
+                    "consumer排队/read/release分段及P水位"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "业务准出",
+                    "无trace完整输出、TTFT/TPOT、P99和SLO goodput另跑"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：跨节点与真实服务延迟不是本文回答的事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者明确研究intra-node、trace干扰latency、未暴露低层NVLink通信，Maverick精度差异和group规模也改变；未核实同行评审及独立trace数据。H20、910、跨节点RDMA、业务影像和用户TP8/PP2配置全部未复现。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
