@@ -171670,5 +171670,685 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-v030-serial-mtp2-rejection-kv-length-mirror",
+    "kind": "analysis",
+    "title": "昇腾 vLLM v0.30｜MTP2 拒绝了两个候选，为什么 Host KV 长度仍多算两个？",
+    "summary": "12/30开放草案#29416：仅旧MRV1 v0.30.0串行MTP2特定条件，step1浅拷贝清过期host镜像，device经拒绝校正、推进及上限mask后供FIA；512+12门控与18组实际CPU selector核验，非NPU实测。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "投机解码",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放草案 #29416（v0.30.0旧分支MRV1）",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29416",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "开放候选；作者CPU replay、UT、NPU待验收。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "固定原始 proposer",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/3d9b5907e80a8dfb233c58a6a5acd373ab61a811/vllm_ascend/spec_decode/llm_base_proposer.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "base 3d9b5907，device反拒绝校正已经存在。"
+        }
+      },
+      {
+        "title": "固定候选 proposer",
+        "url": "https://github.com/ShuhaoZhangTony/vllm-ascend/blob/5fa62af33b33eb98645d517bdfae18bac3742992/vllm_ascend/spec_decode/llm_base_proposer.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "head 5fa62af3，浅拷贝无效化host长度镜像。"
+        }
+      },
+      {
+        "title": "固定 _select_seq_lens",
+        "url": "https://github.com/ShuhaoZhangTony/vllm-ascend/blob/5fa62af33b33eb98645d517bdfae18bac3742992/vllm_ascend/attention/utils.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "选择internal CPU→CPU→device后搬回；交叉注意力、并行draft有例外。"
+        }
+      },
+      {
+        "title": "固定 eager/FULL CPU 回归",
+        "url": "https://github.com/ShuhaoZhangTony/vllm-ascend/blob/5fa62af33b33eb98645d517bdfae18bac3742992/tests/ut/spec_decode/test_llm_base_proposer.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "作者新增两条回归，模拟数据不是GPU/NPU执行。"
+        }
+      },
+      {
+        "title": "作者原Ascend trace工作记录",
+        "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/86ef0c7fa8fcd6ba4a05f6f2e2a8214d54dcded9/reports/b0-030-ft-audit-20261230/README.md",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "870调用、19342行的原始trace来源；作者CPU复放非实际设备运行。"
+        }
+      },
+      {
+        "title": "早期另一NPU原型发布说明",
+        "url": "https://github.com/DeepLinkNext/DLEngine/releases/tag/b0-0.23-0.30-mtp-kv-prefix-repair-v1",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "早期显式按写位置复制长度的不同实现，不能作为本patch NPU通过。"
+        }
+      },
+      {
+        "title": "独立MRV2候选#29128",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29128",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "不同runner路径。"
+        }
+      },
+      {
+        "title": "主干移除MRV1#20097",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/20097",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM-Ascend contributor / public project",
+          "status": "attributed",
+          "note": "主干版本边界。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "v0.30 MRV1条件内device独立长度buffer已校正，旧host镜像可能仍包含拒绝位置。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选只在九项内部约束和外部拒绝张量条件成立时清四个host字段，保留step0与目标runner。",
+        "sourceIndices": [
+          2,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前草案非最新主干修复；真实NPU精度、kernel物理访存、接受率、图replay与同步成本仍未证实。",
+        "sourceIndices": [
+          0,
+          6,
+          7,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "目标验证拒绝后，device与host为什么可能不一致？",
+      "为什么不能只按RoPE位置推断KV逻辑长度？",
+      "MTP3/parallel draft/MLA是否适用这个v0.30补丁？"
+    ],
+    "related": [
+      {
+        "title": "昇腾长上下文准入",
+        "path": "/radar/qwen4-ascend-long-context-admission/"
+      },
+      {
+        "title": "H20 MTP负载取舍",
+        "path": "/radar/qwen4-h20-bf16-mtp-load-shape-tradeoff/"
+      },
+      {
+        "title": "DSpine2 anchor与draft状态",
+        "path": "/radar/dspine2-draft-state-anchor-admission/"
+      },
+      {
+        "title": "SGLang 路由draft与上下文KV",
+        "path": "/radar/sglang-routed-draft-context-kv/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "vLLM-Ascend releases/v0.30.0 MRV1开放草案，主干MRV1已移除；作者CPU trace及旧不同NPU原型区分。本站实际固定AST门控、selector与镜像赋值，fake tensor、无完整_propose或GPU/NPU运行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：被拒绝的槽位不能继续计入下一步的逻辑长度",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "作者示例full=1384、拒绝2个，下一步write position为1382（0-based），实际逻辑KV长度1383（包含本次token）。旧host镜像仍按1384推进至1385，长度多2。device已有拒绝扣除；候选仅在下一步使builder重新读取已推进的device长度，避免失效host镜像。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "这是旧MRV1 v0.30.0特定serial MTP2的候选补丁。不能把主干、MTP3、并行draft、MLA、压缩或上下文并行统称受影响。",
+              "sourceIndices": [
+                0,
+                2,
+                7,
+                8
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：目标验证批次与后继draft的长度账",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Step 0使用目标验证布局的完整batch，不应该提前删掉拒绝位置；后继1-token draft用独立device seq_lens buffer扣除rejected slots，再按实际逻辑推进。旋转位置可为M-RoPE等多轴坐标，不能用它替代逻辑长度。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "_select_seq_lens优先内部host镜像，再public host，皆None才device.to(cpu)；特定cross-attention或parallel draft另有override。device已经正确时，仅修device不保证FIA builder采用正确数值。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：9项内部门控 + 外层拒绝张量，浅拷贝保住原始状态",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "串行 MTP2：拒绝校正已发生，为什么Host仍可能读错长度？",
+              "caption": "原创双泳道，用作者示例的逻辑长度，不等同于物理KV内容或精度测试。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "验证批次",
+                  "detail": "full length 1384",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "b",
+                  "label": "Step 0",
+                  "detail": "保持原始layout",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "拒绝2个位置",
+                  "detail": "device独立buffer -2",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "旧Host镜像",
+                  "detail": "继续1384，下一步1385",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "Step 1浅拷贝",
+                  "detail": "仅 eligible serial MTP2",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "清四个镜像",
+                  "detail": "原始step0与runner保留",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "device长度推进",
+                  "detail": "1382 + 1 = 1383；上限mask",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "FIA选择长度",
+                  "detail": "回读device，避免读取逻辑多余位置",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "顺序约束"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径 · device正确但host过长",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 只切换eligible下一步镜像",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "外层必须非parallel drafting、num_speculative_tokens>1且num_rejected_tokens_gpu非None。内部9项同时成立：mtp、spec=2、非constant positions、非MLA、非压缩、一个draft attention group、DCP=1、dcp_manager=None、PCP=1。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "候选在独立device buffer扣除rejected后，浅拷贝common metadata，将seq_lens_cpu、_seq_lens_cpu、num_computed_tokens_cpu、_num_computed_tokens_cpu置None，不修改原目标/Step0镜像。下一步update对device seq_lens推进并超过max model len时mask为1；越界slot mapping设padding ID -1，FULL补齐额外slot为0长度。",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "FIA的_select_seq_lens在两个CPU mirror均为空时回读device；即便0拒绝该条件也可能触发一次回读同步。因此不能说修复一定无新增性能成本。",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：本次patch CPU回归与早期NPU原型不能混算",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者公开证据",
+              "columns": [
+                "实验",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "eager / padded FULL CPU regression",
+                    "旧 active [1385,1385,1385,1] → 候选 [1383,1384,1385,1]；slots [1382,1383,1384,-1]",
+                    "2/1/0拒绝，第四条越界，FULL额外8个0"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    4
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "870 calls 原910B2 trace CPU replay",
+                    "每配置4147/19342 active rows过长→0，同批行在三配置重复使用",
+                    "M-RoPE eager/FULL、RoPE eager；模型/映射/图/NPU mock"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    5
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "CPU UT",
+                    "旧518 passed、2 expected fail、13 skipped；新520 passed、13 skipped",
+                    "v0.30 CPU，非NPU"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "不同早期NPU原型",
+                    "Qwen3.5-35B-A3B BF16 TP2两910B2 serial MTP2；每rank 0/19324 oversize",
+                    "按写位置显式复制长度，不是本diff"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    6
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "本次准确NPU验证",
+                    "尚未证实graph replay/精度/acceptance/throughput",
+                    "不能从host元数据断言物理读错或文本变化"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "pending"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：修正访问意图可能新增Host回读同步",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "此候选保留目标和step0共享布局，改变的是后继draft builder的长度来源。只清镜像而非根据RoPE坐标推导可避免多轴坐标与逻辑计数混淆。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "作者指出每eligible draft batch可能新增一次device→host同步，即便全部接受；应分开测拒绝率、吞吐、P95/99 TPOT、graph replay与完整正确性。没有本次diff的NPU收益或成本量化。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产排查：先确认版本、draft深度、长度与实际结果",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "若怀疑MTP结果异常，需要固定vLLM/Ascend版本和runner，记录每轮target验证full长、reject/accept量、step0与step1镜像值、device seq_lens、query/write position、slot_map及实际kernel读取边界，再配正确输出/接受率。不要仅因发现host长度差就断言线上模型效果回退。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "用户常见spec步骤或draft token数不等于MRV1 serial MTP2。先检查9项gate和拒绝张量是否实际成立，其他MRV2路径另看版本和补丁；用户910/H20不作直接兼容承诺。",
+              "sourceIndices": [
+                0,
+                7,
+                8
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU核验：512项门控组合和真实selector",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定源码AST求值与fake张量（未运行全_propose）",
+              "columns": [
+                "集合",
+                "实际验证",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "512种内部gate",
+                    "九位布尔全组合；只在全部条件成立为真",
+                    "固定源码真实谓词"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "12种外部gate",
+                    "parallel × spec1/2/3 × reject张量有无",
+                    "只验证分支选择"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "四个host字段",
+                    "执行实际候选浅拷贝与赋值，原metadata未改",
+                    "fake对象，不执行模型"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "16组选择helper + 2个对照",
+                    "内部/公开mirror、交叉attention、parallel组合；旧[1385,1385,1385,1]，候选[1383,1384,1385,1]且fake to(cpu)一次",
+                    "实际_select_seq_lens AST、输入为fixture"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "交互为作者数值示例的逻辑账，不是物理槽网络访问或设备精度。仅展示eligible分支的理论值及上下文mask。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：正确性与同步代价都要验证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议受控实验（未运行真实设备）",
+              "columns": [
+                "场景",
+                "必要证据",
+                "负例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "reject 2/1/0",
+                    "host有效长与device及实际write slot一致；step0未破坏",
+                    "只比平均接受率"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "上下文上限+padding",
+                    "越界slot=-1、长度mask1、FULL额外行0；忽略越界draft",
+                    "padding视作正常token"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "匹配版本及支持范围",
+                    "MRV1旧分支/APIs，其他depth、MLA/CP/parallel明确不套用",
+                    "只见MTP就启用"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "真实910B2或目标设备",
+                    "eager/FULL replay、精度/完整生成、draft接受及D2H同步、TPOT/TTFT/吞吐",
+                    "作者CPU trace通过替代真实NPU"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "发布边界",
+                    "独立正确性、性能门、灰度回退",
+                    "不同旧prototype实测套到候选"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    6,
+                    7,
+                    8
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：旧发布分支是否接受MRV1修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#29416为开放草案，作者明确询问旧v0.30.0分支是否仍接收MRV1正确性修复。主干MRV1已移除；本次精确patch未完成NPU验证，不直接宣称正式版本或生产可用。",
+              "sourceIndices": [
+                0,
+                7,
+                8
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
