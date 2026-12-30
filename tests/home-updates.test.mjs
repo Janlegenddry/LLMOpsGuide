@@ -119,3 +119,26 @@ test('shallow coverage and same-HEAD history deepening invalidate the build snap
   git(clone,['fetch','--unshallow']);const second=getBuildHomeUpdates({cwd:clone,now});assert.equal(second.coverageComplete,true);assert.equal(second.records.length,1);assert.deepEqual(second,getHomeUpdates({cwd:clone,now}));
  }finally{rmSync(root,{recursive:true,force:true})}
 });
+
+test('build environment freezes API and HTML across Beijing midnight but fresh queries keep live day',t=>{
+ const cwd=mkdtempSync(join(tmpdir(),'home-midnight-'));
+ const original=process.env.LLMOPS_BUILD_SNAPSHOT_AT;
+ const git=(args,at)=>execFileSync('git',args,{cwd,stdio:'pipe',env:{...process.env,...(at?{GIT_AUTHOR_DATE:at,GIT_COMMITTER_DATE:at}:{})}});
+ const file=join(cwd,'src/content/radar.json');
+ try{
+  mkdirSync(join(cwd,'src/content/whitepapers'),{recursive:true});git(['init']);git(['config','user.email','fixture@example.org']);git(['config','user.name','fixture']);
+  writeFileSync(file,'[]');git(['add','.']);git(['commit','-m','root'],'2026-12-20T12:00:00+08:00');
+  writeFileSync(file,JSON.stringify([{id:'older',title:'Older',visibility:'public'}]));git(['add','.']);git(['commit','-m','older'],'2026-12-24T10:00:00+08:00');
+  writeFileSync(file,JSON.stringify([{id:'older',title:'Older',visibility:'public'},{id:'pending',title:'Pending',visibility:'public'}]));
+  const before='2026-12-30T15:59:55.000Z',after='2026-12-30T16:00:05.000Z';
+  process.env.LLMOPS_BUILD_SNAPSHOT_AT=before;t.mock.timers.enable({apis:['Date'],now:new Date(before)});
+  const api=getBuildHomeUpdates({cwd});assert.equal(api.generatedAt,before);assert.equal(api.today,'2026-12-30');assert.equal(api.records.find(x=>x.id==='pending').day,'2026-12-30');assert(api.records.some(x=>x.id==='older'));
+  t.mock.timers.setTime(new Date(after).getTime());const html=getBuildHomeUpdates({cwd});assert.deepEqual(html,api);
+  const fresh=getHomeUpdates({cwd});assert.equal(fresh.generatedAt,after);assert.equal(fresh.today,'2026-12-31');assert.equal(fresh.records.find(x=>x.id==='pending').day,'2026-12-31');assert(!fresh.records.some(x=>x.id==='older'));
+  // Same frozen build may not re-read changed data silently between pages.
+  writeFileSync(file,JSON.stringify([{id:'new',title:'Changed during build',visibility:'public'}]));
+  assert.throws(()=>getBuildHomeUpdates({cwd}),/changed between static page renders/);
+  process.env.LLMOPS_BUILD_SNAPSHOT_AT=after;const next=getBuildHomeUpdates({cwd});assert.equal(next.generatedAt,after);assert.equal(next.today,'2026-12-31');assert(next.records.some(x=>x.id==='new'));
+  process.env.LLMOPS_BUILD_SNAPSHOT_AT='not-a-clock';assert.throws(()=>getBuildHomeUpdates({cwd}),/Invalid public-feed build timestamp/);
+ }finally{t.mock.timers.reset();if(original===undefined)delete process.env.LLMOPS_BUILD_SNAPSHOT_AT;else process.env.LLMOPS_BUILD_SNAPSHOT_AT=original;rmSync(cwd,{recursive:true,force:true})}
+});

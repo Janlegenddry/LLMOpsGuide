@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import{cases,getCase}from '../src/lib/padded-tp-parity.mjs';
+test('24 fixed forward AST cases compare unsharded parity and valid channels',()=>{assert.equal(cases.length,24);assert.equal(cases.filter(x=>x.oldMaxError>1e-9).length,14);for(const x of cases){assert(x.newMaxError<1e-9);assert.equal(x.active.reduce((a,b)=>a+b),x.width);assert.equal(x.width-x.retained.reduce((a,b)=>a+b),x.lost)}});
+test('Ling TP8 physical stride256, retained160; clamp does not rescue lost channels',()=>{for(const cl of[null,.5]){const x=getCase(1280,8,cl);assert.equal(x.padded,2048);assert.deepEqual(x.active,[256,256,256,256,256,0,0,0]);assert.equal(x.lost,480)}});

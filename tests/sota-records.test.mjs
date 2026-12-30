@@ -22,3 +22,12 @@ test('rejects invalid status, impossible dates and non-public source syntax', ()
     assert.throws(() => validateSotaRecords([{ ...records[0], sources: [{ label: 'Example', url }] }]), /source/);
   }
 });
+
+test('Elysium is one explicitly derivative-only weights event, not full base or mirror duplicate',()=>{
+ const r=records.filter(x=>x.id==='gwm-elysium-v1-lora-open-weights');
+ assert.equal(r.length,1);const [x]=r;assert.equal(x.eventDate,'2026-12-28');assert.equal(x.kind,'open-weights');assert.match(x.model,/LoRA/);
+ assert.match(x.access,/16,603,276,360B/);assert.match(x.access,/不是独立基座/);assert.match(x.access,/MiniMax H3 Community License Agreement/);
+ assert.match(x.deployment,/144GB/);assert.match(x.deployment,/未核验/);
+});
+
+test('Ergo historical event and Muse existing artifact revision do not fabricate new base events',()=>{const e=records.find(x=>x.id==='amazon-ergo-open-weights'),m=records.find(x=>x.id==='muse-glimmer-1-5-30b-open-weights');assert.equal(e.eventDate,'2026-12-01');assert.match(e.access,/USD20M/);assert.match(e.deployment,/不支持PP\/CP/);assert.equal(m.eventDate,'2026-12-18');assert.equal(m.verifiedAt,'2026-12-31');assert.match(m.access,/8个.pte\/.ptd LFS SHA-256全部变化/);assert.match(m.access,/不是新基座/);assert.match(m.deployment,/原生upstream集成仍在推进/);});

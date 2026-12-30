@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{fixture,replay}from'../src/lib/catlass-compile-replay.mjs';
+test('actual real flock fixture same key and restart compiler counts',()=>{for(const n of[2,4,8]){assert.equal(replay('old',n).builds,n);assert.deepEqual(replay('new',n),{workers:n,builds:1,reuse:n-1});assert.equal(replay('restart',n).builds,0)}assert.equal(replay('distinct',4).builds,3)});
+test('negative controls from actual fixture',()=>{for(const k of['malformedManifestRebuilt','invalidElfRebuilt','captureNoDiskTouch','timeoutPeerStillLocked','postTimeoutRebuild','workerDeathRecovered'])assert.equal(fixture[k],true)});

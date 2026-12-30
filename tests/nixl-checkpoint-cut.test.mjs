@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{fixture,lookup}from'../src/lib/nixl-checkpoint-cut.mjs';
+test('actual 144 config-factor and cut cases',()=>{assert.equal(fixture.rows.length,144);for(const x of fixture.rows){assert.equal(x.old,true);assert.equal(x.new,x.mode!=='push'||!x.on||(x.dAlign===8&&x.dCache&&x.dDepth===1));assert(x.pCut<=x.n&&x.dCut<=x.n)}});
+test('same-cut is not equal-config and MTP pair has different cut',()=>{const o={mode:'push',on:true,dAlign:16,dCache:true,dDepth:1};assert.deepEqual([lookup({...o,n:1708}).pCut,lookup({...o,n:1708}).dCut],[1704,1696]);const x=lookup({...o,n:1700});assert.equal(x.pCut,x.dCut);assert.equal(x.new,false);assert.deepEqual(fixture.mtpPair,{pCut:1704,dCut:1696})});

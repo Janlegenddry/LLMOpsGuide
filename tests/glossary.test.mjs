@@ -21,3 +21,24 @@ test('exact glossary comparison requires all distinct names, not arbitrary slash
  assert.equal(glossaryComparison(terms,'TTFT/TPOT').query,'TTFT TPOT');
  assert.deepEqual(ids('K/V'),['kv-cache']);assert.deepEqual(ids('P/D 分离'),['pd-disaggregation']);
 });
+
+test('request KV ownership is discoverable as a distinct term without changing KV Cache or APC exact matches',()=>{
+ for(const q of ['KV Cache 独占','KV Cache 共享','每个请求都只能独占 KVCache 吗？','block table','copy-on-write'])assert.deepEqual(ids(q),['kv-cache-ownership'],q);
+ assert.deepEqual(ids('KV Cache'),['kv-cache']);assert.deepEqual(ids('Prefix Cache'),['prefix-cache']);
+ const x=terms.find(t=>t.id==='kv-cache-ownership');assert.match(x.caution,/CoW/);assert.ok(x.links.some(l=>l.href.includes('/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/')));
+});
+
+test('DiT and clean history are separately searchable; ordinary KV Cache exact alias unchanged',()=>{
+ for(const q of ['DiT','Diffusion Transformer','DiT KV Cache','DiT 模型没有 KV Cache？'])assert.deepEqual(ids(q),['diffusion-transformer']);
+ for(const q of ['Clean commit','Segmented KV Cache','块因果KV'])assert.deepEqual(ids(q),['clean-history-kv']);
+ assert.deepEqual(ids('DiT / Clean commit'),['diffusion-transformer','clean-history-kv']);
+ assert.deepEqual(ids('KV Cache'),['kv-cache']);
+ assert.match(terms.find(x=>x.id==='diffusion-transformer').caution,/不能说所有DiT都没有KV Cache/);
+ assert.match(terms.find(x=>x.id==='clean-history-kv').caution,/客户端播放不是同一终态/);
+});
+
+test('KV residency events and canonical media identities are distinct from ordinary KV',()=>{
+ assert.deepEqual(ids('residency-only'),['kv-residency-events']);assert.deepEqual(ids('BlockStored'),['kv-residency-events']);
+ assert.deepEqual(ids('trust-caller-mm-hashes'),['canonical-media-identity']);assert.deepEqual(ids('KV Cache'),['kv-cache']);
+ assert.deepEqual(ids('residency-only / canonical caller hash'),['kv-residency-events','canonical-media-identity']);
+});

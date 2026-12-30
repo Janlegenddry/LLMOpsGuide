@@ -21,9 +21,10 @@ AUTHORS = (
     "deepseek-ai", "Qwen", "moonshotai", "zai-org", "MiniMaxAI",
     "tencent", "ByteDance-Seed", "PrimeIntellect", "openbmb", "inclusionAI",
     "mistralai", "xai-org", "OpenMOSS-Team", "sand-ai", "meituan-longcat",
-    "mindlab-research", "vllm-sr", "stepfun-ai", "nvidia", "meta-llama", "google",
+    "mindlab-research", "vllm-sr", "stepfun-ai", "nvidia", "meta-llama", "google", "OpenGWM", "Nanbeige",
+    "meta-models", "Amazon-FMR", "Amazon-FAR", "allenai", "stdlogits", "ibm-granite", "qvac",
 )
-MS_AUTHORS = ("deepseek-ai", "Tencent-Hunyuan", "inclusionAI", "ZhipuAI", "OpenBMB", "moonshotai")
+MS_AUTHORS = ("deepseek-ai", "Tencent-Hunyuan", "inclusionAI", "ZhipuAI", "OpenBMB", "moonshotai", "OpenGWM", "Nanbeige")
 SORTS = ("createdAt", "lastModified")
 MS_URL = "https://www.modelscope.cn/api/v1/models"
 BASE = "https://huggingface.co/api/models"

@@ -1,0 +1,33 @@
+---
+import {populationCases,population,alertCases,alerts} from '../lib/epp-slo-population.mjs';
+const p=population(populationCases[0].replicas);
+const pct=(x)=>x===null?'无比率':(x*100).toFixed(1)+'%';
+const a=alerts(alertCases[0]);
+---
+<section class="eslo" data-eslo aria-label="SLO人口范围与烧预算实验">
+<header><span>机制试算 · 非生产指标</span><h3>SLO 是怎么被“稀释”的？</h3><p>以下是原创固定窗口计数示例，假设每条可用 rate 同窗口、相同单位；不模拟 Prometheus 抓取、重置及外推。第二组固定已记录比率和持续时间，演示告警门槛。</p></header>
+<div class="eslo-card"><h4>01 / 分子、分母须属于同一批评估</h4><label data-eslo-pcontrols hidden>选一个场景<select data-eslo-pop>{populationCases.map(c=><option value={c.id}>{c.title}</option>)}</select></label>
+<div data-eslo-rows class="eslo-rows">{populationCases[0].replicas.map(r=><article><b>{r.name}</b><span>路由 {r.total} / 评估 {r.evaluated??'缺失'} / 违规 {r.violations??'缺失'}</span></article>)}</div>
+<div class="eslo-ledger"><article>全路由分母<b data-eslo-naive>{pct(p.naive)}</b><small>不正确口径</small></article><article>实际规则比率<b data-eslo-ratio>{pct(p.ratio)}</b><small data-eslo-count>{p.pairedViolations} / {p.denom}</small></article><article>配对副本<b data-eslo-cover>{p.coverage}</b><small data-eslo-gap>缺配对 {p.unmatched}</small></article></div>
+<p data-eslo-note>{populationCases[0].note}</p>
+</div><div class="eslo-card"><h4>02 / 多窗口烧预算：99% 达标目标</h4><label data-eslo-acontrols hidden>固定示例<select data-eslo-alert>{alertCases.map(c=><option value={c.id}>{c.title}</option>)}</select></label>
+<div class="eslo-windows">{[['m5','5m'],['m30','30m'],['h1','1h'],['h6','6h']].map(([k,label])=><article>{label}<b data-ratio-window={k}>{pct(alertCases[0][k])}</b><i style={'--w:'+100*alertCases[0][k]+'%'}></i></article>)}</div><p>已连续满足门槛：<b data-eslo-minutes>{alertCases[0].minutes} min</b></p>
+<div class="eslo-alerts">{[['fast','快：1h + 5m >14.4% / 2m'],['slow','慢：6h + 30m >6% / 15m'],['high','高比率：5m >5% / 10m']].map(([k,l])=><article data-alert-state={a[k]}><span>{l}</span><b data-alert-kind={k}>{a[k]}</b></article>)}</div></div>
+<p>缺失不等于健康。低量服务没有隐含样本量门；真正端到端 SLO 还需请求失败、流式完成率、实际采集与每副本覆盖。</p></section>
+<script>
+import {populationCases,population,alertCases,alerts} from '../lib/epp-slo-population.mjs';
+const pct=(x:number|null)=>x===null?'无比率':(x*100).toFixed(1)+'%';
+for(const w of document.querySelectorAll<HTMLElement>('[data-eslo]')){
+ const e=(k:string)=>w.querySelector<HTMLElement>('[data-eslo-'+k+']')!,sel=(k:string)=>e(k) as HTMLSelectElement;
+ function render(){const c=populationCases.find(c=>c.id===sel('pop').value)!;const p=population(c.replicas);
+ e('rows').replaceChildren(...c.replicas.map(r=>{const a=document.createElement('article');const b=document.createElement('b');b.textContent=r.name;const s=document.createElement('span');s.textContent='路由 '+r.total+' / 评估 '+(r.evaluated??'缺失')+' / 违规 '+(r.violations??'缺失');a.append(b,s);return a}));
+ e('naive').textContent=pct(p.naive);e('ratio').textContent=pct(p.ratio);e('count').textContent=p.pairedViolations+' / '+p.denom;e('cover').textContent=p.coverage;e('gap').textContent='缺配对 '+p.unmatched;e('note').textContent=c.note;w.dataset.isMissing=String(p.ratio===null||p.unmatched>0);
+ const d=alertCases.find(c=>c.id===sel('alert').value)!;const a=alerts(d);e('minutes').textContent=d.minutes+' min';for(const k of ['m5','m30','h1','h6'] as const){const b=w.querySelector<HTMLElement>('[data-ratio-window="'+k+'"]')!;b.textContent=pct(d[k]);(b.nextElementSibling as HTMLElement).style.setProperty('--w',100*(d[k]??0)+'%')}
+ for(const k of ['fast','slow','high'] as const){const b=w.querySelector<HTMLElement>('[data-alert-kind="'+k+'"]')!;b.textContent=a[k];b.parentElement!.dataset.alertState=a[k]}
+ }
+ e('pcontrols').hidden=false;e('acontrols').hidden=false;w.addEventListener('change',render);render();
+}
+</script>
+<style is:inline>
+.eslo{padding:clamp(12px,2vw,22px);background:#eef5fb;border:1px solid #bbcfdf;border-radius:15px;color:#173149;margin:20px 0}.eslo header span{font-size:.78rem;font-weight:700;color:#286897}.eslo h3,.eslo h4{margin:8px 0}.eslo p{font-size:.86rem}.eslo [hidden]{display:none!important}.eslo-card{padding:12px;background:white;border:1px solid #c4d5e6;border-radius:10px;margin:10px 0}.eslo label{display:grid;gap:6px;font-size:.8rem;font-weight:700}.eslo select{width:100%;max-width:100%;padding:8px;background:white;color:#173149;border:1px solid #a9c0d3;border-radius:7px}.eslo-rows{display:grid;gap:6px;margin:10px 0}.eslo-rows article{display:grid;gap:3px;background:#f0f5f8;border:1px solid #d1dee7;padding:8px;border-radius:7px;font-size:.85rem}.eslo-ledger,.eslo-windows{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:10px 0}.eslo-windows{grid-template-columns:repeat(4,minmax(0,1fr))}.eslo-ledger article,.eslo-windows article{padding:8px;background:#eff6fb;border:1px solid #bad1e3;border-radius:6px;font-size:.78rem;overflow-wrap:anywhere}.eslo-ledger b,.eslo-windows b{display:block;font:700 clamp(.85rem,1.6vw,1.25rem) monospace;color:#215b82}.eslo-ledger small{display:block}.eslo[data-is-missing=true] .eslo-ledger article:nth-child(2){background:#fff1dd;border-color:#d8ac70}.eslo-windows i{display:block;height:8px;margin-top:5px;background:linear-gradient(to right,#cb5b54 var(--w),#dfe7ef var(--w));border-radius:3px}.eslo-alerts{display:grid;gap:6px}.eslo-alerts article{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #b9d1c1;background:#e7f4eb;padding:8px;border-radius:7px;font-size:.78rem}.eslo-alerts article[data-alert-state=firing]{background:#ffebe9;border-color:#dfa7a2}.eslo-alerts article[data-alert-state=pending]{background:#fff2dc;border-color:#dcbe90}.eslo-alerts b{font-family:monospace}.eslo-alerts span{overflow-wrap:anywhere}@media(max-width:520px){.eslo-windows{grid-template-columns:repeat(2,minmax(0,1fr))}.eslo-ledger{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>

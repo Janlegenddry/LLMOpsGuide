@@ -1,0 +1,7 @@
+import test from'node:test';import assert from'node:assert/strict';import{gate,layouts}from'../src/lib/mtp-preflight.mjs';
+test('all 408 gate paths match real fixture count',()=>{let total=0,rejected=0;for(const layout of layouts)for(const method of['mtp','qwen3_5_mtp','dspark','draft_model'])for(const modelType of['qwen3_5_mtp','qwen3_5_text','deepseek_mtp'])for(const format of['auto','dummy']){const g=gate({layout,method,modelType,format});total++;rejected+=g.decision==='reject';assert.equal(g.fullArtifactVerified,false)}assert.equal(total,408);assert.equal(rejected,20)});
+test('stale index can claim nonexistent shard, header not opened',()=>{const x=gate({layout:'indexed_with'});assert.equal(x.result,true);assert.equal(x.headerOpens,0);assert.equal(x.falseConfidence,true)});
+test('false negative index priority vs shard',()=>{const x=gate({layout:'index_false_with_actual_mtp'});assert.equal(x.result,false);assert.equal(x.headerOpens,0)});
+test('bad index defers, no fallback scan',()=>{const x=gate({layout:'index_bad_but_actual_mtp'});assert.equal(x.decision,'defer');assert.equal(x.headerOpens,0)});
+test('legacy method and normalized model type',()=>{assert.equal(gate({method:'qwen3_5_mtp',modelType:'qwen3_5_text'}).decision,'reject');assert.equal(gate({modelType:'deepseek_mtp'}).decision,'skip')});
+test('dummy and unrelated skip',()=>{assert.equal(gate({format:'dummy'}).decision,'skip');assert.equal(gate({method:'dspark'}).decision,'skip')});

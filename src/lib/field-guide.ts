@@ -65,7 +65,7 @@ export const fieldPaths: FieldPath[] = [
     first:'先区分复用资格、块身份、底层所有权与回收时序；保留缓存命中/未命中的成对请求作为对照。',
     evidence:[
       {name:'计算身份',look:'权重/模型修订、实际输入 token 序列、位置语义与 KV 格式；多模态须核对有效内容、处理参数与可复用身份，不能仅用UUID命中来证明。'},
-      {name:'分片归属',look:'TP/DCP 等布局、组内逻辑身份与 rank 映射、各目标分片是否齐套；不能按物理设备号猜所属条带。'},
+      {name:'分片归属',look:'TP/DCP 等布局、组内逻辑身份与 rank 映射、各目标分片是否齐套；不能按物理设备号猜所属条带。v1.0.1 HiCache unified L3键的layer/head网格、每页所有chunk和read size另验，不等同Direct Linker或P/D在线传输。'},
       {name:'生命周期',look:'写入/恢复完成栅栏、owner/引用计数、失效与释放。完整输出和缓存独占归属分别验证。'},
     ],
     branches:[
@@ -78,6 +78,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'动手验证',title:'KV 身份与 Canary 实验',href:'/labs/kv-identity/',task:'对照 TP4/TP8 等长错头、安全 miss 和 Canary 覆盖，亲自验证命中不等于正确。'},
       {stage:'补充反例',title:'SGLang Decode Radix 的复用与释放',href:'/radar/sglang-decode-radix-ownership/#report-experiments',task:'用有意保留零命中的最小样例核对回收责任，不仅比较最终输出。'},
       {stage:'源码复验',title:'DeepSeek-V4.1 SWA：重算后被共享页覆盖',href:'/radar/sglang-dsv41-swa-bounded-replay-window-ownership/#report-experiments',task:'看900→800时页对齐边界、late-layer写入身份和候选自己的尾窗；CPU合成oracle不等于实际输出验证。'},
+      {stage:'源码复验',title:'vLLM普通APC：共享前缀与生成后重复满块',href:'/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/#report-mechanism',task:'跟随ABCD共享和EFGH两个物理ID；ref0可回收但hash不必立即消失。'},
       {stage:'源码复验',title:'多模态 UUID：相同标识不等于相同输入',href:'/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-mechanism',task:'切换同 UUID 不同合成内容、缺媒体与开关，区分开放候选内容绑定、实际租户隔离和完整输出。'},
       {stage:'机制复验',title:'Quicksave：Dense KV 与 Recurrent checkpoint',href:'/radar/impala-quicksave-hybrid-checkpoint-branch-cache/#report-mechanism',task:'逐项关闭身份、KV历史和同边界状态，改变分支并发，检查COW峰值与假设驻留；仅是CPU教学。'},
     ],
@@ -86,7 +87,7 @@ export const fieldPaths: FieldPath[] = [
       {label:'总字节相同，已证明能正确复用。',feedback:'相同字节量可能来自不同条带排列，不能证明内容语义相同。'},
       {label:'只看随后一个请求 HTTP 200 即可。',feedback:'HTTP 200 不能证明 KV 正确归属或资源安全释放，甚至不能证明语义输出正确。'},
     ],correct:0},
-    boundary:'实际缓存键、命名空间和兼容条件以指定版本为准。这里没有对任何真实服务执行缓存操作。',
+    boundary:'实际缓存键、命名空间和兼容条件以指定版本为准。v1.0.1固定unified L3 resolver拒绝speculative decoding及DCP>1；本站只执行CPU planner及内存元数据模拟，没有真实服务缓存操作或资源收益测量。',
   },
   {
     id:'rsi-gate',short:'优化晋级',symptom:'推理 RSI 候选更快了，是否能晋级？',question:'收益是否可复现、同负载成立，并通过正确性与冷态门禁？',
@@ -449,6 +450,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'910B4 P/D关停：63.432→44.556 GiB估算残留',href:'/radar/vllm-ascend-pinned-host-shutdown-accounting/#report-evidence',task:'逐项重算作者不同before基线的单轮残留；区分75 buffers的每rank合计与另一TP8单实例实验。'},
       {stage:'动手验证',title:'KV归属实验：持有者和身份必须明确',href:'/labs/kv-identity/',task:'用教学身份错配理解“名称相同不代表owned state相同”；这不是实际ACL释放、Host账或NPU性能测试。'},
       {stage:'补充反例',title:'Ascend NPU故障协调恢复的边界',href:'/radar/vllm-ascend-v035rc1-recovery-boundaries/#report-acceptance',task:'对齐故障检测、请求终态、实例恢复与资源结算门禁，不把进程恢复直接当设备/内存回收完成。'},
+      {stage:'源码复验',title:'DWDP异步专家权重VMM teardown',href:'/radar/sglang-dwdp-expert-vmm-release-device-fence/#report-mechanism',task:'辨别copy完成、compute仍在读与实际设备同步；GPU VA释放不是Host pinned内存的同一指标。'},
     ],
     quiz:{context:'公开数据启发的教学：两个受控1P1D轮次的before-up不同，修复前与候选单轮hidden增量分别63.432和44.556 GiB；4个Decode rank日志声称全部75 buffers释放，仍有teardown错误。候选PR尚开放。',question:'当前可下什么结论？',choices:[
       {label:'每轮残留降低约18.876 GiB，但仍有未结算；核对不同owner、错误及匹配版本多轮结果。',feedback:'正确。残留降低不是清零；先核对实际释放返回与归属，不能把不同拓扑或日志单位拼成完整内存账。'},
@@ -866,6 +868,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'作者局部测试与不同后端H20反例',href:'/radar/sglang-mooncake-host-receive-drain-contract/#report-evidence',task:'区分初稿145/最新9测试和同机custom engine，不借NIXL loopback证明Mooncake。'},
       {stage:'动手验证',title:'固定候选集合身份与合成host容量',href:'/radar/sglang-mooncake-host-receive-drain-contract/#report-experiments',task:'相同数量但不匹配rank不能放行；缺确认不因等待时间自动释放，不运行真实传输。'},
       {stage:'补充反例',title:'NIXL对端reload与物理停写边界',href:'/radar/sglang-nixl-peer-reload/#report-evidence',task:'区别元数据恢复、deferred ACK状态和实际传输安全；不把另一个后端的机制混成已支持。'},
+      {stage:'源码复验',title:'vLLM P2P同poll Disconnect与旧WRITE',href:'/radar/vllm-p2p-disconnect-same-poll-write-fence/#report-mechanism',task:'比较同poll预扫、跨poll迟到、已经提交三种时序；阻止新WRITE不证明旧WRITE停写或目的页能复用。'},
     ],
     quiz:{context:'教学：一份host槽位应等待rank1的有效世代确认，收到rank0的一条同代ACK；本地请求已经终止，已经等待很久。',question:'可以按1/1计数放行并重用这份槽位吗？',choices:[
       {label:'可以，ACK数满足，且请求早已终止。',feedback:'应确认集合为{1}而实际是{0}，数量相同不满足身份；终态也不等于远端写已停止。'},
@@ -948,13 +951,14 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'作者带GPU buffer的模拟引擎与CPU候选',href:'/radar/sglang-mooncake-pd-role-switch-executor-drain/#report-evidence',task:'不把模拟RDMA故障、CPU copy或Open候选误读成正式设备修复。'},
       {stage:'动手验证',title:'固定AST和8种真实CPU线程池条件',href:'/radar/sglang-mooncake-pd-role-switch-executor-drain/#report-experiments',task:'观察错误先返回和正常完成两种情况下注销、角色重建先后。'},
       {stage:'补充反例',title:'P/D与PP所有Prefill rank结算',href:'/radar/sglang-pd-pp-prefill-transfer-release-consensus/#report-acceptance',task:'区分Python worker drain与接收目标页面的实际释放。'},
+      {stage:'源码复验',title:'NIXL热切换：DList与资源清理门',href:'/radar/sglang-nixl-pd-role-switch-resource-teardown-fence/#report-mechanism',task:'确认先停旧worker与未结算写，再释放DList、peer与注册；局部重试不等于scheduler回滚。'},
     ],
     quiz:{context:'教学：旧role业务请求清空；某层future失败返回，另一个64-byte合成write仍执行，旧worker循环退出；切换即返回成功。',question:'此时正确的资源判断是什么？',choices:[
       {label:'业务为空且loop已退出，可以直接复用旧KV。',feedback:'仍运行的executor任务可能访问旧注册；loop退出不是写入完成证据。'},
       {label:'必须等可证明结束或失败隔离，独立确认物理停写，候选不应重建新role。',feedback:'正确。worker、future和设备完成属于不同层次。'},
       {label:'只需要把join改成5秒，就能保证所有后端安全。',feedback:'超时不是物理完成收据；不同后端、rank与故障还需独立证据。'},
     ],correct:1},
-    boundary:'#62959仍Open，作者CPU和模拟engine数据与本站固定AST 8种合成CPU线程条件均非真实RDMA/生产实测；join请求3s在本站封装缩短为0.08s，不是实际延迟。'
+    boundary:'#62959及#63317仍Open（NIXL为draft），两者的作者CPU及本站局部AST线程实验均非真实GPU/RDMA/生产实测。局部join阈值缩短仅用于注入超时；scheduler失败需要重启。NIXL候选启动配置排除PP>1、EP、MoE all-to-all、DCP>1与投机解码等，不能直接套用TP8+PP2生产路径。'
   },
 
   {
@@ -1142,6 +1146,967 @@ export const fieldPaths: FieldPath[] = [
       {label:'接受长度几乎不变，所以历史错误不存在。',feedback:'真实4B试验曾有大量row换父，但收益小；机制正确性与性能是两道门。'},
     ],correct:1},
     boundary:'作者T4 toy、Laptop索引、A10真实FlashInfer额外试验均不同；本站数组及5ms教学不证明实际H20/910或SGLang已合并修复。',
+  },
+
+  {
+    id:'graph-buffer-lifetime',short:'Graph回放非法址',symptom:'CUDA Graph 小 batch 能回放，但大 eager 请求后出现非法地址或输出异常',
+    question:'被捕获的 GPU 地址是否仍由存活的缓冲区持有，还是被 eager 扩容撤销？',
+    first:'固定真实镜像、CUDA/PyTorch、DP/TP布局及两个 FP8 gather 开关，核对执行路径、捕获shape、较大eager shape和出错时序。不要把任意 CUDA 700 归因于该问题。',
+    evidence:[
+      {name:'地址和所有权',look:'捕获的payload/scale指针标记、buffer的所属池、容量变化和graph生命周期；分清cache字典引用、物理显存和冻结虚拟地址。'},
+      {name:'独立对照',look:'隔离环境中先小shape capture、再大eager、再多次原图replay；固定shape无增长作为负控。核对输出值、所有rank及同步错误位置。'},
+      {name:'资源与交付',look:'真实显存 allocated/reserved、KV token 容量、多捕获shape、共享pool及服务完整输出、TTFT/TPOT/goodput；验证正式制品与回退。'},
+    ],
+    branches:[
+      {condition:'只在实际FP8 gather与eager增长后回放失败，旧地址失效或内容错',next:'核对候选capture不读写全局cache、eager复用仍正常；独立GPU重现和对照先于发布，不直接修改线上开关。'},
+      {condition:'无eager增长也失败，或从未进入FP8 gather路径',next:'另排graph输入生命周期、shape、kernel索引、通信与故障rank；不使用错误码单独确认根因。'},
+    ],
+    links:[
+      {stage:'原理',title:'GPU 机制与 CUDA 调度',href:'/labs/harnessworld/gpu-mechanisms/',task:'区分GPU地址、kernel执行与通信，厘清重放与普通执行。'},
+      {stage:'公开案例',title:'DP FP8 gather：小捕获、大 eager、旧地址',href:'/radar/sglang-dp-gather-fp8-graph-buffer-lifetime/#report-evidence',task:'对比实际候选作者回放与mock CPU测试，明确开放PR和正式制品区别。'},
+      {stage:'动手验证',title:'双轨 graph 地址生命周期动画',href:'/radar/sglang-dp-gather-fp8-graph-buffer-lifetime/#report-mechanism',task:'逐步查看旧cache地址A与隔离graph G在eager扩容后的归属，独立核对输出。'},
+      {stage:'补充反例',title:'CUDA Graph 与 NIXL 资源退场',href:'/radar/async-resource-retirement-cuda-vmm-nixl-contract/#report-mechanism',task:'分辨图地址有效期与异步传输、内存映射的退场确认，避免把控制面完成当数据面结束。'},
+    ],
+    quiz:{context:'教学：固定512行的图回放一直成功，eager增长32768行之后CUDA700消失于候选，但未检查图输出或显存。',question:'可以晋级吗？',choices:[
+      {label:'可以，因为 CUDA700 不再出现。',feedback:'错误消失不代表没有静默污染，也没有资源与真实服务证据。'},
+      {label:'不能，必须增长后反复回放并核对输出与独立资源预算。',feedback:'正确。固定形状负控、图地址归属、完整输出及资源是分别验收的。'},
+      {label:'可以直接扩大 graph 捕获范围，避免调用 eager。',feedback:'扩大捕获的容量与负载代价未知，且未经证明能消除根因。'},
+    ],correct:1},
+    boundary:'公开开放候选与CPU地址教学不等于真实H20/910验证；不自动修改线上配置，不把其它CUDA700归因于本问题。',
+  },
+  {
+    id:'ragged-cp-address',short:'CP尾部错址',symptom:'长上下文多机CP及MTP下偶发CUDA错误、输出异常或稀有尾部形状失败',
+    question:'CP全局请求序列位置、source-rank本地行与收集后行号是否使用同一地址域？',
+    first:'固定实际CP分片策略、rank数、MTP、每rank有效token数及padding，先排输入尾部非整除；对照有且仅一个尾部条件的独立测试。',
+    evidence:[
+      {name:'地址语义',look:'每rank的real rows、padding rows、源 rank 和本地 offset；核对 gather 前后的索引变换、无效行过滤及 cache/seed 读取。'},
+      {name:'触发形状与负控',look:'同模型/硬件/版本、同输出；整除 vs ragged、CP1 vs CP多rank、MTP开关分别改变；验证完整输出和每rank同步。'},
+      {name:'正式版本证明',look:'候选源码支持范围、CI、实际制品、持续请求和真实SLO；作者H100/H200结果不能替代自用H20/910。'},
+    ],
+    branches:[
+      {condition:'仅非整除尾部在CP+MTP下错误，源rank本地offset未换算',next:'优先核对 source-rank 到本地行的地址变换，隔离验证有效边界和mask；不将任何非法地址自动视为GPU故障。'},
+      {condition:'整除也出现错误，或不走MTP路径',next:'分别检查其它kernel、图地址生命周期、资源和collective通信；保留触发形状及真实版本信息。'},
+    ],
+    links:[
+      {stage:'原理',title:'Prefill 四种并行',href:'/labs/harnessworld/prefill-parallel/',task:'明确CP切分序列的本地和跨rank通信位置，不与TP切分hidden混淆。'},
+      {stage:'公开案例',title:'GLM5.4 ragged CP + MTP 复现',href:'/radar/sglang-glm54-cp-ragged-mtp-seed-address-domain/#report-evidence',task:'区分作者线上事故、受控H100复现和独立CPU地址教学，不能外推生产。'},
+      {stage:'动手验证',title:'CP ragged rank地址域交互',href:'/radar/sglang-glm54-cp-ragged-mtp-seed-address-domain/#report-mechanism',task:'切换尾部真实行、rank和本地offset，逐个核对源数据，确认无OOB也不等于无错行。'},
+      {stage:'补充反例',title:'DP FP8 gather graph 缓冲生命周期',href:'/radar/sglang-dp-gather-fp8-graph-buffer-lifetime/#report-mechanism',task:'同是CUDA700可能是冻结地址失效，不能不检查触发条件便归因CP。'},
+    ],
+    quiz:{context:'教学：8 rank尾部3 token，源本地offset被当作全局行号；部分行不越界但取到另一rank数据。',question:'若没有崩溃，可以判定通过吗？',choices:[
+      {label:'可以，只需要无CUDA error。',feedback:'无越界也可能读取错误行并静默损坏输出。'},
+      {label:'不能，核对每行的source-rank、本地offset和正确值，并比较完整输出。',feedback:'正确。合法地址和语义正确是两项不同不变式。'},
+      {label:'将所有rank padding加大便完成修复。',feedback:'padding可能隐藏越界而没有修复索引归属。'},
+    ],correct:1},
+    boundary:'公开H100/H200作者数据与独立CPU教学不可代替H20/910及正式版本回归，不修改实际CP/MTP部署。',
+  },
+
+  {
+    id:'pp-shutdown-vote',short:'暂停后关停卡住',symptom:'PP + Attention-DP 服务暂停后，个别 rank 进入 world barrier，其他 rank 仍未退出',
+    question:'全组是否都收到并参与同一退场协议，还是局部排空后提前进入 fence？',
+    first:'核对实际拓扑、pause 模式、ShutdownReq的对象、require_mlp_sync与真实控制通信路径；先拿到各rank首个阻塞点，不按最后一个错误码猜网络。',
+    evidence:[
+      {name:'控制状态',look:'逐rank的paused、gracefully_exit、shutdown_vote_pending/已发送、实际MLP-sync ordinal及peer回调；区分没有消息和收到但未完成。'},
+      {name:'本地排空',look:'microbatch、pp_outputs、本地输出队列、send windows、device同步与最终world fence，检查是否仍有老请求或资源。'},
+      {name:'同协议验证',look:'全部暂停且仅一rank收到退出、部分暂停、全部收到、非DP等负控；原真实调度loop各rank进入顺序、完整输出和资源终态。'},
+    ],
+    branches:[
+      {condition:'本地 pending 被pause短路，提前进入最终fence',next:'核对控制回合为何未传播；候选必须同时保持pause业务语义、pending守门与peer活性，而不是直接增大barrier timeout。'},
+      {condition:'发起rank允许vote，但paused peer不进入相同gather',next:'检查真实通知/空控制回合是否覆盖其他rank；只在fixture强制双方进入collective并不能证明真实修复。'},
+    ],
+    links:[
+      {stage:'原理',title:'PP 与其它并行方式',href:'/labs/parallel/',task:'确认模型切分及不同group的通信边界，避免把所有rank当一个局部进程。'},
+      {stage:'公开案例',title:'SGLang PP paused shutdown 证据',href:'/radar/sglang-paused-pp-dp-shutdown-vote-liveness/#report-evidence',task:'区分作者两进程Gloo原故障、候选替身与固定源码真值表。'},
+      {stage:'动手验证',title:'两rank退场投票交互',href:'/radar/sglang-paused-pp-dp-shutdown-vote-liveness/#report-mechanism',task:'切换peer pause、通知范围、局部未排空，看局部guard与假设全组控制回合的差异。'},
+      {stage:'补充反例',title:'PP NVLink本地probe失败与Gloo顺序错位',href:'/radar/sglang-pp-nvlink-collective-order-local-probe-failure/#report-mechanism',task:'同样是Gloo等不到peer，先明确是退场投票丢失还是collective序号错位。'},
+    ],
+    quiz:{context:'教学：R0和R1均暂停，只有R0有pending shutdown。候选允许R0进入MLP gather，R1仍不允许batch selection。',question:'候选可以仅凭R0不提前进入barrier就晋级吗？',choices:[
+      {label:'可以，局部exit判断已修复。',feedback:'局部安全并不证明peer会参加vote，所有rank暂停时仍需活性证据。'},
+      {label:'不可以，必须验证实际peer的控制通信与最终全组终态。',feedback:'正确。真实全组同步是独立验收门。'},
+      {label:'提高barrier timeout就能解决。',feedback:'增加等待不能令peer获知尚未传播的退场状态。'},
+    ],correct:1},
+    boundary:'公开Gloo最小fixture/独立AST教学不代替真实PP+Attention-DP，不能未经验证操作线上pause/shutdown。',
+  },
+  {
+    id:'remote-weight-abort',short:'远程权重传输中止',symptom:'远程实例加载权重时摘要已通过，但源端中途失败、目标端卡在 broadcast 或返回通用连接错误',
+    question:'哪一个参数ordinal首先不再匹配，控制错误、payload故障和目标部分权重状态是否被区分？',
+    first:'确认remote_instance NCCL loader、seed/dst真实版本及TP拓扑、先验digest和请求session；只有相同触发机制才参考本路径。',
+    evidence:[
+      {name:'传输结构门',look:'每TP rank参数名字顺序、vision tower是否存在、seed/dst制品及摘要结果，确认发生在rendezvous前还是payload中途。'},
+      {name:'中途序号',look:'第几个参数准备、header或payload、目标post_recv各自结果；seed原始错误是否可在dst可见，真实group成员是否都退出。'},
+      {name:'服务完整性',look:'目标禁止未完整权重Ready、临时显存和communicator清理、超时后的有界失败、回退及完整输出。'},
+    ],
+    branches:[
+      {condition:'摘要不一致或seed旧版本不支持检查',next:'先按正式版本fail-closed，核对PP/DP和视觉tower，不进入未知布局的NCCL rendezvous。'},
+      {condition:'摘要通过但第k项失败',next:'区分pre-payload准备失败与已开始payload/目标post失败；健康状态头可处理前者，后者仍需独立abort和资源完整结算。'},
+    ],
+    links:[
+      {stage:'原理',title:'交付验收证据工作表',href:'/labs/release-evidence/',task:'记录制品、对照、失败、实际输出和回退门，防止控制面成功代替数据面完整。'},
+      {stage:'公开案例',title:'远程权重名字摘要与中途失败证据',href:'/radar/sglang-remote-weight-midloop-abort-contract/#report-evidence',task:'对比已合并digest补丁和开放中途异常问题；作者CPU Gloo不能代表NCCL服务。'},
+      {stage:'动手验证',title:'#63307 固定源码状态头与混版本拒绝',href:'/radar/sglang-remote-weight-loader-seed-abort-wire-status/#report-mechanism',task:'11组实际sender/receiver AST，切换准备失败位置、mixed digest与通知自身失败；CPU mock非NCCL。'},
+      {stage:'补充反例',title:'vLLM 在线权重 rendezvous 异常',href:'/radar/vllm-weight-transfer-rendezvous-error-cleanup-boundary/#report-mechanism',task:'区分新实例加载和在位在线更新；两者都需要独立资源清理。'},
+    ],
+    quiz:{context:'教学：摘要通过，W0已写，W1 payload collective中途失效。',question:'只再广播一个abort header可保证安全恢复吗？',choices:[
+      {label:'可以，header=0就能让目标退出。',feedback:'已经失效或失配的通信可能无法传递下一header。'},
+      {label:'不能，必须独立健康的取消/清理及目标部分权重隔离。',feedback:'正确。状态头只证明健康通信、payload前明确故障的路径。'},
+      {label:'摘要相同即可让目标继续接流量。',feedback:'名字摘要不证明每项权重都写入正确，也不证明后处理已完成。'},
+    ],correct:1},
+    boundary:'公开候选尚无正式NCCL实测或H20/910服务证明，不对线上模型做注入或改加载开关。',
+  },
+  {
+    id:'embedding-tier-decision',short:'多模态缓存选择',symptom:'多图/视频同内容重复请求却重新编码，或跨节点 embedding 命中后首token仍变慢',
+    question:'是KV prefix未覆盖、embedding身份不匹配，还是远程读取/共享层的等待抵消encoder收益？',
+    first:'区分语言模型KV prefix覆盖与encoder embedding命中。固定媒体摘要、processor、模型revision、dtype、模态和输出layout；先比相同语义真实输入，不看聚合hit率。',
+    evidence:[
+      {name:'对象与身份',look:'实际媒体、encoder版本/processor/dtype/layout，KV覆盖位置、embedding key/命中层级、数值或byte参考。'},
+      {name:'关键路径',look:'L1/L2/L3、GET与PUT队列、prefetch等待和可重叠窗口、encoder batch时长、错误或超时回退，统计真实TTFT。'},
+      {name:'资源与协同',look:'L2 cache/buffer-only/direct的host/device实际预算、共享store拥塞、TP一致hit/fallback和PP/encoder DP角色，独立记录KV容量。'},
+    ],
+    branches:[
+      {condition:'KV没覆盖但合法embedding命中，远程GET剩余等待小于重算',next:'评估真正端到端收益和shared tier故障；保留同图不同system prompt与真正新媒体负控。'},
+      {condition:'身份不同、GET超时、尾部等待超过重算或某rank状态不一致',next:'不能为了提高hit率复用错误内容或放大尾部，验证重算回退、写入限压、资源结算与完整输出。'},
+    ],
+    links:[
+      {stage:'原理',title:'Cloudflare TEPD cache-first 视觉架构',href:'/radar/cloudflare-tepd-cache-first-serving/#report-mechanism',task:'看清KV可覆盖媒体与encoder cache为何是不同对象。'},
+      {stage:'公开案例',title:'SGLang 统一Embedding三层缓存RFC证据',href:'/radar/sglang-mm-embedding-unified-l3-capability-contract/#report-evidence',task:'区分当前host spill、EPD Mooncake与未实现统一L3提案。'},
+      {stage:'动手验证',title:'多模态缓存关键路径工作表',href:'/radar/sglang-mm-embedding-unified-l3-capability-contract/#report-mechanism',task:'改变阅读延迟、可重叠窗口、L2角色和身份，验证不匹配时拒绝复用。'},
+      {stage:'补充反例',title:'vLLM多模态UUID与内容绑定',href:'/radar/vllm-multimodal-uuid-content-bound-cache-identity/#report-mechanism',task:'确认用户给出的相同标识不能覆盖不同媒体的真实身份。'},
+    ],
+    quiz:{context:'教学：encoder重算80ms，L3 GET120ms、可重叠20ms，身份匹配。',question:'应仅凭L3命中率更高认定方案已优于重算吗？',choices:[
+      {label:'应该，提高命中率就能提高TPS。',feedback:'教学剩余100ms超过80ms，关键路径可能更差。'},
+      {label:'不能，需要同负载测完整尾部和回退、资源预算。',feedback:'正确。合法hit、避免重算与真实服务收益分别验收。'},
+      {label:'禁用L2便可以不占任何host内存。',feedback:'buffer-only仍需要暂存，direct也受后端及其他资源使用约束。'},
+    ],correct:1},
+    boundary:'本路径所述统一L3为草案；CPU教学时延无生产测量，不修改线上cache配置。',
+  },
+
+  {
+    id:'npu-mirrorless-replay',short:'昇腾无CPU镜像回归',symptom:'开启CANN FlashAttention后，padding/idle DP rank或多层EAGLE replay出现输出异常、ValueError或dtype错误',
+    question:'调用者padding、full-attn的设备长度归属与空query输出dtype是否分别满足，还是优化绕开host镜像后遗留旧语义？',
+    first:'确认实际CANN版本、sgl-kernel-npu接口、引擎commit、开关、plain/quant flash及是否真正进入该路径；公开合并PR只支持指定9.2.x而非9.3。分别固定真实raw_bs和graph bucket。',
+    evidence:[
+      {name:'显式padding',look:'num_padding、raw_bs、bs、query_start_loc、cache/mamba slot与conv/SSM状态；覆盖raw=0、非满bucket、满bucket及verify stride。'},
+      {name:'replay执行',look:'多层EAGLE、full backend plain/quant/legacy、wrapper needs_CPU与实际CPU镜像；对照direct replay vs FIA host rebinding。'},
+      {name:'dtype及完整性',look:'idle空query形状与dtype、plain FP16/BF16、quant BF16、下游o_proj、全rank同步；正确性和真实CANN硬件服务尾指标独立。'},
+    ],
+    branches:[
+      {condition:'仅padding场景且caller num_padding被None CPU镜像覆盖',next:'先核对尾部有效length及状态索引，不能把pad有正长度当活跃请求。受控真实NPU复验，而不是仅CPU stub。'},
+      {condition:'multi-layer或idle rank路径不同',next:'按实际full-attn能力和输出精度逐案排查；旧FIA无CPU guard仍要在legacy保留，不能一律跳过。'},
+    ],
+    links:[
+      {stage:'原理',title:'投机验证预算',href:'/labs/spec-verify-budget/',task:'区分真实token/verify step数与graph中的静态占位，不把padding当业务。'},
+      {stage:'公开案例',title:'CANN FlashAttention性能与三类回归',href:'/radar/sglang-ascend-cann-flash-padding-replay-dtype-gate/#report-evidence',task:'区分历史950DT性能分支与当前CPU候选，查看P95反向证据。'},
+      {stage:'动手验证',title:'Graph metadata三个独立门',href:'/radar/sglang-ascend-cann-flash-padding-replay-dtype-gate/#report-mechanism',task:'切换bucket/raw、镜像、plain/quant和dtype，核对活动行、能力与输出。'},
+      {stage:'补充反例',title:'Graph FP8 DP gather地址生命周期',href:'/radar/sglang-dp-gather-fp8-graph-buffer-lifetime/#report-mechanism',task:'不同硬件/机制：Graph地址所有权与Ascend padding/dtype不应混为一个故障。'},
+    ],
+    quiz:{context:'教学：raw batch 1 / bucket 4，verify每row 2 token，caller显式padding 3而CPU镜像None。',question:'候选query_start_loc应该是什么？',choices:[
+      {label:'[0,2,4,6,8]，CPU镜像为空就是无padding。',feedback:'实际仅第一行有效，尾部若有正length可能污染状态。'},
+      {label:'[0,2,2,2,2]，显式padding优先。',feedback:'正确；还需核对尾部indices、真实CANN执行和输出。'},
+      {label:'[0,0,0,0,0]，所有rank一律不执行。',feedback:'第一行真实业务不能被删除，idle也可能需保持协议。'},
+    ],correct:1},
+    boundary:'候选和独立CPU逻辑不能替代真实NPU复验；不直接开启生产加速开关。',
+  },
+  {
+    id:'agent-tool-wait-prefetch',short:'Agent工具等待KV回迁',symptom:'Agent多轮工具等待期间HBM压力增高，KV过早逐出或太早预取，回访TTFT/任务完成时间反而变慢',
+    question:'是否根据已经等待的时间和真实恢复代价估计剩余回访，而不是把工具名或Hint软窗当强制缓存命令？',
+    first:'冻结真实工作负载的job arrival、每轮业务token、tool dispatch/return、KV容量及分层存储；分别测原生基线和有无提示，保留工具实际等待与完整结果。',
+    evidence:[
+      {name:'回访预测',look:'只用已完成历史与当前tool参数，软语义窗校准、elapsed条件概率、无效提示/稀疏样本fallback；不可泄露未来返回值。'},
+      {name:'容量和竞争',look:'HBM/host/external residency、预取能否及时完成、GET bytes/时间、preemptions、多session受影响的代价。'},
+      {name:'业务效益',look:'业务TTFT分位、JCT、完整请求goodput、auxiliary计算token与排队，固定cache quota与arrival；保留不利容量点。'},
+    ],
+    branches:[
+      {condition:'回访风险高且有合法可复用KV，恢复路径和预算允许',next:'在运行时重查cache是否缺失、恢复耗时及竞争，作为候选提前恢复而不是由模型控制显存。'},
+      {condition:'提示无效、分布漂移、剩余质量很小或辅助成本抵消收益',next:'回退统计/原生策略、检查配额及实时负载；不能以提示使用次数作为因果收益。'},
+    ],
+    links:[
+      {stage:'原理',title:'Agent路由与共享前缀',href:'/labs/agent-routing/',task:'理解跨轮prefix和任务到达如何形成缓存压力，不只看单次请求。'},
+      {stage:'公开案例',title:'MIA 语义提示与回访概率实测',href:'/radar/mia-agentic-kv-semantic-hint-return-distribution/#report-evidence',task:'区分真实受控回放、辅助token成本和自由Agent任务成功；保留容量退化。'},
+      {stage:'动手验证',title:'剩余等待概率与prefetch教学',href:'/radar/mia-agentic-kv-semantic-hint-return-distribution/#report-mechanism',task:'改变elapsed、软语义、restore和竞争，比较总CDF和条件CDF。'},
+      {stage:'补充反例',title:'Xavier 工具等待期间前缀驻留',href:'/radar/xavier-tool-wait-prefix-retention/#report-mechanism',task:'可复用KV的生命期与调度选择是两道门，长期驻留也需要预算。'},
+    ],
+    quiz:{context:'教学：总CDF F(5)=0.6，F(7)=0.7，工具已等待5秒且尚未返回。',question:'未来2秒返回的条件概率是多少？',choices:[
+      {label:'70%，直接看总CDF。',feedback:'包含已过去5秒发生返回的概率质量，不能用于当前剩余时间。'},
+      {label:'25%，(0.7−0.6)/(1−0.6)。',feedback:'正确；实际调度还需恢复成本、容量及前缀身份。'},
+      {label:'10%，只减去过去概率即可。',feedback:'还需将幸存的概率质量0.4重新归一化。'},
+    ],correct:1},
+    boundary:'arXiv作者A100/4090回放和教学CDF不等于生产推理收益，不自动执行模型提出的内存操作。',
+  },
+
+  {
+    id:'thinking-empty-answer',short:'思考复读与空答复',symptom:'HTTP200且流式输出存在，reasoning反复或吃光max_new_tokens，最终 answer_tokens=0。',
+    question:'是输出预算耗尽、模型循环、终止序列错配，还是解析器把真实正文归到reasoning？',
+    first:'隔离真实完整请求与客户端取消；核对模型/Tokenizer/template、引擎和spec版本、thinking配置、max_new_tokens、finish_reason与重组后的正文/工具字段。',
+    evidence:[
+      {name:'预算账',look:'有效thinking cap和显式thinking_budget优先级、全局上限、实际reasoning与answer token数、停止原因；不要拿计划reserve当真实保证。'},
+      {name:'循环与结束符',look:'重复周期、4-gram多样性、合法代码/数字/表格反例、结束token词表、overlap已提交与在途状态。'},
+      {name:'干预效果',look:'guard armed/reset/cancel原因与真实force次数、AL、尾时延和完整stream、模型答案质量与工具JSON完整性。'},
+    ],
+    branches:[
+      {condition:'max_new耗尽且answer为空',next:'同trace同采样对照动态预算/显式预算；显式值可高于默认reserve，核对确切版本及硬上限。'},
+      {condition:'重复出现且预算未尽，或终止符已自然闭合',next:'核对词表、模型特殊token与KMP overlap；保护合法重复样本，不对已自然闭合重复forcing。若是parser正文错归，先分别修正解析与模型输出。'},
+    ],
+    links:[
+      {stage:'原理',title:'Thinking budget、tail循环与KMP终止',href:'/radar/sglang-thinking-answer-reserve-loop-guard-contract/#report-mechanism',task:'区分默认off、显式优先、动态reserve、guard适用性和overlap取消。'},
+      {stage:'公开案例',title:'作者旧分支H200 empty answer probe',href:'/radar/sglang-thinking-answer-reserve-loop-guard-contract/#report-evidence',task:'核对14/16→0/16、GPU旧部署分支与当前CPU验证，保留ignore_eos非触发反例。'},
+      {stage:'动手验证',title:'预算与闭合反例',href:'/radar/sglang-thinking-answer-reserve-loop-guard-contract/#report-experiments',task:'复算显式2000覆盖2048*默认动态1536、自然闭合以及不能触发的worker。'},
+      {stage:'补充反例',title:'流式工具参数字面think所有权',href:'/radar/sglang-literal-think-tool-boundary-contract/#report-mechanism',task:'验证模型已经输出的有效正文是否被parser误分类，不能把解析bug与思考预算混为同一个问题。'},
+    ],
+    quiz:{context:'教学：max_new_tokens2048，默认reserve512；请求显式thinking_budget2000且无server hard cap。',question:'候选实际预算是多少？',choices:[
+      {label:'1536，显式预算只能收紧。',feedback:'实际源码显式值优先，不一定只收紧动态预算。'},
+      {label:'2000；只有48 token计划剩余，真实答复仍需独立验收。',feedback:'正确；计划余量并不保证生成有效答案。'},
+      {label:'2048，显式预算不生效。',feedback:'候选代码识别有效非负整数显式值，但仍需核对适用性。'},
+    ],correct:1},
+    boundary:'作者GPU在旧分支，最新候选open；结构闭合不等于质量通过，不直接开启线上开关。',
+  },
+  {
+    id:'pd-replicated-checksum',short:'P/D复制状态校验错',symptom:'NIXL P/D TP2→TP2返回KV checksum mismatch，D rank0通过但D rank1报500。',
+    question:'源rank复制state是否已不一致，还是目标映射、传输字节或外部载入错误？',
+    first:'固定模型、TP、cache group、state shape、dtype、block_size、speculative tokens与prefix命中；分开比对P0/P1源、D0/D1目的以及各position摘要。',
+    evidence:[
+      {name:'源副本',look:'复制还是分片；当前group复用的前一group，已写与未写positions、完整摘要及词表/布局。'},
+      {name:'传输',look:'NIXL每个D rank与对应P rank映射，传输前后摘要；区分P0基准摘要与每个D实际state。'},
+      {name:'生命周期',look:'本地新blockIDs、prefix checkpoint、COW顺序、外部load不zero、attention overlay与实际zeroer是否覆盖。'},
+    ],
+    branches:[
+      {condition:'P0/P1源不同，D与各自源完全相同',next:'先查复用块未写尾部，确认local zero在COW/forward前且外部载入排除；不关闭checksum。'},
+      {condition:'源副本一致但D与对应源不同',next:'转向rank映射、KV layout、传输/可见性与写入完成；同故障样本验证目标身份和checksum，不直接套用PLE修复。'},
+    ],
+    links:[
+      {stage:'原理',title:'复制状态未写尾部与本地清零',href:'/radar/vllm-pd-mamba-replicated-state-zeroing-checksum/#report-mechanism',task:'比较9已写+3未写的状态，区分外部load与local复用。'},
+      {stage:'公开案例',title:'B300/NIXL原始故障对照',href:'/radar/vllm-pd-mamba-replicated-state-zeroing-checksum/#report-evidence',task:'分清GB300首报与B300作者2/20→0，Granite B/C复制反例与粗测成本。'},
+      {stage:'动手验证',title:'600组字节反例和交互',href:'/radar/vllm-pd-mamba-replicated-state-zeroing-checksum/#report-experiments',task:'切换新旧/纯Mamba/外部load，观察对应源一致但跨副本不一致。'},
+      {stage:'补充反例',title:'另一类P/D checksum通过仍旧状态',href:'/radar/vllm-dsv41-pcp-ring-rollback-contract/#report-mechanism',task:'校验通过也不能替代语义状态归属；两个故障方向互补。'},
+    ],
+    quiz:{context:'教学：P0尾位A、P1尾位B，D0/D1字节分别与对应P一致，但D1不匹配P0 checksum。',question:'先排查什么？',choices:[
+      {label:'NIXL必然损坏数据，先关闭校验。',feedback:'D与对应源一致；关闭校验会掩盖跨副本问题。'},
+      {label:'P端复制state完整字节一致性与新块zeroing/COW时序。',feedback:'正确；还要核实外部load排除与实际zeroer覆盖。'},
+      {label:'只让D0验checksum即可。',feedback:'这会隐藏D1副本状态不一致，不能作为修复。'},
+    ],correct:1},
+    boundary:'作者B300特定模型、候选open；纯Mamba无attention overlay不覆盖，不外推真实H20/910。',
+  },
+  {
+    id:'pd-pp-poll-flush',short:'PD PP回执与Flush卡死',symptom:'PP2 async depth1 单次poll后暂停或关停发送None；idle flush甚至depth0超时。',
+    question:'等待的是模型output还是撤回、预分配、传输结果的队列控制消息？是否已在本轮完成relay？',
+    first:'冻结PP stages/async depth、微批slot、各rank进入poll/receive/relay/barrier与pause/resume/shutdown事件，不只看同一个collective超时。',
+    evidence:[
+      {name:'控制消息归属',look:'每个poll序号、slot、打开标志、三通道payload包括空列表/空字典，区分None与有效空结果。'},
+      {name:'等待环',look:'各stage本轮实际apply后是否relay完再flush/checkpoint barrier，send window未完成数及group身份。'},
+      {name:'终态顺序',look:'模型output/proxy/WAR原时序、请求retract/prealloc/transfer退休、shutdown所有poll drain与最终完整流。'},
+    ],
+    branches:[
+      {condition:'上一slot有poll但当前slot无poll，发None或错退休',next:'按poll i→i+P−1匹配，不以model output额外depth选择控制消息；空回执照常走三路。'},
+      {condition:'无模型batch而flush仍阻塞',next:'查当前轮relay在barrier之前是否完成；如果已完成，另查PP/DP退场投票或collective序号，不把所有暂停故障归同一根因。'},
+    ],
+    links:[
+      {stage:'原理',title:'PD控制回执slot独立于output depth',href:'/radar/sglang-pd-decode-pp-poll-slot-consensus-contract/#report-mechanism',task:'按poll ID、三路空回执、当前turn relay与有界send window梳理等待图。'},
+      {stage:'公开案例',title:'真实CPU Gloo scheduler反例',href:'/radar/sglang-pd-decode-pp-poll-slot-consensus-contract/#report-evidence',task:'基线9/27通过、18个None失败与候选27/27，三组flush超时→完成，不等同GPU性能。'},
+      {stage:'动手验证',title:'ring slot与flush时钟',href:'/radar/sglang-pd-decode-pp-poll-slot-consensus-contract/#report-experiments',task:'切换PP/depth/pause/flush、看poll序号及三通道空回执。'},
+      {stage:'补充反例',title:'PP+ADP退场投票',href:'/radar/sglang-paused-pp-dp-shutdown-vote-liveness/#report-mechanism',task:'同样暂停卡住，但局部shutdown vote与world barrier是另一个控制问题。'},
+    ],
+    quiz:{context:'PP2 depth1，slot0空poll已打开，下一轮current slot1无poll。',question:'候选应如何处理？',choices:[
+      {label:'空poll不用传，只有有请求ID才传。',feedback:'接收者依赖完整协议顺序，空结果也必须传。'},
+      {label:'匹配poll0，P−1=1轮后处理三路空回执；本轮relay后再barrier。',feedback:'正确；额外output depth不改变该控制消息时钟。'},
+      {label:'把超时时间翻倍，等当前slot产生数据再发。',feedback:'等待未来slot可形成flush环，超时调整不修正payload归属。'},
+    ],correct:1},
+    boundary:'候选open，作者CPU真实scheduler但替换模型/KV输入，不是实际生产GPU和完整P/D验证。',
+  },
+  {
+    id:'ascend-moe-sdma-prefill',short:'910B MoE流水回归',symptom:'昇腾A2 eager W8A8 MoE Prefill 启用双流微批后，短4K更慢或reserved HBM持续涨。',
+    question:'是stride、fill、host vote及冷shape开销，还是通信流尾event 未排空的资源生命周期问题？',
+    first:'记录设备SoC、CANN/torch_npu/kernel/引擎commit、allgather dispatch、ADP/EP、graph/SBO、量化、真实rank row布局；配对原路径和候选同trace。',
+    evidence:[
+      {name:'共同门',look:'stride>2048且fill>50%、layout metadata known、SDMA非AIV、hook/LoRA等各rank动态vote，检查是否全组一致fallback。'},
+      {name:'流水与资源',look:'K/q_len、AG/compute/RS event依赖、量化scale/row恢复、allocated/reserved/npu-smi HBM及跨层prev_rs host drain。'},
+      {name:'服务结果',look:'同时记录短/长、冷shape、稀疏、vote wait和arrival skew、完整请求成功与尾时延；单层profiling和1-token wave不是业务TTFT。'},
+    ],
+    branches:[
+      {condition:'4K回归而长dense收益，显存仍安全',next:'保留短负载反例，隔离vote开销与首shape，与同会话forced fallback交错复测，不能仅凭单层overlap选全量优化。'},
+      {condition:'allocated不涨但reserved跨层累积',next:'查尾RS event与cross-stream引用持有，控制跨层资源释放；只看allocated会漏过物理HBM墙。'},
+    ],
+    links:[
+      {stage:'原理',title:'A2 SDMA微批分块、组一致和尾fence',href:'/radar/sglang-ascend-a2-moe-sdma-microbatch-prefill/#report-mechanism',task:'理解K/q、源rank前量化、AG/RS FIFO、资源与异常生命周期。'},
+      {stage:'公开案例',title:'910B2 4K/8K/16K wave对照',href:'/radar/sglang-ascend-a2-moe-sdma-microbatch-prefill/#report-evidence',task:'保留DeepSeek 4K +4.3%、长dense负变化与Qwen 4K仍获益，host skew非因果。'},
+      {stage:'动手验证',title:'短/稀/idle rank及尾RS fence',href:'/radar/sglang-ascend-a2-moe-sdma-microbatch-prefill/#report-experiments',task:'切换stride/fill、rank0 veto与跨层fence；输出计划slot不等于真实时间。'},
+      {stage:'补充反例',title:'同口径硬件SLO成本',href:'/infrastructure/hardware-selection/',task:'用真实最差rank安全余量与goodput、卡小时独立验收，而非算子吞吐。'},
+    ],
+    quiz:{context:'教学：四rank行数[4096,4096,0,0]。',question:'是否进入候选microbatch planner的动态vote？',choices:[
+      {label:'是，stride4096超过2048即可。',feedback:'还需要fill严格大于50%。'},
+      {label:'否，恰50%走普通路径，microbatch planner动态vote不应发。',feedback:'正确；正常旧路径另有自身collective，不能说完全没有通信。'},
+      {label:'选择两张忙rank局部进入候选。',feedback:'这会破坏全组collective顺序，不能在rank间各自选择。'},
+    ],correct:1},
+    boundary:'作者910B2特定eager实验+独立逻辑，真实A3/950/H20未证实，不直接变更生产。',
+  },
+  {
+    id:'sglang-adp-cli-migration',short:'ADP参数升级与卡数漂移',symptom:'SGLang1.0升级后--enable-dp-attention被拒绝，简单删除可能导致资源数量变大。',
+    question:'旧DP Attention与新版native DP的语义是否被混用？当前resolved参数和实际SKU资源账是否匹配？',
+    first:'固定镜像digest、版本、完整argv、模型override、TP/PP/Attention DP/native DP/CP目标与卡数。冻结Ascend旧版本配方不得全局替换。',
+    evidence:[
+      {name:'CLI/版本',look:'v0.5.18旧flag有效；v1.0.1 DeprecatedAction拒绝，核对真正镜像与help，不从主线文档推断旧配方。'},
+      {name:'拓扑资源',look:'普通ADP组在TP内，native DP复制完整实例；混合两维>1、不可整除、CP及实际卡/die/rank身份。'},
+      {name:'resolved/服务',look:'schedule-conservativeness、chunked prefill和graph shapes的最终解析值，真实输出完整性/时延/失败和回退。'},
+    ],
+    branches:[
+      {condition:'旧镜像明确冻结配方',next:'保留验证过的旧CLI拼写及CANN版本，不批量迁移；升级必须重新适配测试。'},
+      {condition:'正式1.0.1使用旧flag或删除后资源漂移',next:'按旧组合替换为新版--attn-dp-size N，native --dp-size独立核对；普通拓扑预算正确也不代表完整launch准出。'},
+    ],
+    links:[
+      {stage:'原理',title:'SGLang1.0 native DP与ADP语义',href:'/radar/sglang-v1-attention-dp-cli-migration-gate/#report-mechanism',task:'固定TP8PP2，ADP4为16卡而native DP4为64卡，并核对CP/EEP例外。'},
+      {stage:'公开案例',title:'v1.0.1/v0.5.18 fixed tag 源码',href:'/radar/sglang-v1-attention-dp-cli-migration-gate/#report-evidence',task:'区分运行时行为和open #63238三处文档修订。'},
+      {stage:'动手验证',title:'拓扑资源对照',href:'/radar/sglang-v1-attention-dp-cli-migration-gate/#report-experiments',task:'比较新ADP/native DP、旧flag、mixed和非整除拒绝。'},
+      {stage:'补充反例',title:'硬件SKU与服务资源工作表',href:'/infrastructure/hardware-selection/',task:'先核实际卡型/die/rank、可见显存，再度量同SLO下实际卡小时。'},
+    ],
+    quiz:{context:'普通固定TP8 PP2 ACP1，旧Attention DP4配方升级至v1.0.1。',question:'单纯保留--dp-size4但删--enable-dp-attention会发生什么？',choices:[
+      {label:'仍是16卡，与过去完全相同。',feedback:'native DP4可能变成4份完整模型，不是TP内attention分组。'},
+      {label:'算术资源变成64卡；若保持原ADP语义需新版--attn-dp-size4、native DP1。',feedback:'正确；还要核对实际模型/CP/EEP及完整launch。'},
+      {label:'ADP4与native DP4同时启用获得更多吞吐。',feedback:'候选固定标签代码明确拒绝两者同时>1。'},
+    ],correct:1},
+    boundary:'固定源码纯函数与教学拓扑不等于完整SGLang启动或生产容量，动态EEP offset joiner另验。',
+  },
+
+  {
+    id:'tool-parser-name-grammar',short:'工具名与参数语法',symptom:'流式工具调用出现未声明函数、幽灵 index，或者合法 JSON 参数里的字面标签被截断。',
+    question:'是生成文本本身出错、工具名单过滤不一致、语法分支误判，还是客户端重组和授权问题？',
+    first:'固定模型revision、engine镜像、chat template、parser、forward flag、声明的tools及原始输出片段；用公开/脱敏相同文本比较流与非流。',
+    evidence:[
+      {name:'真实原始片段',look:'记录结束标记、name及payload原文、分片位置；核对声明工具集合与forward unknown策略。'},
+      {name:'结构化事件',look:'比较允许的name、连续index、参数逐段重组、终态；区分输出index与tools声明下标。'},
+      {name:'独立执行边界',look:'schema与tenant授权独立对照，HTTP200、parser转发和合法name并不等于执行成功。'},
+    ],
+    branches:[
+      {condition:'未知名在默认关闭下仍产生事件或占用后续index',next:'复现未知→已声明、结束标记未齐和逐调用分片；先定位parser名单/状态分配，不调整线上forward掩盖异常。'},
+      {condition:'JSON内的字面标记或tag value中的花括号消失',next:'比较纯JSON、name+JSON、tag；确保合法字面值保持不变，再检查客户端schema与权限。'},
+    ],
+    links:[
+      {stage:'原理',title:'DeepSeek与Xing两种parser边界',href:'/radar/sglang-tool-parser-unknown-name-literal-tag-contract/#report-mechanism',task:'明确名单过滤与语法探测是不同状态，不分配幽灵slot。'},
+      {stage:'公开案例',title:'#63291 / #63284作者测试',href:'/radar/sglang-tool-parser-unknown-name-literal-tag-contract/#report-evidence',task:'区分两个开放PR及作者15/18测试。'},
+      {stage:'动手验证',title:'64组实际源码AST工具事件回放',href:'/radar/sglang-tool-parser-unknown-name-literal-tag-contract/#report-experiments',task:'对旧候选切换协议、分片、转发与字面量，直接观察名字和参数。'},
+      {stage:'补充反例',title:'Responses工具事件边界与串行调用',href:'/radar/vllm-responses-serial-tool-item-boundary-status/#report-mechanism',task:'不要把一次parser通过当流式终态和客户端调用成功。'},
+    ],
+    quiz:{context:'默认禁止转发未知工具，模型原始流里先出现未知函数，再出现已声明函数；第一块最后结束标记尚未到达。',question:'正确处理是什么？',choices:[
+      {label:'先分配index0并输出未知函数，结束后再撤销。',feedback:'客户端已可能收到未声明事件，无法假设后续撤销有效。'},
+      {label:'等待未知块完整，跳过且不分配slot；已声明函数用index0。',feedback:'正确；还需客户端schema/权限验证，不代表允许执行。'},
+      {label:'把forward flag设成true，避免丢调用。',feedback:'这改变了协议策略，不能作为修复名单过滤的证据。'},
+    ],correct:1},
+    boundary:'开放候选、选定AST及分片回放，不是实际LLM输出质量或线上授权判定。',
+  },
+  {
+    id:'padded-shared-expert-parity',short:'FP8共享专家静默通道丢失',symptom:'模型能Ready，TP/EP配置改变后无明显硬件报错，但生成结果或训练推理logprob出现偏差。',
+    question:'模型revision一致时，原始intermediate宽度与FP8对齐后物理shard实际有效通道是否一致？',
+    first:'固定权重revision、镜像SHA、量化block、TP/EP、共享专家融合和clamp设置；确认是否真的选择padded shared expert路径。',
+    evidence:[
+      {name:'逻辑/物理布局',look:'读取intermediate/padded宽度、rank stride、每rank有效区间和零padding，不能假设均匀逻辑分片。'},
+      {name:'逐rank激活及融合',look:'对照权重loader、gate/up/out，观察有效channel是否被slice，并验证无偏置、零填充、clamp。'},
+      {name:'实际输出一致性',look:'匹配输入、权重版本、token及采样轨迹，比较unsharded/已知良好参照、logprob/KL、任务指标与完整终态。'},
+    ],
+    branches:[
+      {condition:'前几个rank有效区间大于逻辑宽度/TP且被裁',next:'隔离实际padded路径，验证零padding保持为零、所有有效通道合计正确；真实FP8 loader和kernel需另验。'},
+      {condition:'channel覆盖正确但logprob仍不一致',next:'转向checkpoint同步、采样、算子dtype和scale、rank通信；不能强行套用此PR根因。'},
+    ],
+    links:[
+      {stage:'原理',title:'Ling-3.3 Flash物理TP stride',href:'/radar/sglang-ling33-shared-expert-padded-tp-channel-parity/#report-mechanism',task:'看1280→2048 TP8时实际每rank256而非160。'},
+      {stage:'公开案例',title:'8层RL train/infer parity作者证据',href:'/radar/sglang-ling33-shared-expert-padded-tp-channel-parity/#report-evidence',task:'区分通道比例与实际logprob/KL，不推广到全模型。'},
+      {stage:'动手验证',title:'24组实际forward AST矩阵',href:'/radar/sglang-ling33-shared-expert-padded-tp-channel-parity/#report-experiments',task:'切换clamp与布局，查看合成误差和rank保留情况。'},
+      {stage:'补充反例',title:'权重传输错误整理',href:'/radar/vllm-weight-transfer-rendezvous-error-cleanup-boundary/#report-mechanism',task:'模型行为变化也可能来自更新生命周期，先核对版本与完整性。'},
+    ],
+    quiz:{context:'logical1280，padded2048，TP8，连续全局尾部补零。旧每rank只保留160个通道。',question:'旧路径实际丢失多少真实通道？',choices:[
+      {label:'0，160×8=1280。',feedback:'实际前5 rank各256有效，后3 rank为零，不是8个相等逻辑块。'},
+      {label:'480，即37.5%有效通道，不能据此推算质量损失。',feedback:'正确，前5 rank各丢96，总480。'},
+      {label:'768，即padding数量都被丢失。',feedback:'768是本来为零的物理尾部；需要区分真实通道。'},
+    ],correct:1},
+    boundary:'固定开放PR与float64模拟linear/activation，作者8层parity不等于真实H20或全模型质量。',
+  },
+  {
+    id:'catlass-jit-cache-race',short:'CATLASS 冷编译竞态',symptom:'昇腾 GLM5.4 多Worker 冷启动时 QSFA 编译失败，单worker或缓存已热时正常。',
+    question:'是同一个 JIT cache key 的并发文件覆盖、缓存损坏，还是ACL Graph捕获前executor未准备？',
+    first:'固定镜像、引擎SHA、CATLASS版本、设备SKU、backend、共享目录及真实resolved key；隔离复现单worker、多worker、冷与热cache。',
+    evidence:[
+      {name:'目录与编译事实',look:'确认实际cache key、compiler输出目录、共享文件系统跨进程flock支持、manifest和artifact、每key构建次数。'},
+      {name:'生命周期与恢复',look:'观察write lock、超时、进程退出、坏manifest重建、磁盘artifact复用和各设备executor独立load；不删活跃目录。'},
+      {name:'实际服务准入',look:'核对QSFA/QSMLA/Gather specialization，ACL Graph replay期间无新编译；Gather Host binding和输出、首请求完整、SLO需单独实测。'},
+    ],
+    branches:[
+      {condition:'同key冷态多次真实compiler写同一目录',next:'验证每key互斥和锁内完整缓存处理，关闭预热的eager miss也要覆盖；不要靠延长启动探针掩盖。'},
+      {condition:'磁盘artifact正常但capture仍失败或首请求卡住',next:'查device executor materialize、注册窗口、未预热shape或实际Host绑定；磁盘命中不是device ready。'},
+    ],
+    links:[
+      {stage:'原理',title:'CATLASS 目录flock及executor生命周期',href:'/radar/ascend-catlass-jit-warmup-shared-cache-compile-lock/#report-mechanism',task:'区分per-key写锁、缓存复用、Graph捕获时拒绝意外编译。'},
+      {stage:'公开案例',title:'作者A5真实编译结果',href:'/radar/ascend-catlass-jit-warmup-shared-cache-compile-lock/#report-evidence',task:'4进程7种binary各1次，不当作真实模型启动时延改善。'},
+      {stage:'动手验证',title:'真实flock多进程fake compiler',href:'/radar/ascend-catlass-jit-warmup-shared-cache-compile-lock/#report-experiments',task:'切换2/4/8等worker、重启、坏文件、超时及进程终止。'},
+      {stage:'补充反例',title:'昇腾Triton形态首次使用延迟',href:'/radar/ascend-triton-request-shape-specialization-first-use-stall/#report-mechanism',task:'另查形态覆盖而非仅共享缓存竞态，实际设备SLO单独验证。'},
+    ],
+    quiz:{context:'共享cache已存在有效kernel.o，四个worker重启；实际装载器尚未创建设备executor。',question:'哪些结论成立？',choices:[
+      {label:'所有worker已经Ready，可直接进入所有graph shape。',feedback:'磁盘命中不能证明每个device executor已装载或shape覆盖。'},
+      {label:'不必重复同key编译，但每worker仍要独立load；capture前验证。',feedback:'正确；真实backend支持、Host绑定和输出仍需核验。'},
+      {label:'删除共享目录，所有worker再编译一次最安全。',feedback:'活跃目录删除可能破坏inode锁契约，不是安全恢复。'},
+    ],correct:1},
+    boundary:'开放PR作者A5真实编译、独立Linux假编译器；没有完整GLM5.4多NPU推理和910B/C证据。',
+  },
+  {
+    id:'mamba-backup-metric-mismatch',short:'HiCache Mamba备份指标为零',symptom:'Host已有Mamba checkpoint且能读回，但HiCache L2备份slot、bytes或duration指标仍为0或延迟。',
+    question:'究竟是传输没有完成，还是直接复制绕过ack记账、collector关闭或统计口径不同？',
+    first:'固定 engine SHA、HiCache host only、各pool、kernel/direct backend、storage/linker、collector/timing，取得实际copy、event和load-back证据。',
+    evidence:[
+      {name:'复制真实完成',look:'分辨submit和finish event、blocking synchronize或stream-fenced，实际pinned state和恢复slot字节。'},
+      {name:'完成ack账本',look:'直接Mamba copy是否进入统一ack；pending、FIFO队首、poll、drain，重复轮询不应重复统计。'},
+      {name:'指标口径',look:'pool=mamba是状态slot非文本token；payload bytes包含sidecar且sharding按rank，timing只在启用时计duration。'},
+    ],
+    branches:[
+      {condition:'loadback字节一致但completed计数缺失',next:'先查直接ack路径、collector与版本；不要仅凭counter为0判断cache失效或扩容。'},
+      {condition:'pending或不完整复制/读回失败',next:'跟踪event与slot ownership/fence及L2读写依赖；计数修复不等价于传输正确性修复。'},
+    ],
+    links:[
+      {stage:'原理',title:'Mamba host-only完成记账',href:'/radar/sglang-hicache-mamba-host-only-completion-metrics/#report-mechanism',task:'区分blocking完结、fenced FIFO和实际复制。'},
+      {stage:'公开案例',title:'作者A100逻辑字节/slot/延迟对照',href:'/radar/sglang-hicache-mamba-host-only-completion-metrics/#report-evidence',task:'核对老指标2048B与候选258148416B，非带宽提升。'},
+      {stage:'动手验证',title:'48组实际AST完成边界',href:'/radar/sglang-hicache-mamba-host-only-completion-metrics/#report-experiments',task:'切换pending/blocking/parked、collector/timing、poll/drain，比较计数结果。'},
+      {stage:'补充反例',title:'HiCache L3 namespace与TP身份',href:'/radar/sglang-hicache-l3-namespace-tp-identity/#report-mechanism',task:'观测counter无异常也需验证缓存身份和可用性，避免误复用。'},
+    ],
+    quiz:{context:'两个合成64B Mamba slot使用stream fence，collector开启且event未完成。',question:'什么时候增加128B？',choices:[
+      {label:'submit返回就增加，证明copy已到Host。',feedback:'提交不等于完成，可能误计未完成复制。'},
+      {label:'event完成并消费一次ack后增加；重复poll不增。',feedback:'正确；blocking路径则同步返回后直接记账。'},
+      {label:'每次poll都增加128B直到loadback。',feedback:'这会重复统计同一个copy。'},
+    ],correct:1},
+    boundary:'开放候选、作者A100合成组件和独立AST事件模拟，不是实际H20带宽或线上吞吐。',
+  },
+
+  {
+    id:'nightly-regression-signal',short:'Nightly 连续红灯',symptom:'昇腾 nightly 长期失败，无法判断这次候选是否新增回归',question:'失败是测试实例、日期、归一化用例还是汇总门？同形态实际运行了吗？',
+    first:'按候选镜像、芯片、模型、并行与流量形态建立实际运行矩阵；缓存公共CI job元数据，排除汇总门后分开记录新失败、旧失败、恢复和未执行。',
+    evidence:[
+      {name:'真实执行记录',look:'按 run、job、matrix instance去重，检查成功/失败/skip及应跑未跑；不把归一化失败数当夜数。'},
+      {name:'对照与根因',look:'同形态同环境候选/稳定版对照；SIGKILL需容器退出原因、cgroup memory.events、node/rank事件时间线才能判断OOM。'},
+      {name:'回归账本',look:'已知failure signature、首次出现、责任人、截止期和正确恢复证据；新增或复发独立记录。'},
+    ],
+    branches:[
+      {condition:'红灯是汇总门或既知失败，且没有对应新测试',next:'保留红灯事实；补实际用例覆盖，不以跳过全绿或放宽阈值为通过。'},
+      {condition:'同一运行形态出现新失败或未知退出',next:'隔离候选影响范围，最小复现并提引擎团队；未知根因保持待证，不能默认扩大超时。'},
+    ],
+    links:[
+      {stage:'原理',title:'CI signal 与新回归边界',href:'/radar/sglang-npu-nightly-regression-signal-job-evidence/#report-mechanism',task:'区分聚合门、单job失败与已知失败账本。'},
+      {stage:'公开案例',title:'22夜真实Actions jobs核对',href:'/radar/sglang-npu-nightly-regression-signal-job-evidence/#report-evidence',task:'验证730 job、117非汇总failure与17实例/12夜的差异。'},
+      {stage:'动手验证',title:'PCP/DCP逐日复核与SIGKILL',href:'/radar/sglang-npu-nightly-regression-signal-job-evidence/#report-experiments',task:'检查12/29 DCP未列出；设置同窗口对照与内存证据。'},
+      {stage:'补充反例',title:'Ready并不代表真实请求可用',href:'/radar/vllm-generation-readiness-busy-progress-contract/#report-acceptance',task:'测试覆盖真实请求而非健康接口，建立生产准出证据边界。'},
+    ],
+    quiz:{context:'教学状态：一个nightly共30条job，包含1个汇总门失败和1个PCP测试失败；DCP未列出，日志只有SIGKILL。',question:'哪条结论成立？',choices:[
+      {label:'两个NPU测试失败，PCP已确认是OOM。',feedback:'汇总门不是独立测试实例；SIGKILL不能确认OOM。'},
+      {label:'一个非汇总测试失败；DCP无同run证据，OOM仍待证。',feedback:'正确。先核对覆盖与资源事件，不能从缺失推断对照通过。'},
+      {label:'把已知失败的PCP标为skip就证明候选稳定。',feedback:'跳过不是成功，仍是覆盖缺口。'},
+    ],correct:1},
+    boundary:'公开NPU CI元数据与社区issue，不代表用户实际910/H20、集群根因或生产故障计数。',
+  },
+  {
+    id:'latency-slo-population',short:'SLO 分母失真',symptom:'TTFT/TPOT告警看起来健康，但实际有大量超时或SLO评估缺失',question:'违规与分母是否属于相同评估人口、相同标签和副本？0是否真零？',
+    first:'先按实际请求生命周期定义TTFT/TPOT可评估条件，逐副本核对 evaluated/violation 两counter和至少2个抓取，另记所有请求端到端成功率。',
+    evidence:[
+      {name:'分母/标签范围',look:'路由全部请求≠带SLO且有效观测；依namespace/job/plugin/model/target/type，混版需要同副本配对。'},
+      {name:'缺失/重置',look:'零违规须正评估数；无指标、无评估、样本不足和分子缺失均记录为覆盖问题；rate先于sum。'},
+      {name:'多窗确认',look:'按预设目标预算与长短窗、for持续时间；低量无隐含样本门，检查终态和完整输出，定位真实退化。'},
+    ],
+    branches:[
+      {condition:'比率=0或无输出，但有副本未评估/缺指标',next:'先证明覆盖与路由/计数配对，不把缺数据填0；单独评估成功及失败。'},
+      {condition:'匹配人群多窗真实违规',next:'查请求阈值、排队、后端容量或预测器；先分离原因，不直接下扩容结论。'},
+    ],
+    links:[
+      {stage:'原理',title:'EPP评估分母与同副本合并',href:'/radar/llmd-epp-latency-slo-evaluated-population-burn-rate/#report-mechanism',task:'将100/1000的实际评估人口和所有路由请求区分。'},
+      {stage:'公开案例',title:'13个原生Prometheus fixtures及负控制',href:'/radar/llmd-epp-latency-slo-evaluated-population-burn-rate/#report-evidence',task:'辨别1765%人口错误和5%缺分子误稀释。'},
+      {stage:'动手验证',title:'多窗burn rate候选规则',href:'/radar/llmd-epp-latency-slo-evaluated-population-burn-rate/#report-experiments',task:'测试严格阈值、短窗恢复、缺数据和持续时长。'},
+      {stage:'补充反例',title:'TTFT与终态必须分开',href:'/radar/vllm-benchmark-input-special-tokens-success-timeline-integrity/#report-acceptance',task:'把HTTP200、业务成功、终态和请求分母分开。'},
+    ],
+    quiz:{context:'1000路由请求仅100次有有效评估，其中10次违规；另一旧router没有新评估counter。',question:'应如何判断？',choices:[
+      {label:'全请求10/1000=1%，恰好达标。',feedback:'900条未评估请求不能自动算达标。'},
+      {label:'评估人群10%，旧副本覆盖不足；另查端到端SLO。',feedback:'正确。比率和覆盖分别核对。'},
+      {label:'缺分母的旧router也直接参与新router评估分母。',feedback:'跨人口合并会让分子分母失配。'},
+    ],correct:1},
+    boundary:'开放llm-d候选PR与CPU Prometheus语义复验，不代表用户线上监控口径或GPU服务已验证。',
+  },
+  {
+    id:'wide-ep-repair-proof',short:'Wide-EP 修复≠零中断',symptom:'Wide-EP 自愈显示已恢复，但业务仍可能超时、拒绝或无完整结果',question:'是原位成员恢复、路由恢复，还是端到端SLO真实恢复？',
+    first:'把单组故障、两次闭门、缩组、扩组与请求终态串起来；另评健康副本单组容量是否承接业务流量，固定对照版本和负载。',
+    evidence:[
+      {name:'真实成员身份',look:'Pod UID、container ID、restartCount、launcher ID及slot覆盖；确认原3成员身份、替换UID和最终路由。'},
+      {name:'闭门窗口请求',look:'分开新请求/在途请求，用发起与完成时间、route UID、终态和失败原因核对两个窗口；至少一条响应不能代替持续可用。'},
+      {name:'容量与回退',look:'健康组实际SLO goodput对照全流量，限制适用故障范围；实测RTO而非watch超时，记录退化/回退。'},
+    ],
+    branches:[
+      {condition:'原位修复机制通过，但流量未实测或错误仍发生',next:'分开机制与生产门；要求逐请求终态和两个窗口完整成功率/TTFT/TPOT，禁止标零中断。'},
+      {condition:'健康组容量不足或故障超出单非leader进程',next:'记录不适用和故障域，按既有容灾策略独立评审；不把候选in-place修复当通用手段。'},
+    ],
+    links:[
+      {stage:'原理',title:'Wide-EP 两次闭门与成员身份',href:'/radar/llmd-wide-ep-iro-inplace-repair-slo-proof/#report-mechanism',task:'回放4→3→4，观察B的独立可用性和容量。'},
+      {stage:'公开案例',title:'候选verify.py AST复验9例',href:'/radar/llmd-wide-ep-iro-inplace-repair-slo-proof/#report-evidence',task:'核对HTTP503或choices非空仍能过机制门的边界。'},
+      {stage:'动手验证',title:'独立服务SLO验收',href:'/radar/llmd-wide-ep-iro-inplace-repair-slo-proof/#report-experiments',task:'按两次闭门窗口分配证据、比较健康副本合格吞吐。'},
+      {stage:'补充反例',title:'专家热rank与拓扑故障域',href:'/radar/wide-ep-hot-rank-topology-balance-gate/#report-evidence',task:'区分热专家和单组故障，不把网络或显存问题直接归因自愈。'},
+    ],
+    quiz:{context:'两个4-worker副本，A修复时B回应过1次，部分请求503；A原3成员未变，新成员UID变化。',question:'可以宣布服务零中断吗？',choices:[
+      {label:'可以，原位修复通过。',feedback:'机制通过只说明指定证据成立，部分请求已失败。'},
+      {label:'不行，需按两次闭门窗口核对成功率、终态、延迟和容量。',feedback:'正确；机制验证与用户可用性是两个合同。'},
+      {label:'只要恢复在55分钟内就满足生产RTO。',feedback:'55分钟为候选脚本等待上限，非已设SLO或实测RTO。'},
+    ],correct:1},
+    boundary:'开放llm-d guide、H100候选拓扑、fake cluster/CPU AST，不是真实集群验证或H20/昇腾部署建议。',
+  },
+
+  {
+    id:'kv-recurrent-hit-boundary',short:'Mamba命中却错答',symptom:'混合Mamba/Attention模型CPU offload命中后，输出与冷运行明显不同',
+    question:'实际恢复的recurrent state位置是否等于可复用边界？另一个小chunk组是否缩短了整体hit？',
+    first:'固定模型、adapter、版本、各组tokens_per_chunk、KV dtype/滑窗与draft配置。抓各组local hit、CPU候选/最终hit以及load plan中真实state尾位置。',
+    evidence:[
+      {name:'状态与块身份',look:'Mamba checkpoint是某位置的递归状态；Attention末块的部分K/V不是同一语义，检查requires_cow_source与实际token位置。'},
+      {name:'多组共同边界',look:'细粒度组miss可缩窄全请求hit，核对完整chunk walk回收与commit keys；单组round_down不等于最终共同hit。'},
+      {name:'正确性对照',look:'冷运行/完整命中/部分驱逐同形态，实际logprob、生成任务与响应终态；记录uncached tokens和TTFT，勿只看hit rate。'},
+    ],
+    branches:[
+      {condition:'recurrent state位置高于实际hit',next:'隔离该缓存复用组合并取证，转交引擎团队。复现同模型细粒度组miss及真实state边界，不将高命中视为通过。'},
+      {condition:'位置一致但输出仍变化',next:'查partial-tail/CoW、布局、数值与真实任务评测；不要仅以字符串逐字相等或命中率判定全部正确性。'},
+    ],
+    links:[
+      {stage:'原理',title:'Mamba state与Attention末块',href:'/radar/vllm-mamba-offload-hit-boundary-state-ownership/#report-mechanism',task:'辨析cap、scan、完整walk与实际commit key位置。'},
+      {stage:'公开案例',title:'#79134 作者224/256及CPU独立walk',href:'/radar/vllm-mamba-offload-hit-boundary-state-ownership/#report-evidence',task:'区分作者整链224→128与本地单scan224→192及92→80。'},
+      {stage:'动手验证',title:'8场景扫描 + 2种完整walk',href:'/radar/vllm-mamba-offload-hit-boundary-state-ownership/#report-experiments',task:'切换attention、Mamba、显式load cap、SWA/DFlash。'},
+      {stage:'补充反例',title:'KV请求级与物理共享所有权',href:'/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/#report-mechanism',task:'区分物理前缀共享、可写尾与状态位置，各自保持owner。'},
+    ],
+    quiz:{context:'合成场景：更细draft组命中92，Mamba chunk16，旧load plan把state恢复到96。',question:'可以从92继续推理并声称命中正确吗？',choices:[
+      {label:'可以，state96包含92以前历史。',feedback:'递归state包含96以前状态，不能从其中切出92的正确状态。'},
+      {label:'不可以，必须核验合法状态边界；候选完整walk可收敛到80。',feedback:'正确。属性与窗口共同决定最终边界，不能直接用另组hit。'},
+      {label:'只要输出文本仍正常，就是缓存正确。',feedback:'业务可能静默错答；要有state位置和质量对照。'},
+    ],correct:1},
+    boundary:'vLLM开放候选、作者RTX3080 Laptop与独立CPU fake cache，非真实H20/910验证或直接上线建议。',
+  },
+  {
+    id:'kv-late-instruction-prefix',short:'晚到指令前缀失效',symptom:'Agent多轮续接本应复用历史，却因末尾developer/system指令变化造成长Prefill',
+    question:'是消息被前移归并、真实encoder内容/末尾标记变化，还是路由到不同KV作用域？',
+    first:'固定同一模型/encoder、显式template/parser、权重和实例。用脱敏同历史仅追加一条指令进行对照，分别记录归一化消息、真实token IDs、实际页边界与命中。',
+    evidence:[
+      {name:'消息归一化',look:'developer保留tier标识，是否inline或归并leading system；显式命名template优先，不凭模型摘要判断supports。'},
+      {name:'实际渲染',look:'源message prefix≠token prefix；Jinja sentinel存在并不证明定位正确，native末尾生成标记和token差异需逐个比对。'},
+      {name:'缓存作用域',look:'token IDs+位置/adapter/cache salt、路由实例和实际block/page完整性；单独比较uncached prefill与TTFT。'},
+    ],
+    branches:[
+      {condition:'归一化system头部变化，最终token前缀缩短',next:'定位该模型/模板的实际编码器兼容性，在预生产复验新候选。禁止为缓存改变指令角色/层级。'},
+      {condition:'消息看似不变，token或命中仍异常',next:'查真实renderer、末尾标记、cache身份和路由；消息保持只是第一道证据。'},
+    ],
+    links:[
+      {stage:'原理',title:'Responses晚到developer与模板优先级',href:'/radar/sglang-responses-late-instruction-encoder-prefix-identity/#report-mechanism',task:'逐步区分归一化、实际编码器与KV查询。'},
+      {stage:'公开案例',title:'#50506固定diff与15组AST',href:'/radar/sglang-responses-late-instruction-encoder-prefix-identity/#report-evidence',task:'验证当前只新增DSV4.1/Inkling，不把DSV4/V3.2误判支持。'},
+      {stage:'动手验证',title:'Jinja sentinel的反例',href:'/radar/sglang-responses-late-instruction-encoder-prefix-identity/#report-experiments',task:'对比消息、合成渲染字符串、真实token及URL路由作用域。'},
+      {stage:'补充反例',title:'KV Cache namespace与真实物理所有权',href:'/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/#report-evidence',task:'相同token前缀还需身份及共享条件满足，不等价跨实例全命中。'},
+    ],
+    quiz:{context:'合成Jinja探测发现第二system sentinel存在，源码保留消息list前缀；模板实际先输出所有system。',question:'可以据此认定历史token全部命中吗？',choices:[
+      {label:'可以，消息序列前缀完全相同。',feedback:'模板重排可改变实际序列；不能由消息前缀推导token前缀。'},
+      {label:'不行，先比较真实render/token前缀与cache identity。',feedback:'正确。probe存在不证明位置，token与缓存页才决定真实命中。'},
+      {label:'把所有developer改成user最保险。',feedback:'会改变指令层级与语义，不应以命中率换取正确性。'},
+    ],correct:1},
+    boundary:'开放候选15组真实消息AST和合成Jinja字符串，不是真实native模型token/生产命中率。',
+  },
+  {
+    id:'benchmark-warm-cache-completion',short:'压测全失败/0ms',symptom:'Warm-cache benchmark 报IndexError、0ms TPOT或100%成功但输出为空',
+    question:'是实际HTTP请求失败、统计无样本、流式终态缺失还是warmup没有真实效果？',
+    first:'保留引擎版本、真实送出/完成/终态、失败类型及每指标有效样本数。预热请求和正式压测分开，不能把HTTP200、零填充值或成功者p99当整体SLO。',
+    evidence:[
+      {name:'请求人口',look:'送出数、HTTP错误、解析异常、首有效token、流式完整终态、完整业务完成，单独统计失败者。'},
+      {name:'统计样本',look:'TTFT要有首有效文本等协议定义，TPOT/ITL需要后续token或实际观测；百分位空样本无值，不得标健康0。'},
+      {name:'预热与基准',look:'实际cache hit、token输入、冷热条件、concurrency与版本；warmup HTTP200不能证明所需shape/缓存生效。'},
+    ],
+    branches:[
+      {condition:'全失败触发NumPy异常或空延迟数组',next:'先还原具体请求错误和失败人口，不据统计异常归因引擎性能；无有效样本不生成延迟指标。'},
+      {condition:'HTTP200但终态/输出或预热未证',next:'按接口真实语义追加负例；成功者延迟、实际请求成功率及goodput并列验收。'},
+    ],
+    links:[
+      {stage:'原理',title:'Warm-cache错误先后与成功定义',href:'/radar/sglang-warm-cache-benchmark-all-failed-empty-percentile/#report-mechanism',task:'理解all-failed guard放在percentile前及统计人口。'},
+      {stage:'公开案例',title:'8组真实HTTP/SSE回环',href:'/radar/sglang-warm-cache-benchmark-all-failed-empty-percentile/#report-evidence',task:'复核全503、仅DONE、无DONE、warmup空答和mixed结果。'},
+      {stage:'动手验证',title:'基准完整性回放',href:'/radar/sglang-warm-cache-benchmark-all-failed-empty-percentile/#report-experiments',task:'判断0ms是否无样本fallback、失败率是否被成功者延迟掩盖。'},
+      {stage:'补充反例',title:'vLLM 输入长度和最终成功证据',href:'/radar/vllm-benchmark-input-special-tokens-success-timeline-integrity/#report-acceptance',task:'验证实际输入长度、结束时间、服务完成和统计字段的同源。'},
+    ],
+    quiz:{context:'2条请求HTTP200且仅返回DONE，没有有效文本，benchmark报completed=2、TTFT=0、TPOT=0。',question:'如何判定？',choices:[
+      {label:'100%成功且延迟极低，可以晋级。',feedback:'client success只是当前实现的标志，缺少首token和TPOT样本不等于业务成功。'},
+      {label:'按协议检查实际业务终态/内容，有效样本缺失单列；不能宣称SLO合格。',feedback:'正确。指标fallback不是观测值，预热也要独立验收。'},
+      {label:'GPU肯定挂了，直接重启。',feedback:'只能观察到该场景的响应/统计异常，尚未定位GPU根因。'},
+    ],correct:1},
+    boundary:'开放候选与真实CPU HTTP loopback（替代flush/sleep/tokenizer）；没有运行真实模型、缓存或生产加载。',
+  },
+
+  {
+    id:'pd-draft-head-mapping',short:'投机KV读错head',symptom:'PD异构DCP且NIXL无失败，draft acceptance下降或质量异常',
+    question:'target DCP分块和draft TP切head是否使用了不同region配对规则？',
+    first:'固定P/D TP与DCP、target/draft模型、各cache spec的dcp_sharded、head layout、connector和权重版本；捕获region映射而非只抓NIXL failures。',
+    evidence:[
+      {name:'目标与draft布局',look:'DCP1 draft保留完整序列块但仍可以按TP切head，不能认为DCP不分片就完全复制。'},
+      {name:'范围与握手',look:'每条实际source rank、block、head、destination offset及允许握手；同offset来自不同head是异常，DCP分片target多源可以合法。'},
+      {name:'服务对照',look:'同DCP/异DCP、无draft、复制head负控；完整输出/任务正确性、每位置acceptance、端到端SLO，固定请求负载。'},
+    ],
+    branches:[
+      {condition:'draft跨head覆盖同range或需未握手rank',next:'隔离该拓扑，在测试环境复验合法映射/明确拒绝；不能只依据零NIXL failure或提高接受率判断通过。'},
+      {condition:'映射合法但接受率变化',next:'进一步查真实KV字节、block位置、权重版本、数值与采样负载，不能归因于开放PR。'},
+    ],
+    links:[
+      {stage:'原理',title:'NIXL按region区分DCP和TP',href:'/radar/vllm-nixl-dcp-unsharded-draft-kv-rank-mapping/#report-mechanism',task:'理解dcp_sharded和pair_shards、握手范围，不混同全局拓扑。'},
+      {stage:'公开案例',title:'#78514 作者GB300与实际源码CPU',href:'/radar/vllm-nixl-dcp-unsharded-draft-kv-rank-mapping/#report-evidence',task:'核对16/24→0映射错配与作者真实descriptor/acceptance，区分范围。'},
+      {stage:'动手验证',title:'六种虚构metadata拓扑',href:'/radar/vllm-nixl-dcp-unsharded-draft-kv-rank-mapping/#report-experiments',task:'切换等TP异DCP、1 head复制、跨TP拒绝与合法target分片。'},
+      {stage:'补充反例',title:'Mamba state位置',href:'/radar/vllm-mamba-offload-hit-boundary-state-ownership/#report-mechanism',task:'映射字节正确仍需状态位置与模型版本一致。'},
+    ],
+    quiz:{context:'合成D0 draft head0需要P0，旧计划向同一offset从P0与P2读取；NIXL failures均0。',question:'可以认定数据正确吗？',choices:[
+      {label:'可以，传输完成且失败为零。',feedback:'成功的字节搬运不证明source head语义正确。'},
+      {label:'不行，应核验region/head/block身份与正确来源，再测真实输出。',feedback:'正确。draft的TP分片与target的DCP分块不能混用。'},
+      {label:'每个region必须只从一个source rank读取。',feedback:'DCP分片target多source可能是合法的不同序列块。'},
+    ],correct:1},
+    boundary:'开放候选固定CPU metadata与作者较早GB300实验；无用户生产、H20或昇腾实测。',
+  },
+  {
+    id:'rdma-wr-credit-drain',short:'RDMA错误后credit泄漏',symptom:'ibv_post_send错误后P/D请求不结束，QP depth/CQ outstanding长期不回落',
+    question:'已处理的每个slice是否都有明确提交或失败归属？预占credit是否按实际未提交尾部归还？',
+    first:'关联同一batch、request/slice/WR、endpoint/QP、connector与实现版本，确认rc和bad_wr语义、registry/FIFO/失败列表和实际完成。',
+    evidence:[
+      {name:'归属闭环',look:'从pending移除的slice要么真实提交并待完成，要么返回明确错误；诊断untrack不等于业务终态。'},
+      {name:'credit账本',look:'QP/CQ软件预占、已提交前缀、失败尾部及completion；部分失败时不能把在途前缀的credit也退掉。'},
+      {name:'恢复证据',look:'真实provider对异常bad_wr契约、迟到CQ、防重复、endpoint drain、重试及P/D业务SLO；不要仅用日志判断。'},
+    ],
+    branches:[
+      {condition:'NULL bad_wr后registry空，但failed列表也空、credit残留',next:'确认是否为对应classic transport源码路径，在隔离环境复验失败尾部结算；不要直接强制回收生产buffer。'},
+      {condition:'合法部分提交或provider实际prefix不明',next:'保持在途所有权，核验真实completion、provider契约；不能将未知已提交状态无条件重试。'},
+    ],
+    links:[
+      {stage:'原理',title:'Mooncake post-send错误回收账本',href:'/radar/mooncake-rdma-post-send-bad-wr-credit-leak/#report-mechanism',task:'看清credit预占、track、bad_wr、failed尾部与FIFO。'},
+      {stage:'公开案例',title:'真实局部C++ 224 mock cases',href:'/radar/mooncake-rdma-post-send-bad-wr-credit-leak/#report-evidence',task:'核对16组null旧泄漏与192正常对照，越界旧路径未运行。'},
+      {stage:'动手验证',title:'六种WR错误注入回放',href:'/radar/mooncake-rdma-post-send-bad-wr-credit-leak/#report-experiments',task:'切换null、合法部分失败、成功及范围外指针。'},
+      {stage:'补充反例',title:'经典RDMA sparse CQ完成',href:'/radar/mooncake-rdma-sparse-completion/#report-mechanism',task:'区分实际completion和软件FIFO退休，检查最坏容量。'},
+    ],
+    quiz:{context:'合成3个WR中第2个返回失败，首个已真实提交。',question:'应当怎样归还QP/CQ credit？',choices:[
+      {label:'三个都归零，因为post_send失败。',feedback:'第一个已提交，仍要保留其所有权等待真实completion。'},
+      {label:'只归还未提交的两个；前缀完成后再减其credit。',feedback:'正确。失败返回和实际提交必须分账。'},
+      {label:'只要registry为空，无需查看failed。',feedback:'旧null错误路径可能registry为空、failed也为空却credit泄漏。'},
+    ],correct:1},
+    boundary:'Mooncake开放候选真实局部C++ mock；非实际RNIC、完整endpoint、CQ或生产验证。',
+  },
+
+  {
+    id:'pd-affinity-capacity',short:'命中率高但D rank卡住',symptom:'PD分离热门prefix命中率高，少数Decode rank本地预分配排队很长而其他rank空闲',
+    question:'是实例级路由、rank级容量门、遥测延迟或绑定后的局部队列造成瓶颈？',
+    first:'画清gateway→D实例→D rank controller→worker preallocation，固定模型版本/DP/EP、真实请求多轮依赖和P/D关联；逐rank核对可回收容量、完整需求、未确认reservation与实际接管。',
+    evidence:[
+      {name:'容量与ACK',look:'完整cold-entry预算、已锁定与可驱逐prefix页、worker snapshot时间、rank/epoch/request ID或累积ACK；TTL过期不是已完成。'},
+      {name:'热点与语义',look:'每rank prefix hit/uncached、控制排队和local preallocation、head年龄、spill、EP barrier，实例平均水位不替代具体rank。'},
+      {name:'端到端',look:'同会话同负载完整请求与失败人口、TTFT/TPOT、合格goodput和card-hours；合成TTFT proxy和论文H200数据不可代替现场。'},
+    ],
+    branches:[
+      {condition:'优选rank耗尽、其他rank有空间',next:'在隔离回放比较容量门、有限亲和、aged spill/队首保护，保证完整预算和正确ACK；先确认AIGW是否能控制rank而非仅实例。'},
+      {condition:'报告陈旧、reservation过期或身份错配',next:'先修账本与真实终态，保守拒绝未知容量。不能凭TTL释放后free增大立即扩大准入。'},
+    ],
+    links:[
+      {stage:'原理',title:'EvoDP rank容量与prefix affinity',href:'/radar/evodp-capacity-prefix-affinity-rank-admission/#report-mechanism',task:'理解完整预算、top-K与队首单目标，区分论文累积ACK和Go helper。'},
+      {stage:'公开案例',title:'H200论文与本地Go模拟24场景',href:'/radar/evodp-capacity-prefix-affinity-rank-admission/#report-evidence',task:'读默认结果、高压seed、慢telemetry和TTL反例。'},
+      {stage:'动手验证',title:'24组同trace+6账本情景',href:'/radar/evodp-capacity-prefix-affinity-rank-admission/#report-experiments',task:'切换K、spill、遥测周期与无ACK/错误ACK场景。'},
+      {stage:'补充反例',title:'Goodput与完整请求分母',href:'/labs/goodput/',task:'明确达标工作量，拒绝用cache命中或单一p99代替。'},
+    ],
+    quiz:{context:'假设A rank报告容量100，r1预留80但未确认，TTL后helper报告free100，r1可能仍活跃。',question:'此时可直接放第二个80请求吗？',choices:[
+      {label:'可以，TTL已经过期，所以容量释放。',feedback:'TTL并非真实完成或worker计入证明；可能形成160需求。'},
+      {label:'不行，先确认实际占用和正确rank/epoch的ACK或终态。',feedback:'正确。账本交接与保守准入是前置独立门。'},
+      {label:'高prefix命中时可以从完整需求扣掉预测命中。',feedback:'可回收页中的prefix锁定同样占用容量，预测命中不能当免费空间。'},
+    ],correct:1},
+    boundary:'论文作者实际40 H200与独立Go合成trace分列，开放helper未集成，非用户AIGW/生产改动建议。',
+  },
+  {
+    id:'mtp-draft-weight-ready',short:'MTP接受率0与权重完整性',symptom:'模型服务启动后目标模型可生成，但原生MTP draft acceptance长时间为零或输出异常',
+    question:'checkpoint实际包含完整draft权重、融合分片和有效重载代际吗？',
+    first:'确认模型是否原生MTP、引擎实际draft加载路径、checkpoint/export版本、量化和TP/PP，检查实际registered primary weights、加载与融合expert parts；不要只依赖config。',
+    evidence:[
+      {name:'制品身份',look:'固定checkpoint index、实际mtp keys、量化与共享embedding/head，config 声明不证明权重内容。'},
+      {name:'实际完整性',look:'loaded/incomplete及QKV/expert分片、实际可写storage、完整与partial加载区别；dirty write必须使valid失效。'},
+      {name:'业务证据',look:'真实draft/target版本、位置acceptance、完整任务输出、TTFT/TPOT及goodput，固定负载；不同算法与硬件分开。'},
+    ],
+    branches:[
+      {condition:'全量加载缺fc或融合分片',next:'拒绝候选，补齐正确制品/量化导出或按配置独立关闭投机复验，不把开放PR当线上自动修复。'},
+      {condition:'合法target-only在线更新且旧draft有效',next:'验证未触碰MTP、旧版本/共享权重及实际生成质量。部分MTP或异常写入后不得仅依赖旧valid。'},
+    ],
+    links:[
+      {stage:'原理',title:'Qwen MTP完整加载与代际状态',href:'/radar/sglang-qwen-mtp-full-load-readiness-shard-coverage/#report-mechanism',task:'区分required、loaded、incomplete、valid和partial loader。'},
+      {stage:'公开案例',title:'#62556 W7900 与实际Qwen3.5 AST',href:'/radar/sglang-qwen-mtp-full-load-readiness-shard-coverage/#report-evidence',task:'作者剥离mtp keys旧accept0%; CPU fake param缺q/expert负控。'},
+      {stage:'动手验证',title:'12组加载及重载状态机',href:'/radar/sglang-qwen-mtp-full-load-readiness-shard-coverage/#report-experiments',task:'切换缺失fc、缺q、dirty reload及合法target-only。'},
+      {stage:'补充反例',title:'投机draft KV语义head错误',href:'/radar/vllm-nixl-dcp-unsharded-draft-kv-rank-mapping/#report-mechanism',task:'权重齐套也不代表缓存/传输正确；核实实际算法链路。'},
+    ],
+    quiz:{context:'fake MTP qkv参数已经收到K和V，但Q shard缺失；目标模型仍可生成。',question:'可否从模型Ready和loaded qkv key推断draft完整？',choices:[
+      {label:'可以，qkv key存在即可。',feedback:'融合parameter必须验证每个真实shard的加载集合。'},
+      {label:'不行，必须确认q/k/v全部到位和真实draft输出。',feedback:'正确；状态机缺失时应拒绝全量加载。'},
+      {label:'接受率0一定是MTP权重缺失。',feedback:'还有采样、draft KV错配、模型版本与算法等其它因素。'},
+    ],correct:1},
+    boundary:'开放候选、作者W7900和局部fake Qwen3.5 params；未证用户H20/910真实量化及服务效果。',
+  },
+
+
+  {
+    id:'pp-activation-wire-contract',short:'PP激活静默错位',symptom:'TP+PP两端通信正常，但新模型或版本上线后出现NaN、乱码、数值偏差或异步接收异常',
+    question:'PP每层间传递的激活与残差，是否具有一致的key、dtype、row shape、SP顺序和实际逻辑token数？',
+    first:'冻结实际模型checkpoint、TP/PP/PCP/SP、引擎和加速库版本。对同一受控请求记录各PP stage的输入输出元数据和真实token数，先排除模型/模板/量化差异，再比较PP1与PP2对应输出。不要用NCCL/HCCL完成或Pod Ready替代模型语义。',
+    evidence:[
+      {name:'启动时schema',look:'检查完整PP column的每个tensor名、dtype、每token形状和SP key顺序；集合相同不代表有序通信一致。区分模型实际schema与预分配缓冲。'},
+      {name:'发送与接收',look:'分别看logical tokens、graph padded rows、SP分片行、PCP local count及重建后rows；不能只核TP各rank的平均token数。通信成功不能排除隐式cast、广播或旧缓冲残留。'},
+      {name:'业务与性能',look:'同一制品、请求、采样和目标设备比较PP1/PP2 token/logprobs、任务完整终态、最坏形态和错误传播；FP32 residual扩容的实际峰值显存、TPOT/TTFT另测。'},
+    ],
+    branches:[
+      {condition:'schema、SP顺序、rank token数或接收后dtype/rows不一致',next:'拒绝升级证据，定位发送/重建/接收复制边界，使用同一受控样本的负控验证一致拒绝并将错误传给下游。保留仍可用旧版本。'},
+      {condition:'所有元数据一致但真实输出或SLO仍不一致',next:'元数据是必要条件而非充分条件；补齐实际模型输出对照、数值容差、通信和资源峰值。特别保留PP1/PP2及FP32 residual对照。'},
+    ],
+    links:[
+      {stage:'原理',title:'PP激活线协议：加载、发送、接收三道校验',href:'/radar/ascend-pp-intermediate-tensor-wire-validation/#report-mechanism',task:'区分PP传递activation与P/D传递KV、TP归约与PCP本地token重建。'},
+      {stage:'公开案例',title:'vLLM-Ascend #26613 CPU/Gloo和候选边界',href:'/radar/ascend-pp-intermediate-tensor-wire-validation/#report-evidence',task:'核对作者真实CPU/Gloo、本站局部AST及待验的A3/A5实际NPU结果。'},
+      {stage:'动手验证',title:'SP顺序、平均值陷阱与FP32缓冲算例',href:'/radar/ascend-pp-intermediate-tensor-wire-validation/#report-experiments',task:'切换局部与全组逻辑token、SP/PCP和dtype；比较单个buffer的额外128MiB而非整卡。'},
+      {stage:'补充反例',title:'PP NVLink local probe与collective顺序',href:'/radar/sglang-pp-nvlink-collective-order-local-probe-failure/#report-mechanism',task:'区别通信调用序号错位导致卡住与通信完成后激活语义不匹配。'},
+    ],
+    quiz:{context:'教学：TP rank A/B期望各收到312行，实际分别306/318，平均仍312；PP接收端persistent buffer可复制，HCCL返回成功。',question:'是否已经证明两端激活一致？',choices:[
+      {label:'是，平均token数和HCCL均正常。',feedback:'平均掩盖两个rank各自错误；通信状态只证明传输调用，未证明真实激活行归属。'},
+      {label:'否，核对每rank的逻辑数、完整schema及重建后实际语义，再做模型输出对照。',feedback:'正确。全组一致性需要逐rank或零方差证据，且元数据通过仍需真实输出。'},
+      {label:'否，因此肯定是RDMA网络故障。',feedback:'这是激活线协议和模型语义的负例，不能直接把错误归因于网络。'},
+    ],correct:1},
+    boundary:'vLLM-Ascend #26613开放候选；固定vLLM v0.36.0 CPU元数据/AST与作者Gloo均不证明目标H20/910、真实HCCL、Step5输出或服务性能，不能直接套用生产配置。',
+  },
+
+
+  {
+    id:'loop-kv-topology-capacity',short:'循环层KV与拓扑',symptom:'小参数循环模型首启报KV容量不足，或长上下文设置下模型Ready但输出/投机状态异常。',
+    question:'模型的物理权重层、实际逻辑执行步、每轮KV槽、实际engine topology以及draft捕获位置是否对齐？',
+    first:'固定模型/权重、量化和KV精度、引擎实际版本、并行拓扑；检查原生实现是否有独立逻辑注意力索引。记录真实每rank的KV pool、驻留参数及峰值；声明最大上下文不能代替实际分配。',
+    evidence:[
+      {name:'物理与逻辑层口径',look:'对照checkpoint完整物理层和loop次数，实际每轮cache索引映射是否冲突；区分shared weights、不同hidden、逻辑attention层以及外部引擎管理KV。'},
+      {name:'每rank资源与拓扑',look:'按实际KV heads、head_dim、logical layers、dtype及真实每rank布局核算；原生PP/TP断言先验合法，FP8权重不是FP8 KV；用实际设备余量和并发峰值独立验收。'},
+      {name:'业务输出与draft',look:'不同上下文/loop配置的真实输出、完整终态及质量；draft捕获逻辑层和对应前后边界、采样、tokenizer、接受率与SLO。不能只看命中率、短输出或Ready。'},
+    ],
+    branches:[
+      {condition:'同一物理层的两个循环写入同一个KV索引，或规划层数少于逻辑访问数',next:'拒绝候选，固定源代码复验cache身份和实际分配；明确是否是HF本地还是外部engine管理的paged KV，不能盲目增加cache容量掩盖串槽。'},
+      {condition:'索引正确，但原生拓扑被拒或长上下文真实余量不足',next:'保留旧服务，在已授权隔离环境选择静态合法的目标拓扑及容量边界，做同制品的真实生成、显存和SLO；不套用TP8PP2默认模板。'},
+    ],
+    links:[
+      {stage:'原理',title:'循环层复用与每轮KV：Nanbeige 22→44',href:'/radar/nanbeige43-loop-kv-slot-physical-logical-capacity-contract/#report-mechanism',task:'区分权重一次驻留、每轮生成的不同KV、实际逻辑索引及DFlash2 target capture。'},
+      {stage:'公开案例',title:'HF #11 作者RTX PRO6000缓存开关',href:'/radar/nanbeige43-loop-kv-slot-physical-logical-capacity-contract/#report-evidence',task:'了解修正后的cache=false重算与cache=true对照，样本量和GPU条件，不泛化111.6倍。'},
+      {stage:'动手验证',title:'固定源CPU循环槽及容量互动',href:'/radar/nanbeige43-loop-kv-slot-physical-logical-capacity-contract/#report-experiments',task:'比较旧索引碰撞、新44槽、native TP/PP和512Ki/FP8理论量。'},
+      {stage:'补充反例',title:'Dory2.0：不同循环结构的KV与GDP状态',href:'/radar/dory2-elastic-loop-serving-contract/#report-mechanism',task:'不要用Nanbeige全轮独立KV规则概括所有循环模型，具体模型另查cache策略。'},
+    ],
+    quiz:{context:'教学：Nanbeige4.3-3B固定22物理层、2循环、8KV heads/128、BF16。规划器据22层计算512Ki上下文44GiB，同时把模型部署为SGLang v1.0.1 TP8PP2。',question:'此资源与拓扑能否直接准出？',choices:[
+      {label:'能。只存22层权重，所以KV也只需要22层。',feedback:'权重共享不意味着不同循环的KV值或槽共享；总KV应按44逻辑层估计。'},
+      {label:'不能。44层全模型理想KV88GiB；原生仅PP1，还要验证实际每rank分片与峰值。',feedback:'正确。两个独立门：正确索引/容量和合法拓扑。理论全模型88GiB不能直接视为单rank占用。'},
+      {label:'直接启用FP8权重就等于44逻辑层KV降一半。',feedback:'权重与KV精度独立；FP8 KV理想44GiB仍需实际支持、scale及其它资源。'},
+    ],correct:1},
+    boundary:'固定HF旧/新源码、SGLang v1.0.1静态门及CPU替身，作者RTX PRO6000 cache开关独立；真实H20/910、模型/DFlash2、生产SLO仍待验证。',
+  },
+
+
+  {
+    id:'tepd-stale-embedding-409',short:'TEPD缓存预测过期',symptom:'外部Router跳过E编码，P在真实KV命中下降或SWA replay时缺少图片embedding。',
+    question:'缓存预测、实际有效prefix和需要的媒体span、实际E接收与结构化重试是否一致？',
+    first:'固定T/E/P/D的制品、协议、token/媒体身份和路由决定。对同一次自有合成请求读取实际L1/host hit、replay窗口、已派发encoder项及接收完成，保留所有失败/重试分母。不要因预测命中直接放行。',
+    evidence:[
+      {name:'Token和媒体身份',look:'核对input_ids、排序后canonical item_index、inclusive span、可信hash与预处理版本；不得凭hash声称真实embedding可用。'},
+      {name:'实际覆盖和数据接收',look:'核对prefix_len+host_hit_length、replay窗口及所有必要媒体是否实到；pending不能被当完成，最后admission需独立重新检查。'},
+      {name:'完整终态与恢复',look:'保留409的missing indices、实际prefix、replay、seq_len、E选择性重试和D完整终态；核对实际lease/传输结算、P/D版本和真实端到端SLO。'},
+    ],
+    branches:[
+      {condition:'外部预测全命中，但实际窗口覆盖到一个尚无embedding的媒体',next:'拒绝当前准入，按实际协议核对缺失index、选择性重试资格；不可默默用空embedding或事后拼接成功率。'},
+      {condition:'实际窗口不需要媒体或全部必要embedding真实完成',next:'仍需验证token/hash身份、确切资源终态、真实D输出及服务性能。不要把快速拒绝和重试代价隐藏。'},
+    ],
+    links:[
+      {stage:'原理',title:'SGLang TEPD选择性encoder与真实缓存窗口',href:'/radar/sglang-tepd-selective-encoder-stale-kv-miss-contract/#report-mechanism',task:'区分T/E/P/D与控制面，caller metadata、真实prefix/replay和接收三门。'},
+      {stage:'公开案例',title:'三个公开Draft及另一H200 EPD候选的证据边界',href:'/radar/sglang-tepd-selective-encoder-stale-kv-miss-contract/#report-evidence',task:'作者H100组合声明、HF单测与真实部署不同，不能借另一PR H200指标。'},
+      {stage:'动手验证',title:'窗口边界与409选择性重试',href:'/radar/sglang-tepd-selective-encoder-stale-kv-miss-contract/#report-experiments',task:'比较L256/R128与L257的inclusive媒体边缘，初次/最后异步拒绝。'},
+      {stage:'补充反例',title:'Cloudflare cache-first TEPD服务架构',href:'/radar/cloudflare-tepd-cache-first-serving/#report-mechanism',task:'理解不同阶段解耦的收益，不能把另一实现的协议和测量直接套用。'},
+    ],
+    quiz:{context:'假设媒体span=[127,128]，P实际prefix=256、replay=128、序列400。Router判断items=[]，媒体embedding缺失。',question:'可以直接进入P/D生成吗？',choices:[
+      {label:'可以，128小于256，图片在缓存前缀。',feedback:'SWA replay从128开始，inclusive媒体end=128仍重叠，不能跳过实际所需embedding。'},
+      {label:'不可直接准入；确认缺失、按结构化409或已有协议重试，再核完整业务。',feedback:'正确。最后的有效窗口必须用实际媒体证据，不是外部预测。'},
+      {label:'把错误409转为HTTP200空响应可保持SLO。',feedback:'明确失败也是请求分母的一部分，不能伪装成完整成功。'},
+    ],correct:1},
+    boundary:'2026-12-31凌晨开放draft #63324/25/26，PP仍限制1、language-only，固定局部AST与作者H100声明非正式版本或用户H20/910实际验证。',
+  },
+
+
+  {
+    id:'kv-residency-event-privacy',short:'驻留事件与脱敏',symptom:'外部KV-aware Router要使用驻留事件，但脱敏后cache树快照失败或仍可见请求元数据。',
+    question:'真实live/replay/snapshot字段、hash连续路径、owner/media/copy和canonical身份是否分别被验证？',
+    first:'固定publisher实际版本、format、residency_only、cursor和publisher id。仅用授权的虚构请求，核对三类消息实际字段及owner/medium；确认外部Router未把缓存预测当真实KV可用，不对生产注入故障或私有内容。',
+    evidence:[
+      {name:'字段与作用域',look:'真实live/replay/snapshot编码；token_ids/session_id/mm_routing_spans应按配置剥离，但cache_salt/request_cache_salt及hash仍可见。default快照本就丢session，不代表整个链路脱敏。'},
+      {name:'驻留与恢复',look:'分清当前publisher/cursor、按medium/owner的copy、删除中间块时后块parent和根路径。真实replay/snapshot覆盖及实际请求连续前缀须独立核验。'},
+      {name:'身份与业务',look:'可信caller hash、modality、实际内容/预处理/模型与namespace一致；对真实P prefix/replay/embedding及D完整输出、失败分母、回退独立验收。'},
+    ],
+    branches:[
+      {condition:'live/replay仍有原始字段，或消费者未按版本与cursor恢复',next:'拒绝当前配置的脱敏/正确性结论，限制外部消费，核对实际消息编码和合法format。使用合成负控改造/验收，不把关闭一条路径当全部解决。'},
+      {condition:'禁止字段均省略，但仍有opaque hash、namespace或已删除parent的后块',next:'保留独立隐私审查和实际前缀可读、媒体身份及真实业务的门。不能把字段脱敏认定匿名、ZDR或cache命中真实。'},
+    ],
+    links:[
+      {stage:'原理',title:'SGLang residency-only 双重strip与canonical身份',href:'/radar/sglang-tepd-kv-residency-only-canonical-mm-hash-contract/#report-mechanism',task:'区分live/replay/snapshot、hash保留以及caller信任、processor fingerprint。'},
+      {stage:'公开案例',title:'固定源码真实CPU ZMQ与msgspec回环',href:'/radar/sglang-tepd-kv-residency-only-canonical-mm-hash-contract/#report-evidence',task:'比较default/dynamo及开关、default snapshot的session本就省略和旧base拒绝。'},
+      {stage:'动手验证',title:'事件字段与复制/删除中块',href:'/radar/sglang-tepd-kv-residency-only-canonical-mm-hash-contract/#report-experiments',task:'切换live/replay/snapshot、medium和parent，观察same hash多copy及实际缺失。'},
+      {stage:'补充反例',title:'KV Router snapshot gap/cursor恢复',href:'/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/#report-mechanism',task:'真实publisher序号/快照恢复仍需要完整一致路径，事件字段剥离不能解决消息丢失。'},
+    ],
+    quiz:{context:'教学：开启residency-only后默认snapshot不含session，仍有block 10和30，30的parent=20已被移除；Router打算直接按三块连续前缀命中。',question:'是否能认定整个系统已经ZDR且三块KV可用？',choices:[
+      {label:'是，snapshot没有session就证明了。',feedback:'旧default snapshot本来也没有session，live/replay/token/spans和namespace须独立检查。'},
+      {label:'否。必须检查实际三条消息路径、所有字段、parent连续性与真实P/KV命中。',feedback:'正确。保留hash/namespace不等于匿名，后块存在不证实被移除的中块。'},
+      {label:'hash保留说明没有任何脱敏作用。',feedback:'实际剥离原始token等有明确范围的保护，但不是全部数据零留存或真实KV保证。'},
+    ],correct:1},
+    boundary:'#63327开放draft；实际局部CPU inproc ZMQ/身份函数与作者声明均非真实Router、GPU/NPU或生产企业合规验证。',
+  },
+
+
+  {
+    id:'mrv2-mixed-seq-lens',short:'投机拒绝后混合批越界',symptom:'Ascend MRV2 的PD Decode节点局部Prefill或混合批次出现507035、非法KV gather或异步投机后失败。',
+    question:'是真正混合批的Host/Device长度几何分歧，还是既有同步、Wo布局、页表或其他kernel故障？',
+    first:'先记录实际engine版本/后端/NPU型号、DSpark及async、kv_role/connector、PP同步与decoder_append_prefill。只从已授权的脱敏trace或隔离合成回放收集真实请求相位、拒绝数及Host/Device长度；不能由507035单独归因或在生产注入非法gather。',
+    evidence:[
+      {name:'触发条件',look:'区分真实>=2-token局部Prefill、单token prompt尾巴与纯Decode；是否有效混合、FlashMLA后端、DSpark/async、非colocated且每步同步确实跳过。记录PP已有同步状态。'},
+      {name:'两份长度与页几何',look:'同批request顺序、有效query boundaries、拒绝后设备准确length与Host乐观length；固定SWA窗口、压缩比、page rows、block-table owner、gather范围及segment分配。相同页数不能证明相同范围。'},
+      {name:'独立故障与业务终态',look:'验证真实Prefill的Wo权重布局、profile workspace与KV fallback，不用候选#29528覆盖独立#29529；同模型/版本/负载完整成功、输出正确性、D2H次数、TPOT/ITL和回滚。'},
+    ],
+    branches:[
+      {condition:'真正混合 + skip + 拒绝造成Host/Device范围不同，且证据对应故障批次',next:'在目标NPU隔离验证候选定向D2H，先测纯D/1-token尾巴负控与已有同步、再真实mixed及远端KV回退。检查范围、设备错误、输出终态和性能，不直接上线draft。'},
+      {condition:'仅纯Decode/尾巴，或已有同步，或长度几何一致，或证据缺失',next:'不把所有507035归因于#29528。核对Wo和workspace、页表/owner、request顺序、设备与版本；若缺真实批次证据标无法归因，不用零新增D2H证明修复。'},
+    ],
+    links:[
+      {stage:'原理',title:'MRV2 乐观Host长度与准确NPU长度',href:'/radar/ascend-mrv2-flashmla-mixed-seq-lens-sync-contract/#report-mechanism',task:'切换有效批相、角色与PP已有同步，比较真正mixed的定向D2H。'},
+      {stage:'公开案例',title:'#29528 固定源码与507035报告',href:'/radar/ascend-mrv2-flashmla-mixed-seq-lens-sync-contract/#report-evidence',task:'区分作者Windows静态检查、本站CPU谓词及未运行的实际950 NPU。'},
+      {stage:'动手验证',title:'目标NPU matched负载验收矩阵',href:'/radar/ascend-mrv2-flashmla-mixed-seq-lens-sync-contract/#report-experiments',task:'同配置构造纯D、1-token尾巴、真P+拒绝和KV失败回退；记录业务终态与同步成本。'},
+      {stage:'补充反例',title:'PCP ring rollback：checksum都对仍可能读旧状态',href:'/radar/vllm-dsv41-pcp-ring-rollback-contract/#report-mechanism',task:'独立核对页表位置、请求归属和rollback；不要从相同页数/校验和推断范围正确。'},
+    ],
+    quiz:{context:'同一真实混合批，GPU/NPU准确decode length=255而Host乐观=256。教学window128、page64下Host SWA 2页，device按准确范围需要3页。两个请求都有完整block-table条目。',question:'仅增加Host长度或看到更多KV页就能证明安全了吗？',choices:[
+      {label:'可以，Host长度更大一定分配更多页。',feedback:'反例恰好是2页对3页，起始位置也随长度变化；乐观上界不等价gather几何上界。'},
+      {label:'不能。先固定真实mixed/skip并核两份范围；再验证有针对性的同步和负控。',feedback:'正确。相位与版本命中才是额外D2H的边界，真实设备几何、完整输出及性能还须验收。'},
+      {label:'所有decode都强制D2H即可直接上线。',feedback:'不能据此推广。纯D和1-token尾巴无需候选额外D2H，且真实NPU、Wo布局和生产性能仍待验。'},
+    ],correct:1},
+    boundary:'#29528仅开放draft。固定CPU实际AST/host range循环不是NPU kernel复现；作者950混合批验证待补，未证明H20/910或线上修复。',
+  },
+
+
+  {
+    id:'pid1-runtime-exit',short:'引擎崩溃却 Completed',symptom:'Scheduler/worker崩溃后容器显示Completed或仍Running，网关却无完整输出；外层runtime仍存活或重启策略未触发。',
+    question:'故障发生后，子引擎退出、PID 1状态、Kubelet重启和业务恢复是否沿真实进程边界一致？',
+    first:'先留存实际进程树、容器入口、engine与runtime版本、故障证据、容器lastState.terminated、exitCode/reason/signal、restartCount、Pod事件及网关完整流终态。不要在生产向PID 1或任意进程主动发送信号。',
+    evidence:[
+      {name:'故障与进程边界',look:'确认scheduler实际崩溃及调用线程；识别引擎是否PID 1、runtime是否另有父进程；区分普通SIGKILL的子进程返回−9与PID1自发信号返回，不能只看OOM字样猜测。'},
+      {name:'退出码传播与策略',look:'同一容器ID的子进程wait原始状态、runtime终态映射、Kubelet容器终态、restartPolicy及实际控制器。显式debug成功0与故障默认非0分别验证；后台线程退场不是父进程退出。'},
+      {name:'恢复而非重启',look:'核对子资源和RDMA/GPU持有者回收、探针和路由摘挂、warmup后首请求TTFT、完整stream终态和连续成功率；固定负载版本，与正常停止和原始故障两组负控比较。'},
+    ],
+    branches:[
+      {condition:'故障后旧路径PID1退出0或后台线程结束而父仍活；容器/子引擎证据一致',next:'优先在隔离复现验证失败码与候选#63331，另测实际runtime转译/吞码；OnFailure是否重启、Always是否能正常重启及业务是否恢复均独立验收。'},
+      {condition:'非PID1或退出码已非0，依然无业务恢复；或者父进程身份不明',next:'不要把Completed或Running概括为PID1 bug。检查runtime重试、探针、控制器、CrashLoop/backoff、资源回收与AIGW路由；没有链路证据标无法归因。'},
+    ],
+    links:[
+      {stage:'原理',title:'PID1信号与sys.exit后台线程差异',href:'/radar/sglang-container-pid1-crash-exit-status-contract/#report-mechanism',task:'实验切换PID1/普通进程、主/后台、restartPolicy，观察退出边界。'},
+      {stage:'公开案例',title:'#63331与#59843的固定源码和真实隔离验证',href:'/radar/sglang-container-pid1-crash-exit-status-contract/#report-evidence',task:'核20次真实Linux子进程与6组mock；99仅为实验哨兵。'},
+      {stage:'动手验证',title:'runtime和K8s业务端到端验收',href:'/radar/sglang-container-pid1-crash-exit-status-contract/#report-experiments',task:'同镜像隔离环境记录engine→runtime→Kubelet→AIGW→完整请求终态。'},
+      {stage:'补充反例',title:'PP关停投票：局部退场不等于所有rank退出',href:'/radar/sglang-paused-pp-dp-shutdown-vote-liveness/#report-mechanism',task:'独立核对全部rank、等待条件与资源释放，不能用容器非0代替集群收敛证据。'},
+    ],
+    quiz:{context:'引擎在后台线程处理故障，容器PID1旧sys.exit(0)路径只结束该线程，runtime仍Running。探针绿，但AIGW已无法拿到完整流式响应。',question:'只把restartPolicy改成Always就能证明故障会恢复吗？',choices:[
+      {label:'可以，Always会对仍Running的父进程自动重启。',feedback:'Always针对容器终止后的重启；父仍活时不会仅因子线程退出而触发该策略。'},
+      {label:'不可以。先核父进程是否退出、子状态传播，再测控制器和业务终态。',feedback:'正确。PID1、外层runtime、Kubelet策略、资源回收与重挂业务是独立证据层。'},
+      {label:'容器退出非0就可以认定业务已经恢复。',feedback:'非0是退出语义，不是恢复证明；还要验证重启、资源、warmup、摘挂流量与完整成功。'},
+    ],correct:1},
+    boundary:'#63331为公开候选；本站真实Linux隔离PID namespace及普通进程试验不是用户xruntime、K8s集群或GPU试验。未证明修复在H20/910或生产环境可用。',
+  },
+
+
+  {
+    id:'pd-commit-swa-step-wall',short:'P/D 接管后 step 抖动',symptom:'KV传输已齐、D端首token交接成功，但大量P侧请求同时完成时D端scheduler step wall / ITL抖动或吞吐下降。',
+    question:'是metadata commit的CPU复制、窗口retirement的mapping clear、其他Host/GPU等待，还是负载和统计分母变化？',
+    first:'先固定同引擎commit、P/D后端、模型量化、TP/PP、真实请求mix和并发，按同一attempt、scheduler step和请求终态对齐P完成→metadata ready→D入批与SWA退页。不把传输完成/首token成功等同于持续业务成功；只用隔离或已授权脱敏trace。',
+    evidence:[
+      {name:'metadata身份与路径',look:'每step完成transfer数、普通/投机/logprob/sampling mask/fake/rebootstrap/callback及原buffer类型；room预期/实际、get_buf clone调用与实际CPU开销、output/cache字段及callback tail owner。room0/错room应拒绝、receiver清理。'},
+      {name:'SWA映射可见性',look:'每step退休段数、page size、stock/继承/override、per-request ring、组中read/set/clear/full free、page rep视图生命周期；核映射、返回页ID、owner与完整资源回收。少clear不能证明新映射没被误清。'},
+      {name:'同负载配对服务',look:'先配对旧版本，单独验证scalar、单独defer、组合验证；记录scheduler Host wall、设备时间线/launch与等待、P/D queue、TTFT/TPOT/p99 ITL、完整请求与goodput；分别测慢路径和无中途barrier的负控。'},
+    ],
+    branches:[
+      {condition:'同step确认大量transfer commit或retirement，存在匹配fast path或可合并clear',next:'在隔离源码/目标设备做两项独立的单变量实验；通过room、callback、page mapping、ring和view不变性负控后，才结合匹配负载验证端到端。'},
+      {condition:'没有对应的commit/retirement证据；或局部次数下降但step wall/业务未改善',next:'保留旧基线；检查CPU调度、设备等待、跨机通信、DP/TP rendezvous、缓存失效或负载统计口径。证据不足标无法归因，不以局部计数直接放量。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63330 两项独立优化的真实源码分叉',href:'/radar/sglang-pd-scalar-metadata-deferred-swa-retirement-contract/#report-mechanism',task:'切换7个条件、room、mask buffer与SWA barrier，观察clone和映射清理。'},
+      {stage:'公开案例',title:'768对照与90组退页、36组caller证据',href:'/radar/sglang-pd-scalar-metadata-deferred-swa-retirement-contract/#report-evidence',task:'核对真正的CPU桥数据与非法view变化反例，区分作者测试与未运行GPU。'},
+      {stage:'动手验证',title:'P/D metadata / SWA 单变量验收矩阵',href:'/radar/sglang-pd-scalar-metadata-deferred-swa-retirement-contract/#report-experiments',task:'分别开关两项候选，匹配流量、完整输出、tail owner及p99，再比较业务goodput。'},
+      {stage:'补充反例',title:'设备算子快而step wall反而慢',href:'/radar/vllm-ascend-qwen3-fusion-fia-regression/#report-evidence',task:'区分局部launch/clone、设备累计耗时、真实wall与合格服务吞吐；不能直接相减归因。'},
+    ],
+    quiz:{context:'同一个教学step内4个SWA退休段，候选从4次clear合并到1次；普通请求10次clone变0，room身份正确。目标H20/910端到端尚未测。',question:'是否可以由这两个数直接推断D侧吞吐提高4倍并上线？',choices:[
+      {label:'可以，clear次数减少4倍，所以服务吞吐至少4倍。',feedback:'调用次数不是耗时，CPU桥没有设备时间、交接排队和服务分母；不能推断4倍吞吐。'},
+      {label:'不可以。先独立校验各自正确性与适用条件，再做目标硬件matched负载的完整业务验收。',feedback:'正确。标量快路径与延迟映射清理各有边界，单项与组合收益分开、错误码和终态也必须保留。'},
+      {label:'只要mapping总页数相同，就可允许组内任意修改排队view。',feedback:'反例：旧清full4–7，延迟后非法修改view导致清full8–11，页数相同而owner不同。必须保持view不变到flush。'},
+    ],correct:1},
+    boundary:'#63330仍开放；真实Python AST+NumPy合成桥不是torch/CUDA/NPU性能测试，未证明实际metadata slot并发、H20/910吞吐或生产修复。',
+  },
+
+
+  {
+    id:'pd-ipv6-bootstrap-control',short:'P/D 查不到 DP rank',symptom:'P/D双实例都Ready，但D迟迟查不到本次bootstrap room的P端DP rank，P侧可能在数分钟后超时，实际KV传输尚未发起。',
+    question:'是bootstrap HTTP authority或注册/query条件失效，还是已完成控制面配对后才出现的数据面故障？',
+    first:'先固定engine commit、P/D后端、DP/TP/PP及CP角色。沿同一room/attempt检查实际bootstrap_host/port、P的最终HTTP authority、register日志和D query结果；判断是否真的需要动态注册，再区分传输未发起、传输失败和业务终态。不要通过改hostNetwork或拉长超时掩盖身份/地址错误。',
+    evidence:[
+      {name:'地址与动态DP条件',look:'同一请求的host原始字符串、端口、P/D实际authority（脱敏）、IPv4/IPv6括号、网络namespace/地址来源；DP>1、未给显式P rank、非dummy且非follow或force query才需要动态注册。fake None不是无效网络请求。'},
+      {name:'控制面room与时钟',look:'P register是否调用、HTTP是否成功、同room/attempt的rank和D query返回；排除历史room污染、follow派发冲突、dummy CP、不同版本。单次HTTP timeout与bootstrap时钟独立，不把query空一概当错。'},
+      {name:'数据面与服务终态',look:'控制配对后再看实际transfer启动/完成、真实Mooncake/NIXL/TCP/RDMA后端、实际NIC/GID及路由；完整stream、TTFT/TPOT、timeout/abort、资源回收和回滚独立验证。'},
+    ],
+    branches:[
+      {condition:'需要动态注册，P authority格式错误或register未到达，D确实查不到同room的rank',next:'隔离环境复核固定候选#63337；以IPv4、已括号IPv6、裸IPv6或明确非必需分支作配对负控。先修正/验证控制面再逐步验证真实KV数据面与服务，不能直接判RDMA故障。'},
+      {condition:'非动态注册分支、follow独立冲突，或room→rank已确认但数据/业务仍卡住',next:'按实际策略与对端身份核查；控制面成功不代表数据面成功。再查NIC、路由、连接器、传输回执和资源/完整流；缺同room证据标无法归因。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63337 IPv6地址、HTTP authority与DP rank条件',href:'/radar/sglang-pd-ipv6-bootstrap-dp-rank-control-plane-contract/#report-mechanism',task:'切换裸/括号IPv6、DP规模、显式rank、follow/force和dummy，分辨控制面是否注册。'},
+      {stage:'公开案例',title:'198个真实本地HTTP场景、33组地址格式',href:'/radar/sglang-pd-ipv6-bootstrap-dp-rank-control-plane-contract/#report-evidence',task:'看仅旧裸IPv6 3次注册失败；HTTPX桥与原requests、作者测试和生产网络的边界。'},
+      {stage:'动手验证',title:'IPv6 Bootstrap控制面、数据面端到端验收矩阵',href:'/radar/sglang-pd-ipv6-bootstrap-dp-rank-control-plane-contract/#report-experiments',task:'隔离环境记录同room/attempt、实际注册、查询、KV开始/完成与完整业务恢复。'},
+      {stage:'补充反例',title:'RDMA、hostNetwork与跨机数据路径',href:'/radar/multinode-inference-rdma-hostnetwork-transport/#report-mechanism',task:'区分宿主机物理NIC与Pod网络命名空间，控制HTTP成功不证明RDMA路径已建立。'},
+    ],
+    quiz:{context:'P/D两端Ready，DP2、round_robin、未显式P rank、非dummy；P把裸IPv6 ::1 拼成 ::1:8998 并记录register失败，D同room query为空，尚无KV传输发起记录。',question:'当前最合理的下一步是什么？',choices:[
+      {label:'直接增加bootstrap timeout到600秒或开启hostNetwork。',feedback:'等待更久或改变Pod网络不会主动修正有歧义的HTTP authority，且生产变更需要独立证据。'},
+      {label:'先在隔离复核地址和真实register/query；随后再验证实际KV数据路径及业务终态。',feedback:'正确。此分支需动态rank，先找到控制面断点，不能从未发起传输推断RDMA故障。'},
+      {label:'如果其他DP1请求query也为空，就能确认同样的故障。',feedback:'DP1等非必需动态注册分支查询为空可能正常；须核实际DP、显式rank、CP及路由条件。'},
+    ],correct:1},
+    boundary:'#63337仍开放；本站真实IPv4/IPv6本地TCP HTTP与固定Python AST使用HTTPX客户端桥、合成KV manager，未运行生产K8s、真实RDMA、GPU或实际300秒超时。',
+  },
+
+
+  {
+    id:'tp-shutdown-rpc-drain',short:'TP 关停已提交 RPC 未排空',symptom:'摘流后 rank0 RPC 已返回，但其他 worker 仍在读取已提交消息或执行 collective；父进程强杀后可能出现退出超时、设备通信异常或后续启动资源占用。',
+    question:'是已提交 RPC 前缀被取消打断，PP/DP 关停投票不一致，还是进程退出码及资源结算独立失败？',
+    first:'先固定引擎 commit、相同进程组与请求序列，保留 rank 级 RPC ordinal、提交水位、实际取出/完成、退出通知及父进程 EOF 时间线。rank0 返回不能代表所有 rank 已经进入或完成同一 collective。不要以 SIGKILL 成功或容器重启代替排空证据。',
+    evidence:[
+      {name:'提交水位与每rank消耗',look:'同一 executor generation、RPC ordinal、commit 前缀、各rank dequeue 与 collective 进入/完成；区分 inline、overflow、远端 reader，确认消息是否已提交且可读。记录最慢rank、异步输出线程与实际消费时间。'},
+      {name:'关停时钟与进程组',look:'网关摘流、queue cancel、sentinel、parent EOF、worker SIGTERM/SIGINT/SIGKILL 的相对顺序和实际超时；分别核查 PP/DP vote、父进程退出码、设备通信错误与强杀兜底，不从单个 rank 状态推断全组。'},
+      {name:'资源与业务恢复',look:'GPU process/context、共享内存/ZMQ/pipe、RDMA/NCCL状态、Host/GPU占用的前后基线；在相同流量下验完整stream、终态、取消/失败归因、恢复耗时及回滚，不把所有原在途请求都算作成功。'},
+    ],
+    branches:[
+      {condition:'同一已提交 ordinal 在一个 rank 成功取出，另一个 rank 被 shutdown cancel 打断，尚存在 collective 不一致风险',next:'在隔离环境复核 #79181 固定候选。先以真实队列的 inline/overflow/远端 reader 及迟到/缺失数据对照复现，再以实际 TP 设备通信及进程组信号验证相同已提交前缀、有限等待和退出。'},
+      {condition:'已提交前缀与设备操作全部有一致完成证据，但退出或业务仍异常；或缺完整 rank 水位',next:'核对 PP/DP vote、PID1退出码、外部强杀、异步输出线程和资源回收。没有同 generation 的 per-rank 水位与设备证据则标无法归因，不能直接换关停策略。'},
+    ],
+    links:[
+      {stage:'原理',title:'#79181 两阶段 death pipe、可读性与已提交 RPC',href:'/radar/vllm-multiproc-shutdown-committed-rpc-drain-contract/#report-mechanism',task:'切换 inline/overflow/remote-reader，观察 old/new dequeue；分辨通知、EOF、可读性与真正取出。'},
+      {stage:'公开案例',title:'真实 Linux SHM/ZMQ、信号与 Pipe 边界',href:'/radar/vllm-multiproc-shutdown-committed-rpc-drain-contract/#report-evidence',task:'区分真实 CPU fixture、模拟 executor 与作者 MI355X TP8 结果；不要将其泛化为 H20、910。'},
+      {stage:'动手验证',title:'同镜像同序列的关停最小验收矩阵',href:'/radar/vllm-multiproc-shutdown-committed-rpc-drain-contract/#report-experiments',task:'建立可审计的 per-rank commit/dequeue/collective 日志，再验证摘流、有限退场、完整业务及资源回收。'},
+      {stage:'补充反例',title:'SGLang PP+DP Pause 后的关停投票',href:'/radar/sglang-paused-pp-dp-shutdown-vote-liveness/#report-mechanism',task:'另一故障域：所有rank同序列消费与全组 vote 不能相互替代；PID1错误退出码另查。'},
+    ],
+    quiz:{context:'同一 TP8 executor generation，rank0 已返回 ordinal 17；其余 rank 有已提交队列前缀，但一名 worker 在 dequeue 前收到 cancel，尚无该 rank collective 完成证据。容器随后被 SIGKILL。',question:'当前最合理的下一步是什么？',choices:[
+      {label:'rank0 已返回，认为所有 rank 已排空；SIGKILL 后直接验 Pod Ready。',feedback:'rank0 返回不是全组 collective 完成；SIGKILL 和 Ready 也不是已提交前缀排空证据。'},
+      {label:'核每 rank 提交、取出和设备完成水位；隔离复核通知/EOF/超时顺序，再验资源与业务恢复。',feedback:'正确。先验证同一个已提交前缀是否一致消耗，再判断强杀兜底、资源和业务终态。'},
+      {label:'只要把父进程退出码改成非零，就证明未排空问题已解决。',feedback:'PID1非零退出有助故障传播，但无法证明设备通信或队列前缀一致完成。'},
+    ],correct:1},
+    boundary:'#79181 仍开放；本站真实 Linux SHM/ZMQ inproc、独立子进程信号和 multiprocessing Pipe，加合成 executor 时序；未运行真实 GPU collective、完整进程组关停、生产 K8s/xruntime 或 H20/910。作者 MI355X TP8 不是本站实测。',
+  },
+
+
+  {
+    id:'long-schema-cpu-tpot',short:'GPU 低利用率、长请求 TPOT 高',symptom:'长上下文、结构化输出或投机解码的请求，在首 token 已返回后生成间隔显著拉长；GPU 利用率低，EngineCore CPU/单线程忙。',question:'是 CPU 重复解析和 grammar 约束关键路径，还是 KV/通信、队列或设备 kernel 卡住？',
+    first:'固定镜像、model/tokenizer/parser、Python、schema 与 draft 配置，关联同一 request/attempt 和 decode step。先分长短 prompt、schema on/off、draft 实际接受率、reasoning 状态，区分 TTFT 的接收前等待与首 token 后 TPOT/ITL。GPU 低利用率本身不是 CPU 根因，必须看实际 EngineCore 调用火焰图和设备时间线。',
+    evidence:[
+      {name:'CPU 调用与工作量',look:'同一 step 的 parser/grammar 调用次数、detokenize token 数、TokenIdsView materialize、CPU单核/线程、scheduler wall；按 prompt 长度、draft前缀数、是否已 latch 归组，区分 tokenizer耗时与总 step耗时。'},
+      {name:'设备时间与竞争路径',look:'同一 step 的 GPU kernel 供给间隙、通信、KV读回/内存压力、异步输出与调度队列；用相同负载 schema-off/短prompt/draft条件作隔离对照，不能从平均 GPU 利用率推断 GPU 算力不足或 CPU阻塞。'},
+      {name:'语义与服务终态',look:'实际 checkpoint 的 start/assistant token 分段、split/echo/历史tool marker、接受与拒绝 draft、earliest constraint bound、reasoning_ended latch、完整 JSON schema / tool 参数/stream；同输入、同版本 B/C/B 配对 p95 TPOT/TTFT、goodput 和回滚。'},
+    ],
+    branches:[
+      {condition:'长 prompt + schema/draft 组独有 detokenize/grammar CPU 热点，设备空档与其同一 step；短/无schema组没有',next:'在隔离栈复核 #79179 适用 parser/tokenizer、调用量和同阶段时间线，先核实功能语义。候选快路径的工作量减少/作者微基准并非服务收益，真实词表和完整 stream 必须复验。'},
+      {condition:'CPU 热点与 step 空档不对齐，或 KV/通信/调度已有实际耗时证据；或者观测不够',next:'沿同 step 继续看 KV 同步读回、通信排队、kernel 或输出线程；缺少同请求对照标无法归因。不要直接换卡、调扩缩容或打开候选功能。'},
+    ],
+    links:[
+      {stage:'原理',title:'#79179：GPU 不忙时，结构化输出如何反复消耗 EngineCore CPU',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-mechanism',task:'切换 prompt/draft/两种 profile，区分 token 工作量、尾部筛选、完整 turn 与 grammar latch。'},
+      {stage:'公开案例',title:'真实 CPU AST 24 工作量、26 语义场景和分段角色反例',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-evidence',task:'查看 200k×8 的 1600100→168 计数，及9-piece assistant的合成 bound差异；不要当真实GPU性能或真实词表回归。'},
+      {stage:'动手验证',title:'真实 tokenizer、schema 和匹配负载的验收矩阵',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-experiments',task:'独立控制 prompt 长度、draft 实际接受、grammar 语义、缓存形态与 CPU/GPU 时间线，配对最终业务 SLO。'},
+      {stage:'补充反例',title:'CPU KV 同步读回也会拖慢其他请求的 ITL',href:'/radar/vllm-cpu-kv-sync-budget-mixed-load-slo/#report-mechanism',task:'分开 parser 热点和缓存读回等待；即便首字改善，也必须验其他请求的输出间隔。'},
+    ],
+    quiz:{context:'教学状态：同镜像长 schema 请求 TPOT 抖动、GPU利用率低；选定CPU fixture显示候选 detokenize 工作量 1600100→168，实际模型与grammar后端未测，而固定官方真实tokenizer的强制非canonical 9-piece assistant、无前置assistant时grammar bound出现差异。',question:'哪条结论目前成立？',choices:[
+      {label:'CPU工作量下降约9524倍，已经证明生产TPOT会按相同比例下降。',feedback:'工作量比不是速率比；真实 tokenizer、CPU/设备关键路径与端到端 SLO 都要验证。'},
+      {label:'先用实际请求和同 step profiler确认热点，复核真实词表/grammar语义，再做配对服务试验。',feedback:'正确。前者验证根因，词表和完整stream验证正确性；作者微基准和本站合成反例都不能代替真实部署证据。'},
+      {label:'直接升级候选；只要 HTTP 200 与 GPU 更忙，就说明结构化输出无回归。',feedback:'HTTP 200 及 GPU 忙不能证明 tool/JSON、reasoning边界或业务终态正确。'},
+    ],correct:1},
+    boundary:'#79179 仍开放；本站固定源码及真实官方tokenizer（两FP8发布相同SHA）受控非canonical 9-piece assistant、无前置assistant时复现bound差异，未观察模型generation；grammar observer为合成。作者242.24→0.0587ms是单个CPU微基准，4×4090只有旧服务15.4 tok/s观察；H20/910和候选端到端未测。',
   },
 
 ];

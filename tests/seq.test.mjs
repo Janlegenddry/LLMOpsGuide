@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+const f=JSON.parse(fs.readFileSync(new URL('../src/lib/seq-fixture.json',import.meta.url)));
+test('MRV2 selective seq length copy on genuine mixed cases only',()=>{assert.equal(f.cases.length,192);assert.equal(f.cases.filter(c=>c.extraCopy).length,4);for(const c of f.cases)assert.equal(c.extraCopy,['mixed','mixed-tail'].includes(c.phase)&&['consumer','other-both'].includes(c.role)&&c.async_&&c.backend&&!c.ppSync);assert.equal(f.geometry.length,30);assert.equal(f.geometry.filter(g=>g.rangeMismatch).length,24);assert(f.geometry.some(g=>g.deltaPages===1));assert(f.geometry.some(g=>g.deltaPages===-1));assert(f.geometry.some(g=>g.rangeMismatch&&g.deltaPages===0))});

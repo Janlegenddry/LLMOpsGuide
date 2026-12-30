@@ -1,0 +1,28 @@
+---
+import{embeddingCase}from'../lib/mm-cache.mjs';
+const x=embeddingCase();
+---
+<section class="mmc" data-mmc aria-labelledby="mmc-title">
+<header><p>ENCODER CACHE / DECISION PATH</p><h3 id="mmc-title">同图复用、远程读取、还是重新编码？</h3><p>独立教学模型：先判断 KV 已覆盖，再核对 embedding 身份和实际缓存层级；时间值为假设。</p></header>
+<div class="mmc-controls" data-mmc-controls hidden>
+<label>KV覆盖<select data-mmc-kv><option value="0">未覆盖</option><option value="1">已全部覆盖</option></select></label><label>身份<select data-mmc-match><option value="1">完整匹配</option><option value="0">模型/布局不同</option></select></label><label>L2角色<select data-mmc-mode><option value="cache">cache</option><option value="buffer" selected>buffer_only</option><option value="direct">device direct</option></select></label><label>所在层<select data-mmc-layer><option>L1</option><option>L2</option><option selected>L3</option><option value="miss">已知未命中</option></select></label><label>读取 ms<select data-mmc-read><option>30</option><option selected>60</option><option>120</option></select></label><label>可重叠 ms<select data-mmc-overlap><option>0</option><option>20</option><option selected>50</option></select></label><label><input type="checkbox" data-mmc-timeout/> 远程超时</label>
+</div>
+<div class="mmc-diagram">
+<div class="mmc-node" data-mmc-node="request"><b>当前媒体请求</b><small>内容 + processor + checkpoint</small></div><div class="mmc-arrow">↓</div>
+<div class="mmc-node" data-mmc-node="kv"><b>Radix KV</b><small>已覆盖媒体？</small></div><div class="mmc-arrow">↓ 未覆盖</div>
+<div class="mmc-node" data-mmc-node="identity"><b>Embedding 身份</b><small>dtype / layout / modality隔离</small></div>
+<div class="mmc-tiers"><div class="mmc-node" data-mmc-node="L1"><b>L1 GPU</b><small>设备 LRU</small></div><div class="mmc-node" data-mmc-node="L2"><b>L2 pinned host</b><small data-mmc-host>{x.host}</small></div><div class="mmc-node mmc-active" data-mmc-node="L3"><b>L3 shared store</b><small>能力协商 / 远程读</small></div><div class="mmc-node" data-mmc-node="encoder"><b>Encoder 重算</b><small>未命中/失败回退</small></div></div>
+<div class="mmc-arrow">↓</div><div class="mmc-node" data-mmc-node="prefill"><b>Prefill</b><small>仍需执行未覆盖的语言模型序列</small></div></div>
+<div class="mmc-results"><div><small>教学路径</small><b data-mmc-path>{x.path}</b></div><div><small>可见等待代理</small><b data-mmc-wait>{x.wait} ms</b></div><div><small>Encoder重算</small><b data-mmc-encoder>{x.encoder}</b></div><div><small>远程读次数</small><b data-mmc-remote>{x.remote}</b></div></div>
+<div class="mmc-comparison"><p>教学重算基准 80ms；颜色与长度仅示意关键路径，不是测量。</p><div><span>当前候选</span><i data-mmc-bar style={'--ratio:'+x.wait/200*100+'%'}></i></div><div><span>直接重算</span><i style="--ratio:40%"></i></div></div><p data-mmc-reason>{x.reason}</p><small>假设请求已携带真实可用状态；超时采用保守串行回退；不是 NPU/GPU、RDMA 或 SGLang 实际运行。</small>
+</section>
+<style is:inline>
+.mmc{border:1px solid #a5c3c9;border-radius:12px;background:#eef5f5;color:#183b43;padding:clamp(12px,2vw,24px);margin:1rem 0}.mmc header p:first-child{font:700 12px monospace;color:#237c81}.mmc h3{font-size:clamp(20px,3vw,28px);margin:.3rem 0}.mmc-controls:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;align-items:end}.mmc-controls label{display:grid;gap:4px;font-size:12px}.mmc-controls select{min-height:40px;border:1px solid #97b7bf;background:white;border-radius:6px;padding:5px;color:#183b43}.mmc-diagram{background:#fff;border:1px solid #beced1;border-radius:9px;margin:12px 0;padding:10px;display:grid;gap:4px;text-align:center}.mmc-node{display:grid;gap:3px;min-height:46px;min-width:0;background:#e6edf0;border:1px solid #adc4c9;border-radius:7px;padding:8px;transition:background .2s,border-color .2s}.mmc-node small{font-size:11px;overflow-wrap:anywhere}.mmc-active{background:#c4f0e4;border:2px solid #228e79;color:#16574e}.mmc-arrow{color:#467081;font:12px monospace}.mmc-tiers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.mmc-results{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.mmc-results>div{background:white;border-radius:6px;padding:9px}.mmc-results b{display:block;font:700 clamp(14px,2vw,22px) monospace;overflow-wrap:anywhere;color:#237c81}.mmc-comparison{padding:8px 0}.mmc-comparison p{font-size:12px}.mmc-comparison>div{display:grid;grid-template-columns:90px 1fr;gap:6px;align-items:center;font-size:12px;margin:6px 0}.mmc-comparison i{height:20px;border-radius:4px;background:linear-gradient(90deg,#2b9a94 var(--ratio),#d3dfe0 var(--ratio));transition:background .25s}.mmc [data-mmc-reason]{font-weight:650}.mmc>small{font-size:12px}@media(max-width:660px){.mmc-tiers,.mmc-results{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<script>
+import{embeddingCase}from'../lib/mm-cache.mjs';for(const root of document.querySelectorAll<HTMLElement>('[data-mmc]')){
+ const g=(k:string)=>root.querySelector<HTMLElement>('[data-mmc-'+k+']')!,v=(k:string)=>(g(k)as HTMLSelectElement).value;
+ function render(){const x=embeddingCase({kv:v('kv')==='1',match:v('match')==='1',mode:v('mode'),layer:v('layer'),readMs:+v('read'),overlapMs:+v('overlap'),timeout:(g('timeout')as HTMLInputElement).checked});g('host').textContent=x.host;g('path').textContent=x.path;g('wait').textContent=x.wait+' ms';g('encoder').textContent=String(x.encoder);g('remote').textContent=String(x.remote);g('reason').textContent=x.reason;g('bar').style.setProperty('--ratio',Math.min(100,x.wait/200*100)+'%');const active=x.path==='KV覆盖'?'kv':x.path==='L1命中'?'L1':x.path==='L2命中'?'L2':x.path==='L3命中'?'L3':'encoder';for(const n of root.querySelectorAll<HTMLElement>('[data-mmc-node]'))n.classList.toggle('mmc-active',n.dataset.mmcNode===active)}
+ g('controls').hidden=false;root.addEventListener('change',render);render()
+}
+</script>

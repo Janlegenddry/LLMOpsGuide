@@ -6,6 +6,7 @@ import {parse} from 'parse5';
 import {figureDimensions} from '../src/lib/figure-dimensions.mjs';
 import { verifyInfraSites } from './verify-infra-sites.mjs';
 import {verifyInteractiveLabRegistry} from '../src/lib/home-updates.mjs';
+import {verifySiteToolRegistry} from '../src/lib/site-tool-registry.mjs';
 import {isSafeSourceIndexText,isSafeSourceIndexHref} from '../src/lib/chapter-symbol-index.ts';
 const root = fileURLToPath(new URL('../',import.meta.url)), dist = join(root,'dist');
 const read = path => readFileSync(join(dist,path),'utf8');
@@ -168,4 +169,5 @@ function inspect(folder) {
 inspect(dist);
 const infraSites=verifyInfraSites();
 const interactiveLabs=verifyInteractiveLabRegistry(root);
+const siteTools=verifySiteToolRegistry(root);assert.ok(siteTools>=2);
 console.log(JSON.stringify({catalog:catalog.length,whitepapers:knowledge.length,pages,localLinks:links,infraSites,interactiveLabs,chapters:chapterIndex.records.length,symbolTerms,reservedFigures,search:'separate lazy catalog, chapter and source-symbol indexes',legacyAnchors:'preserved'}));

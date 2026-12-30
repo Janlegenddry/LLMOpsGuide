@@ -1,8 +1,13 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import DeploymentEvidence from '../../components/DeploymentEvidence.astro';
+import SotaRevisionTimeline from '../../components/SotaRevisionTimeline.astro';
+import AwqRevisionEvidence from '../../components/AwqRevisionEvidence.astro';
 import { withBase } from '../../paths';
 import { sotaKindNames, sotaRecords } from '../../sota';
+import { radar } from '../../radar';
+import { buildSotaReportLinks } from '../../lib/sota-report-links.mjs';
+const reportLinks=buildSotaReportLinks(sotaRecords,radar);
 import '../../styles/jobs.css';
 import {groupSotaRecords,sotaGroupKey,sotaKinds} from '../../lib/sota-filter';
 const groups=groupSotaRecords(sotaRecords);
@@ -15,7 +20,7 @@ const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
       <p class="library-eyebrow">GUANZHI LIBRARY / MODEL RELEASES</p>
       <h1>SOTA 模型实时监测</h1>
       <p>跟进值得关注的前沿模型。正式发布、API 可用与权重开放分别记录；这里不是统一排行榜。</p>
-      <div class="jobs-overview"><span><strong>{sotaRecords.length}</strong> 条发布记录</span>{latest && <span>最近收录事件的核验日期 <time datetime={latest}>{latest}</time></span>}</div>
+      <div class="jobs-overview"><span><strong>{sotaRecords.length}</strong> 条发布记录</span><span><strong>{reportLinks.byEvent.size}</strong> 条事件已关联深度解读</span>{latest && <span>最近收录事件的核验日期 <time datetime={latest}>{latest}</time></span>}</div>
       <div class="library-heading-links"><a href="#model-releases">查看最新发布 ↓</a><a href="#deployment-evidence">硬件适配证据 ↓</a><a href="#sota-evidence-method">开放权重核验方法 ↓</a><a href={withBase('/api/sota.json')}>公开数据 JSON ↗</a></div>
     </header>
     <section class="sota-filter-shell" aria-label="筛查模型开放状态" data-sota-filter hidden>
@@ -34,12 +39,14 @@ const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
         </div>
         {group.length>1&&<nav class="sota-event-group" aria-label={'同一模型已收录事件：'+record.model}><small>同模型 · 已收录事件（{group.length}）</small><ul>{group.map(event=><li>{event.id===record.id?<span aria-current="true"><time datetime={event.eventDate}>{event.eventDate}</time> · {sotaKindNames[event.kind]} · {event.publisher}</span>:<a href={'#'+event.id}><time datetime={event.eventDate}>{event.eventDate}</time> · {sotaKindNames[event.kind]} · {event.publisher} ↗</a>}</li>)}</ul></nav>}
         <p class="job-card__summary">{record.summary}</p>
+        {reportLinks.byEvent.has(record.id)&&<nav class="sota-reading" data-sota-reading aria-label="关联深度解读"><strong>继续深入：机制与部署验收</strong><ul>{reportLinks.byEvent.get(record.id)!.map(link=><li><a href={withBase("/radar/"+link.report.id+"/")}><b>{link.report.title}</b><span>{link.note} ↗</span></a></li>)}</ul><small>关联阅读不意味着原厂 API 或生产硬件已验证。</small></nav>}
         <div class="handbook-field-question"><span>核验任务</span><strong>{record.kind === "open-weights" ? "权重可下载吗？许可证和部署制品是否明确？" : record.kind === "api" ? "API 真正可用吗？是否已开放独立权重？" : "此次发布开放到什么范围？"}</strong></div>
         <dl class="job-card__facts">
           <div><dt>事件日期</dt><dd><time datetime={record.eventDate}>{record.eventDate}</time></dd></div>
-          <div><dt>可用状态</dt><dd>{record.access}</dd></div>
-          <div><dt>推理部署</dt><dd>{record.deployment}</dd></div>
+          <div><dt>可用状态</dt><dd><SotaRevisionTimeline text={record.access} kind="access" /></dd></div>
+          <div><dt>推理部署</dt><dd><SotaRevisionTimeline text={record.deployment} kind="deployment" /></dd></div>
         </dl>
+        {record.id==="minicpm-o-5-5-open-weights"&&<AwqRevisionEvidence />}
         <details class="job-assessment" open><summary>核验来源<span aria-hidden="true">＋</span></summary><div class="job-assessment__body"><ul>{record.sources.map(source => <li><a href={source.url}>{source.label} ↗</a></li>)}</ul></div></details>
         <footer><div><span>核验 <time datetime={record.verifiedAt}>{record.verifiedAt}</time></span></div></footer>
       </article>})}
@@ -68,6 +75,7 @@ const latest = sotaRecords.map(record => record.verifiedAt).sort().at(-1);
 .sota-filter-shell button,.sota-empty button{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:2.75rem;padding:.4rem .65rem;border:1px solid var(--hub-line);background:var(--color-surface);border-radius:6px;color:var(--hub-text);font:inherit;font-size:.77rem;cursor:pointer;white-space:nowrap}
 .sota-filter-shell button[hidden]{display:none}.sota-filter-shell button:hover,.sota-empty button:hover{border-color:var(--hub-brand)}.sota-filter-shell button:focus-visible,.sota-filter-shell input:focus-visible,.sota-empty button:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}.sota-kinds{display:flex;flex-wrap:wrap;gap:.35rem;margin:.6rem 0}.sota-kinds button[aria-pressed=true]{background:var(--hub-brand);color:var(--color-accent-ink);border-color:var(--hub-brand);font-weight:650}.sota-kinds b{font:600 .75rem var(--font-mono)}
 .sota-filter-note,.sota-count{font-size:.75rem;color:var(--hub-quiet);line-height:1.6;margin:.35rem 0}.sota-count{font-weight:650;color:var(--hub-brand)}.sota-empty{grid-column:1/-1;padding:1rem;border:1px dashed var(--hub-line);border-radius:8px;background:var(--hub-light);color:var(--hub-quiet);font-size:.82rem;line-height:1.65}.sota-empty p{margin:.1rem 0 .65rem}
+.sota-reading{padding:.65rem;margin:.6rem 0;border-left:3px solid var(--hub-brand);background:var(--hub-light);border-radius:6px;min-width:0}.sota-reading>strong{font-size:.82rem;color:var(--hub-brand)}.sota-reading ul{list-style:none;padding:0;display:grid;gap:.35rem;margin:.4rem 0}.sota-reading a{display:block;background:var(--color-surface);border:1px solid var(--hub-line);border-radius:5px;padding:.55rem .6rem;min-height:2.75rem;text-decoration:none;overflow-wrap:anywhere}.sota-reading a:hover,.sota-reading a:focus-visible{border-color:var(--hub-brand);outline-offset:2px}.sota-reading a b{display:block;font-size:.82rem;line-height:1.55}.sota-reading a span,.sota-reading small{display:block;color:var(--hub-quiet);font-size:.72rem;line-height:1.55}
 .sota-model-state{background:var(--hub-light);border-left:3px solid var(--hub-line);padding:.5rem .65rem;margin:.55rem 0;color:var(--hub-quiet);font-size:.74rem;line-height:1.5}.sota-model-state[data-sota-weight-status=recorded]{border-left-color:var(--hub-brand)}.sota-model-state strong{color:var(--hub-text)}
 .sota-event-group{margin:.6rem 0 .5rem;padding:.45rem .6rem;border:1px solid var(--hub-line);border-radius:6px;background:var(--hub-light)}.sota-event-group>small{display:block;color:var(--hub-quiet);font-size:.68rem}.sota-event-group ul{list-style:none;padding:0;margin:.35rem 0 0;display:grid;gap:.2rem}.sota-event-group li{font-size:.72rem;line-height:1.5;overflow-wrap:anywhere}.sota-event-group li span,.sota-event-group li a{display:block;padding:.35rem .4rem;border-radius:4px}.sota-event-group li span[aria-current=true]{background:var(--color-surface);color:var(--hub-text);font-weight:650;border-left:2px solid var(--hub-brand)}.sota-event-group li a{color:var(--hub-brand);text-decoration:none;min-height:2.25rem}.sota-event-group li a:hover{text-decoration:underline}.sota-event-group li a:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}.sota-event-group time{font-family:var(--font-mono)}.sota-handbook-record{scroll-margin-block-start:5rem}.sota-handbook-record:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
 .sota-evidence-method{scroll-margin-top:6rem}.sota-evidence-chain{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6rem;margin:.8rem 0}.sota-evidence-chain li{display:grid;align-content:start;gap:.45rem;border:1px solid var(--hub-line);border-radius:8px;padding:.75rem;background:var(--hub-light);min-width:0;overflow-wrap:anywhere}.sota-evidence-chain b{color:var(--hub-brand);font-size:.82rem}.sota-evidence-chain span{font-size:.75rem;line-height:1.6}.sota-evidence-chain a,.sota-method-example a{text-decoration:underline;text-underline-offset:.2em}.sota-method-example{font-size:.78rem;line-height:1.65}

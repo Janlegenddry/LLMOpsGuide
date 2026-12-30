@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {scenes} from './harnessworld-scenes.mjs';
+import {siteToolRegistryPath,parseSiteTools,validateSiteTools,siteToolDigest} from './site-tool-registry.mjs';
 export const updateCategories = [
  ['sota','SOTA 模型','/sota/'],['radar','AI Infra 解读','/radar/'],
  ['aihot','AIHOT 热点','/aihot/'],['creators','AI 博主精选','/creators/'],
@@ -22,6 +23,7 @@ const specs={
  'events.json':['events',r=>r.title,r=>'/events/#'+r.id,r=>r.startDate],
  'infra-sites.json':['sites',r=>r.title,r=>'/infra-sites/#'+r.id,()=>null],
  'knowledge.json':['books',r=>r.title,r=>r.readUrl||'/knowledge/',r=>r.publishedAt],
+ 'site-tools.json':['animations',r=>r.title,r=>r.href,()=>null],
  'animation-references.json':['animations',r=>r.title,r=>sceneById.get(r.id)?'/labs/harnessworld/'+sceneById.get(r.id).slug+'/':'/labs/#external-animations',r=>r.publishedAt],
 };
 const sceneById=new Map(scenes.map(s=>[s.id,s])), sceneBySlug=new Map(scenes.map(s=>[s.slug,s]));
@@ -51,10 +53,10 @@ function specFor(path){
 }
 function extract(path,raw){
  const spec=specFor(path);if(!spec||!raw)return [];
- const d=JSON.parse(raw), records=path.startsWith('src/content/whitepapers/')?[d]:Array.isArray(d)?d:d.records||[];
+ const d=JSON.parse(raw), records=path===siteToolRegistryPath?parseSiteTools(raw):path.startsWith('src/content/whitepapers/')?[d]:Array.isArray(d)?d:d.records||[];
  const [category,title,href,sourceDate]=spec;
  return records.filter(r=>r.id&&r.publicationApproved!==false&&r.containsPrivateData!==true&&r.visibility!=='private').map(r=>({
-  key:rowKey(category,r.id),id:r.id,category,title:title(r),href:href(r),sourceDate:sourceDate(r)||null,digest:significantDigest(r,category)
+  key:rowKey(category,r.id),id:r.id,category,title:title(r),href:href(r),sourceDate:sourceDate(r)||null,digest:path===siteToolRegistryPath?siteToolDigest(r):significantDigest(r,category)
  }));
 }
 export function recordChanges(before,after){
@@ -145,6 +147,7 @@ function changedObjects(cwd,parent,sha,trackedPaths){
 }
 function prepare(cwd,now){
  const startDay=beijingDay(new Date(now.getTime()-6*86400000));
+ validateSiteTools(parseSiteTools(read(siteToolRegistryPath,cwd)),p=>read(p,cwd));
  const labs=registeredLabs(read(labRegistryPath,cwd));
  const labPaths=new Set([labRegistryPath,...labs.flatMap(r=>[labPage(r.id),labModel(r.id),labController(r.id)])]);
  const trackedPaths=[...paths,...labs.flatMap(r=>[labPage(r.id),labModel(r.id),labController(r.id)])];
@@ -175,15 +178,24 @@ export function getHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
 // never a cross-process/persistent cache and is invalidated by day/history/
 // pending byte identity. The fresh getHomeUpdates API remains uncached.
 let buildMemo=null;
-export function getBuildHomeUpdates({cwd=process.cwd(),now=new Date()}={}){
+export function getBuildHomeUpdates({cwd=process.cwd(),now}={}){
+ // The build wrapper freezes a unique timestamp in the environment before
+ // Astro starts. Explicit clocks (tests/dev) retain their pre-existing
+ // day/content memo semantics; fresh getHomeUpdates never reads this value.
+ const fixed=now===undefined?process.env.LLMOPS_BUILD_SNAPSHOT_AT:null;
+ if(fixed!==undefined&&fixed!==null){
+  now=new Date(fixed);
+  if(!Number.isFinite(now.getTime())||now.toISOString()!==fixed)throw Error('Invalid public-feed build timestamp');
+ }else now=now??new Date();
  const prepared=prepare(cwd,now),key=snapshotKey(cwd,now,prepared);
- if(buildMemo?.key===key)return structuredClone(buildMemo.feed);
+ if(fixed&&buildMemo?.fixed===fixed&&buildMemo.key!==key)throw Error('Public feed changed between static page renders; retry with a stable snapshot');
+ if(buildMemo?.key===key&&buildMemo.fixed===(fixed??null))return structuredClone(buildMemo.feed);
  const feed=computeHomeUpdates(cwd,now,prepared);
  // A concurrent import changing inputs must not silently cache a mixed
  // snapshot. Fail closed so the next build can use the new inputs.
  const after=prepare(cwd,now);
  if(snapshotKey(cwd,now,after)!==key)throw Error('Public feed source changed during build; retry with a stable snapshot');
- buildMemo={key,feed};
+ buildMemo={key,feed,fixed:fixed??null};
  return structuredClone(feed);
 }
 function computeHomeUpdates(cwd,now,prepared){

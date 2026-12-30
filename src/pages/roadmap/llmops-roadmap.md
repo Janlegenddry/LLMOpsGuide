@@ -24,6 +24,8 @@ status: 持续更新
 
 针对推理 Infra，有三个需要掌握的边界：**请求与资源、逻辑状态与物理布局、局部成功与端到端成功**。后面八项任务围绕这些边界展开。
 
+先完成 [推理 Infra 十个现场反例自测](/LLMOpsGuide/roadmap/skill-check/)，记录首次判断与纠正结果，再选择需要补习的方向。
+
 ## 推荐学习顺序
 
 每项任务至少读一个源码章节或技术报告，操作一个实验，最后独立写出答案。预计时间是建议投入，不是掌握认证；有不熟悉的代码时，优先读懂调用链，暂时不要求独立写 CUDA kernel。
@@ -58,6 +60,7 @@ status: 持续更新
 - 阅读：[GPU 十二机制](/LLMOpsGuide/labs/harnessworld/gpu-mechanisms/)、[CUDA 调度](/LLMOpsGuide/labs/harnessworld/cuda-scheduling/)、[Mini-SGLang：内存预算与页尾碎片](/LLMOpsGuide/knowledge/mini-sglang/ch14/)。
 - 动手：[硬件互联实验](/LLMOpsGuide/infrastructure/hardware-3d/) 和[卡型、显存和模型部署预算](/LLMOpsGuide/labs/harnessworld/gpu-capacity/)；分别估算权重、KV 与动态峰值。
 - 巩固：教学模型 32 层、8 个 KV heads、head dim=128、BF16 KV。每 token 全层原始逻辑 KV = 2 × 32 × 8 × 128 × 2 B = 131,072 B（128 KiB）。8,192 tokens = 1 GiB。解释为何 TP 切分、padding、量化、MLA、滑窗和不同布局会影响每张卡的实际存储。
+- 扩展练习：[HBM、H20/910B 与 Roofline](/LLMOpsGuide/radar/hbm-accelerator-system-roofline-h20-ascend/) → [异构硬件选型工作表](/LLMOpsGuide/infrastructure/hardware-selection/)，在同样业务分母、完整 SLO 与最差 Rank 余量下算每百万合格输出的资源成本。
 - 通过条件：区分权重、KV、activation/workspace、CUDA Graph、通信 buffer 与预留，不把模型能装下等同最大上下文可用。[910B 长上下文准入案例](/LLMOpsGuide/radar/qwen4-ascend-long-context-admission/)检验这个边界。
 
 #### 任务 4：从单机到跨机（建议 4–6 小时）

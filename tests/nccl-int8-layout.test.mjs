@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{fixture,gate,layout}from'../src/lib/nccl-int8-layout.mjs';
+test('actual gate 60 combos and exact threshold',()=>{assert.equal(fixture.gates.length,60);for(const x of fixture.gates)assert.equal(x.eligible,x.mode==='INT8'&&['BF16','FP16'].includes(x.dtype)&&!x.capture&&x.numel*2>=4194304)});
+test('actual packed_layout40 and padding ratio',()=>{assert.equal(fixture.layouts.length,40);for(const x of fixture.layouts){assert.equal(x.chunkBytes,x.blocks*36);assert.equal(x.blocks%64,0);assert(x.padded>=x.numel)}assert.equal(layout(2,2621440).ratio,.5625);assert(layout(3,2621440).ratio>.5625);assert(layout(2,1).ratio>1)});

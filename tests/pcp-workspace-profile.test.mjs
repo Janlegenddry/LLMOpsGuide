@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{fixture,lookup}from'../src/lib/pcp-workspace-profile.mjs';
+test('actual AST rank maxima under profile bound for all five author batches',()=>{assert.equal(fixture.examples.length,5);for(let i=0;i<5;i++){const o=lookup(i,'old'),n=lookup(i,'new');assert.equal(o.covered,false);assert.equal(n.covered,true);assert.equal(lookup(i,"latest").covered,true);assert.equal(n.actual,Math.max(...n.ranks))}});
+test('random partition fixture reports scope accurately',()=>{assert.equal(fixture.randomCases,2400);assert.equal(fixture.oldUniformUnderestimates,146);assert.equal(fixture.candidateViolations,0);assert.equal(fixture.maxOverbound,1007);assert.equal(lookup(2,"latest").bound,7324)});

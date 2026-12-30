@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {simulateDitCache as sim} from '../src/lib/dit-cache-mechanism.mjs';
+test('joint condition first layer not an exact cross-request hit',()=>{assert.equal(sim({mode:'joint'}).hit,0)});
+test('isolated only complete block and identity',()=>{assert.equal(sim({mode:'isolated'}).hit,4);assert.equal(sim({mode:'isolated',identity:false}).hit,0)});
+test('isolated first-step prefix query sliced, whole attention retained',()=>{let a=sim({mode:'isolated'});assert.equal(a.prefixQuery,4);assert.equal(a.kvTokens,20);assert.equal(a.dynamicRewritten,12)});
+test('next DiT step continues rewriting target',()=>{let a=sim({mode:'isolated',step:2});assert.equal(a.prefixQuery,8);assert.equal(a.dynamicRewritten,12)});
+test('residual approximate, no KV hit',()=>{let a=sim({mode:'residual',step:2});assert.equal(a.hit,0);assert.equal(a.exact,false);assert.equal(a.residualCandidate,true)});
+test('AR append vs DiT rewrite',()=>{let a=sim({mode:'ar',step:2});assert.equal(a.kvTokens,10);assert.equal(a.targetQuery,1);assert.equal(a.dynamicRewritten,0);assert.equal(sim({mode:'ar',step:1}).prefixQuery,4)});
+test('never hit more than prefix',()=>{assert.equal(sim({mode:'isolated',matched:100}).hit,8)});
+test('invalid input fails',()=>{assert.throws(()=>sim({block:0}));assert.throws(()=>sim({mode:'bad'}))});

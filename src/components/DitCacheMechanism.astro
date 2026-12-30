@@ -1,0 +1,30 @@
+---
+import{simulateDitCache as sim}from'../lib/dit-cache-mechanism.mjs';
+const initial=sim({mode:'isolated'});
+---
+<section class="dit-lab" data-dit-cache><header><p>DIFFUSION / CACHE STATE</p><h3>一轮去噪之后，哪些 KV 还有效？</h3><p>教学模型：8 个条件 token、12 个目标 token、4-token block。切换 attention 布局、step 与请求身份。格子代表逻辑状态，不是实际显存槽或吞吐。</p></header>
+<div class="dit-controls" data-dit-controls hidden>
+<label>机制<select data-dit-mode><option value="isolated">DiT 稳定前缀</option><option value="joint">DiT 双向联合</option><option value="ar">AR 因果追加</option><option value="residual">TeaCache 近似残差</option></select></label>
+<label>去噪 / 生成 step<select data-dit-step><option>1</option><option>2</option><option>3</option></select></label>
+<label>匹配前缀<select data-dit-matched><option>0</option><option>3</option><option selected>6</option><option>8</option></select></label>
+<label>缓存身份<select data-dit-identity><option value="yes">相同</option><option value="no">参考图 / LoRA 改变</option></select></label>
+<button type="button" data-dit-next>下一步 ▶</button></div>
+<div class="dit-flow"><article><span>稳定候选 · 条件 K/V</span><div class="dit-tokens" data-dit-prefix>{Array.from({length:8},(_,i)=><b data-state={i<initial.hit?'hit':'compute'}>P{i+1}</b>)}</div><p data-dit-prefix-note>一个完整块命中，未命中的 suffix 重新投影。</p></article><div class="dit-arrow">↓ Attention · 完整有效 K/V ↓</div><article><span>动态生成目标</span><div class="dit-tokens" data-dit-target>{Array.from({length:12},(_,i)=><b data-state="dynamic">X{i+1}</b>)}</div><p data-dit-target-note>每一步目标 latent 改变，目标 KV 重写。</p></article></div>
+<div class="dit-metrics"><article><small>完整命中 token</small><b data-dit-hit>4</b></article><article><small>本步 query token</small><b data-dit-query>16</b></article><article><small>Attention KV token</small><b data-dit-kv>20</b></article><article><small>动态重写 token</small><b data-dit-rewrite>12</b></article></div><p data-dit-status aria-live="polite">精确前缀复用需要模型隔离与身份一致；首步裁剪命中 query。</p></section>
+<style is:inline>
+.dit-lab{margin:1rem 0;padding:clamp(12px,2vw,24px);color:#183b4c;background:#edf4f8;border:1px solid #b5c9d5;border-radius:12px}.dit-lab header p:first-child{font:700 12px monospace;color:#30769a}.dit-lab h3{font-size:clamp(21px,3vw,28px);margin:.3rem 0}.dit-controls:not([hidden]){display:flex;flex-wrap:wrap;gap:9px;margin:12px 0;align-items:end}.dit-controls label{display:grid;gap:3px;font-size:12px}.dit-controls select,.dit-controls button{min-height:42px;border:1px solid #9ab8c9;border-radius:6px;background:#fff;color:#183b4c;padding:6px;max-width:100%}.dit-flow article{background:#fff;border:1px solid #b8ccd6;padding:12px;border-radius:9px}.dit-flow span{font-weight:750}.dit-flow p{font-size:13px;margin:7px 0 0}.dit-tokens{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.dit-tokens b{font:700 13px monospace;border-radius:6px;min-width:32px;text-align:center;padding:10px 5px;background:#e8effb;border:1px solid #9fb4d6;color:#365a91;transition:background .25s,transform .25s}.dit-tokens b[data-state=hit]{background:#c5ead9;border-color:#5b9e84;color:#17654b}.dit-tokens b[data-state=dynamic]{background:#ffe6c9;border-color:#d2a16b;color:#9a5123;animation:dit-rewrite 1.4s ease-in-out infinite alternate}.dit-tokens b[data-state=residual]{background:#efe1f8;border-color:#b894cc;color:#754691}.dit-arrow{text-align:center;padding:8px;color:#4f7f97;font-size:13px;font-weight:700}.dit-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:12px 0}.dit-metrics article{background:white;border:1px solid #b8ccd6;border-radius:7px;padding:9px;min-width:0}.dit-metrics small{display:block;font-size:12px;color:#547184}.dit-metrics b{font:700 24px monospace;color:#256d60}.dit-lab [data-dit-status]{background:#e0edf5;border-radius:6px;padding:9px;margin:0}@keyframes dit-rewrite{from{transform:translateY(0)}to{transform:translateY(-2px)}}@media(max-width:650px){.dit-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(prefers-reduced-motion:reduce){.dit-tokens b{animation:none;transition:none}}
+</style>
+<script>
+import{simulateDitCache as sim}from'../lib/dit-cache-mechanism.mjs';
+for(const root of document.querySelectorAll<HTMLElement>('[data-dit-cache]')){
+ const g=(k:string)=>root.querySelector<HTMLElement>('[data-dit-'+k+']')!,s=(k:string)=>(g(k) as HTMLSelectElement).value;
+ function render(){let x=sim({mode:s('mode'),step:+s('step'),matched:+s('matched'),identity:s('identity')==='yes'});
+ const tokens=(n:number,key:string,state:(i:number)=>string)=>Array.from({length:n},(_,i)=>{const e=document.createElement('b');e.textContent=key+(i+1);e.dataset.state=state(i);return e});
+ g('prefix').replaceChildren(...tokens(8,'P',i=>i<x.hit?'hit':'compute'));g('target').replaceChildren(...tokens(x.mode==='ar'?x.step:12,'X',i=>x.mode==='ar'?'compute':x.residualCandidate?'residual':'dynamic'));
+ g('prefix-note').textContent=x.mode==='joint'?'首层条件投影可相同，但更深层可能受动态 latent 影响。':x.mode==='residual'?'残差近似复用不是精确前缀 KV hit。':x.hit+' 个完整块 token 命中；身份变化使其失效。';
+ g('target-note').textContent=x.mode==='ar'?'每步追加一个 token，旧的因果 KV 不重写。':x.residualCandidate?'潜在残差复用候选；实际是否跳过及误差由算法决定。':'每一步目标 latent 改变，目标 KV 重写。';
+ g('hit').textContent=String(x.hit);g('query').textContent=String(x.prefixQuery+x.targetQuery);g('kv').textContent=String(x.kvTokens);g('rewrite').textContent=String(x.dynamicRewritten);g('status').textContent=x.exact?'精确路径教学：只认可稳定布局、完整 block 和相同身份。':'近似路径：不将残差候选计为 KV hit，不推断质量或节省比例。';
+ }
+ g('controls').hidden=false;root.addEventListener('change',render);g('next').addEventListener('click',()=>{(g('step') as HTMLSelectElement).value=String(+s('step')%3+1);render()});render();
+}
+</script>

@@ -1,3 +1,4 @@
+import siteTools from './content/site-tools.json';
 export type NoteEntry = {
   title: string;
   description: string;
@@ -66,6 +67,12 @@ export const learningPath = [
 ] as const;
 
 export const entries: NoteEntry[] = [
+  ...siteTools.records.map(r=>({title:r.title,description:r.summary,href:r.href,section:r.section,status:"已发布" as const,updated:r.updatedAt,topics:r.topics,keywords:r.keywords})),
+  { title: "推理交付验收证据工作表：独立评审、失败与缺证", description: "冻结版本、负载、指标与回退条件，分开制品身份、真实证据及独立放行决定。", href: "/labs/release-evidence/", section: "推理服务", status: "已发布", updated:"2026-12-30", topics:["推理服务","稳定性","推理 RSI"], keywords:["交付验收","release gate","独立评审","回退","证据工作表"] },
+  { title: "Goodput 与完整请求账：SLO 与错误分母实验", description: "同一进入请求集合，区分成功者时延、完整成功与符合 SLO 的工作量，拒绝过滤慢请求造成虚假改善。", href:"/labs/goodput/", section:"推理服务", status:"已发布", updated:"2026-12-30", topics:["推理服务","服务调度","稳定性"], keywords:["goodput","SLO","完整请求","分母","合格输出","吞吐"] },
+  { title:"实测与证据对照：技术结果证据总览", description:"按实测条件与对照口径，检查正向、负向和不可计算比率的结果；查回原始报告。", href:"/radar/evidence/", section:"推理服务", status:"持续更新", updated:"2026-12-30", topics:["推理服务","推理 RSI","稳定性"], keywords:["证据总览","作者实测","负例","配对对照","benchmark","证据地图"] },
+  { title:"上游候选跟踪：技术议题与 PR 状态", description:"公开源码仓库的问题、候选PR、合并状态与后续待复验事项；不把 main 或 PR 当正式发布。", href:"/radar/upstream/", section:"推理服务", status:"持续更新", updated:"2026-12-30", topics:["推理服务","SGLang","vLLM","故障分析"], keywords:["上游候选","PR 跟踪","issue","upstream","正式 release","待复验"] },
+
   { title: "Chunked Prefill 停驻 KV：Decode 预算与 retract 边界实验", description: "同一固定池对照整请求projection、首chunk持有停驻、续段剩余预算、running_batch与早到Decode槽位不足。", href: "/labs/parked-prefill/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","KV Cache","稳定性","故障分析"], keywords: ["Chunked Prefill","parked","KV","Decode","retract","projection","OOM","admission"] },
   { title: "Mamba state 对齐：KV 行存在与递归状态错位实验", description: "同一7-token合成序列，对照完整重算、对齐checkpoint和错用live state；分开KV行、卷积历史、递归状态与安全门。", href: "/labs/mamba-state/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","KV Cache","基础体系"], keywords: ["Mamba","SSM","state","checkpoint","recurrent","Radix Cache","session-local","conv history"] },
   { title: "一个 token KV Cache 字节数：跨架构容量实验", description: "GQA/MHA 与 MLA、Full/SWA、Page 取整、TP 分片和副本、独立状态与每 rank 并发预算的精确字节账。", href: "/labs/kv-capacity/", section: "推理服务", status: "已发布", updated: "2026-12-30", topics: ["推理服务","KV Cache","基础体系"], keywords: ["KV Cache","bytes/token","MLA","GQA","MHA","SWA","Mamba","TP","GiB","NVFP4","容量"] },

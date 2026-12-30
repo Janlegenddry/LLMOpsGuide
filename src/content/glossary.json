@@ -308,6 +308,47 @@
     ]
   },
   {
+    "id": "kv-cache-ownership",
+    "term": "KV Cache 所有权",
+    "aliases": [
+      "KV Cache 独占",
+      "KV Cache 共享",
+      "KV独占",
+      "KV共享",
+      "KVCache是否独占",
+      "每个请求都只能独占 KVCache 吗",
+      "每个请求都只能独占 KVCache 吗？",
+      "block table",
+      "共享前缀物理页",
+      "copy-on-write"
+    ],
+    "category": "缓存与状态",
+    "definition": "同实例开启兼容的前缀复用时，每个请求有独立逻辑映射表，但已计算的相同前缀可以指向共享物理页或Radix节点；各请求后续可写tail通常保持私有。",
+    "caution": "vLLM V1以block ref_cnt保护共享页，SGLang以路径lock_ref保护共享前缀。命中需要一致token序列、模型/adapter、位置、信任namespace等。普通vLLM单KV group按block边界；支持细粒度hybrid partial hit时写尾块需CoW，不是任意未满块都可以共享。不能把共享物理页等同跨实例自动共享或decode只读一次。",
+    "links": [
+      {
+        "title": "vLLM 与 SGLang 请求映射 / 物理共享 / CoW 对照",
+        "href": "/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "实际源码 AST 引用归属回放",
+        "href": "/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/#report-experiments",
+        "kind": "internal"
+      },
+      {
+        "title": "vLLM v0.36.0 BlockPool",
+        "href": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py",
+        "kind": "external"
+      },
+      {
+        "title": "SGLang v1.0.1 RadixCache",
+        "href": "https://github.com/sgl-project/sglang/blob/168f85b3a1d85935da845cef2dd7fdd777329db1/python/sglang/srt/mem_cache/radix_cache.py",
+        "kind": "external"
+      }
+    ]
+  },
+  {
     "id": "pd-disaggregation",
     "term": "P/D 分离",
     "aliases": [
@@ -632,6 +673,139 @@
       {
         "title": "NVIDIA Dory2.0 官方技术博客",
         "href": "https://research.nvidia.com/labs/nemotron/dory2.0/",
+        "kind": "external"
+      },
+      {
+        "title": "Nanbeige：22物理层×2轮为何需要44层KV",
+        "href": "/radar/nanbeige43-loop-kv-slot-physical-logical-capacity-contract/#report-mechanism",
+        "kind": "internal"
+      }
+    ]
+  },
+  {
+    "id": "diffusion-transformer",
+    "term": "DiT / Diffusion Transformer",
+    "aliases": [
+      "DiT",
+      "Diffusion Transformer",
+      "扩散Transformer",
+      "扩散变换器",
+      "DiT KV Cache",
+      "DiT 模型没有 KV Cache？"
+    ],
+    "category": "推理执行",
+    "definition": "使用Transformer计算去噪或流匹配模型输出的一类架构。双向DiT通常对当前噪声latent序列反复计算，每个step会改变当前块的Q/K/V；不是普通自回归模型的逐token追加。",
+    "caution": "不能说所有DiT都没有KV Cache。稳定且不依赖当前噪声的条件、因果流式已生成的clean历史可以精确复用；TeaCache等残差近似复用则是另一类机制。KV存储、条件复用、去噪残差近似、CUDA Graph是不同概念。",
+    "links": [
+      {
+        "title": "普通双向DiT、HunyuanImage 3与TeaCache三类机制",
+        "href": "/radar/dit-kv-cache-stable-prefix-vs-denoise-residual/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "GWM-Elysium流式DiT分段KV和Clean Commit",
+        "href": "/radar/gwm-elysium-streaming-dit-segmented-kv-playback-contract/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "GWM-Elysium论文第3.2.3节（因果流式DiT实例）",
+        "href": "https://arxiv.org/html/2612.45408v1",
+        "kind": "external"
+      }
+    ]
+  },
+  {
+    "id": "clean-history-kv",
+    "term": "Clean History KV / 干净历史",
+    "aliases": [
+      "Clean history",
+      "Clean History KV",
+      "Clean commit",
+      "历史块KV",
+      "分段 KV Cache",
+      "Segmented KV Cache",
+      "块因果KV"
+    ],
+    "category": "缓存与状态",
+    "definition": "因果流式DiT完成一个视频/音频块去噪后，再以最终干净状态计算并提交此块的注意力K/V，供后续块读取。GWM-Elysium是W=8窗口、最多7个clean历史块、1个当前noisy块的实例。",
+    "caution": "当前noisy槽仍每步改写，不能提前缓存成clean历史。本文实例额外进行一次clean forward、历史有界且保留条件；输出gather与clean commit、客户端播放不是同一终态。不是通用LLM prefix cache或所有DiT的共同保证。",
+    "links": [
+      {
+        "title": "交互复验：4-step noisy 与 t=1 clean commit",
+        "href": "/radar/gwm-elysium-streaming-dit-segmented-kv-playback-contract/#report-experiments",
+        "kind": "internal"
+      },
+      {
+        "title": "推理KV缓存三类机制对比",
+        "href": "/radar/dit-kv-cache-stable-prefix-vs-denoise-residual/#report-conclusion",
+        "kind": "internal"
+      },
+      {
+        "title": "固定ChunkSampler commit_chunk源码",
+        "href": "https://github.com/OpenGWM/GWM-Elysium/blob/54db4dfff81e6b3b574921f363536c98f9a10f19/gwm_elysium/live/engine/dit_denoise.py",
+        "kind": "external"
+      }
+    ]
+  },
+  {
+    "id": "kv-residency-events",
+    "term": "KV Residency Events / 驻留事件",
+    "aliases": [
+      "residency-only",
+      "KV Residency Events",
+      "KV驻留事件",
+      "KV事件脱敏",
+      "BlockStored",
+      "BlockRemoved"
+    ],
+    "category": "缓存与状态",
+    "definition": "推理引擎向外部Router报告缓存块的存储、删除与清空事件。Router依据block hash、parent、medium等维护缓存驻留预测，遇到消息缺口使用相应replay/snapshot恢复。",
+    "caution": "驻留事件不是KV字节读取或连续前缀命中证明；同hash不同层/copy可同时存在。SGLang候选residency_only省略原始token、session和媒体routing span，仍保留hash/namespace，不是整个部署ZDR或匿名认证。",
+    "links": [
+      {
+        "title": "真实CPU ZMQ事件脱敏、快照拆分",
+        "href": "/radar/sglang-tepd-kv-residency-only-canonical-mm-hash-contract/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "Router snapshot gap与cursor恢复",
+        "href": "/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "SGLang固定draft事件协议",
+        "href": "https://github.com/sgl-project/sglang/blob/867a0208166868dcb42f622f14441eb5dbef4c7b/python/sglang/srt/disaggregation/kv_events.py",
+        "kind": "external"
+      }
+    ]
+  },
+  {
+    "id": "canonical-media-identity",
+    "term": "Canonical MM Identity / 规范媒体身份",
+    "aliases": [
+      "canonical MM identity",
+      "canonical caller hash",
+      "trust-caller-mm-hashes",
+      "规范媒体身份",
+      "canonical media hash"
+    ],
+    "category": "缓存与状态",
+    "definition": "由明确约定的媒体内容摘要、modality及domain prefix计算规范identity，使不同T/E/P/D节点使用一致的cache身份和pad。SGLang #63327候选使用caller SHA256、modality和sglang-mm-v1前缀。",
+    "caution": "格式正确不证明真实内容或租户相同；该候选canonical路径不绑定processor fingerprint，必须受信任入口、模型/预处理版本、namespace和真实冷算对照。64 hex与4个宽pad不是允许任意客户端共享状态的安全凭证。",
+    "links": [
+      {
+        "title": "固定真实hash/宽pad及信任负控",
+        "href": "/radar/sglang-tepd-kv-residency-only-canonical-mm-hash-contract/#report-experiments",
+        "kind": "internal"
+      },
+      {
+        "title": "TEPD metadata-only真实窗口与409",
+        "href": "/radar/sglang-tepd-selective-encoder-stale-kv-miss-contract/#report-mechanism",
+        "kind": "internal"
+      },
+      {
+        "title": "固定draft req_types身份函数",
+        "href": "https://github.com/sgl-project/sglang/blob/867a0208166868dcb42f622f14441eb5dbef4c7b/python/sglang/srt/managers/req_types.py",
         "kind": "external"
       }
     ]

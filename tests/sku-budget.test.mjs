@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import{view}from'../src/lib/sku-budget.mjs';
+test('fixed capacity worksheet inputs same units and same overhead',()=>{const x=view();assert(Math.abs(x.a.kv-30.4)<1e-9);assert(Math.abs(x.b.kv-73.6)<1e-9);assert(Math.abs(x.delta-43.2)<1e-9)});
+test('no negative usable cache and physical budget accounting',()=>{for(const capacity of[64,96,112,128,141,144])for(const rate of[80,90,95])for(const weight of[16,48,96,128])for(const other of[4,8,16]){let x=view({capacity,rate,weight,other});for(const a of[x.a,x.b]){assert(Math.abs(a.reserved+a.budget-a.total)<1e-9);assert.equal(a.ok,a.raw>=0);assert(a.kv>=0);if(a.ok)assert(Math.abs(a.weight+a.other+a.kv-a.budget)<1e-9);else assert.equal(a.kv,0)}}});

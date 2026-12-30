@@ -1,0 +1,42 @@
+---
+import { cases } from '../lib/tool-parser-contract.mjs';
+const initial=cases.find(x=>x.fmt==='v31' && !x.forward && x.seq?.join(',')==='unknown,known' && x.split==='before_close' && x.ver==='new');
+---
+<section class="tpc" data-tpc aria-label="工具调用解析机制实验">
+  <header><span>实际源码对照 / 64 组 replay</span><h3>先识别工具名与语法，再生成工具事件</h3><p>切换旧基线 / 候选、协议和输入；结果来自固定 parser AST fixture，不是模型 benchmark。</p></header>
+  <div class="tpc-controls" data-tpc-controls hidden>
+    <label>协议<select data-tpc-fmt><option value="v31">DeepSeek V3.1</option><option value="v3">DeepSeek V3</option><option value="xing">Xing4.0</option></select></label>
+    <label>版本<select data-tpc-ver><option value="new">候选 PR</option><option value="old">旧基线</option></select></label>
+    <label data-tpc-ds>转发未知工具<select data-tpc-forward><option value="false">默认关闭</option><option value="true">开启</option></select></label>
+    <label data-tpc-ds>调用顺序<select data-tpc-seq><option value="unknown,known">未知 → 已声明</option><option value="known,unknown,known">已声明 → 未知 → 已声明</option><option value="unknown">仅未知</option><option value="known">仅已声明</option></select></label>
+    <label data-tpc-ds>分片<select data-tpc-split><option value="before_close">未知结束标记前</option><option value="full">完整</option><option value="per_call">逐调用</option></select></label>
+    <label data-tpc-x hidden>参数语法<select data-tpc-form><option value="pure">纯 JSON</option><option value="name">声明名 + JSON</option><option value="unknown_name">未知名 + JSON，显式转发</option><option value="tag">tag 语法</option></select></label>
+    <label data-tpc-x hidden>字面量<select data-tpc-value><option value="find &lt;param_key&gt; in file">字面标签</option><option value="literal {braces}">字面花括号</option></select></label>
+    <label data-tpc-x hidden>模式<select data-tpc-stream><option value="true">逐字符流</option><option value="false">非流式</option></select></label>
+  </div>
+  <div class="tpc-flow"><article><b>01 / 输入片段</b><div data-tpc-input><span>unknown</span><span>known</span></div><small>raw payload</small></article><span class="tpc-arrow">→</span><article><b>02 / Parser gate</b><p data-tpc-gate>等待结束标记；丢弃未知名，不占 slot</p><small>name / grammar</small></article><span class="tpc-arrow">→</span><article><b>03 / 结构化事件</b><div data-tpc-output><span>0 · known</span></div><small>客户端仍需校验</small></article></div>
+  <div class="tpc-result" aria-live="polite"><strong data-tpc-status>通过</strong><span data-tpc-detail>预期仅已声明调用，index 0。</span></div><p class="tpc-foot">作者测试与独立 AST 回放分别记账。DeepSeek 48 组旧18失败、Xing 16 组旧6失败；候选各自全通过。未验证完整服务、模型及执行授权。</p>
+  <script type="application/json" data-tpc-cases set:html={JSON.stringify(cases).replace(/</g,'\\u003c')}></script>
+</section>
+<script>
+document.querySelectorAll<HTMLElement>('[data-tpc]').forEach(w=>{
+ const s=(k:string)=>w.querySelector<HTMLSelectElement>('[data-tpc-'+k+']')!;
+ const el=(k:string)=>w.querySelector<HTMLElement>('[data-tpc-'+k+']')!;
+ const cases=JSON.parse(el('cases').textContent||'[]');
+ const chips=(target:HTMLElement,values:string[])=>{target.replaceChildren(...values.map(v=>{const span=document.createElement('span');span.textContent=v;return span}))};
+ function paint(){
+  const fmt=s('fmt').value,ver=s('ver').value,x=fmt==='xing';
+  w.querySelectorAll<HTMLElement>('[data-tpc-x]').forEach(e=>e.hidden=!x);w.querySelectorAll<HTMLElement>('[data-tpc-ds]').forEach(e=>e.hidden=x);
+  const o=x?{fmt,ver,form:s('form').value,value:s('value').value,stream:s('stream').value==='true'}:{fmt,ver,forward:s('forward').value==='true',seq:s('seq').value.split(','),split:s('split').value};
+  const result=cases.find((c:Record<string,unknown>)=>Object.entries(o).every(([k,v])=>JSON.stringify(c[k])===JSON.stringify(v)));
+  if(!result)return;
+  w.dataset.ok=String(result.okay);el('status').textContent=result.okay?'通过':'失败';
+  if(x){chips(el('input'),[result.raw]);el('gate').textContent=ver==='new'?'优先识别合法 JSON，再尝试 tag 语法':'先匹配 <param_key>，可能误判 JSON';chips(el('output'),result.items.length?result.items.flatMap((v:{index:number,name:string,args:string})=>[v.index+' · '+v.name,v.args||'（空参数）']):['无工具事件']);el('detail').textContent=result.okay?'实际解析结果与预期工具名、完整值一致。':'实际 fixture 未满足工具名与原参数一致性。';}
+  else{chips(el('input'),result.seq);el('gate').textContent=ver==='old'?'旧 streaming 未等价校验声明名单':result.forward?'显式转发，所有调用占槽':'等待未知结束标记；丢弃不占槽';chips(el('output'),result.names.length?result.names.map((v:string,i:number)=>result.indices[i]+' · '+v):['无工具事件']);el('detail').textContent=result.okay?'输出名称与连续 index 符合预期。':'输出名称或连续 index 不符合预期。';}
+ }
+ el('controls').hidden=false;w.addEventListener('change',paint);paint();
+});
+</script>
+<style is:inline>
+.tpc{border:1px solid #b9cbd9;border-radius:16px;padding:clamp(14px,2vw,26px);background:linear-gradient(160deg,#f0f7ff,#fff);color:#182d41;margin:20px 0}.tpc header span{font-size:.78rem;color:#236297;letter-spacing:.08em;font-weight:700}.tpc h3{margin:.5rem 0}.tpc p{margin:.5rem 0;font-size:.9rem}.tpc-controls{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.tpc label{display:flex;flex-direction:column;flex:1 1 140px;min-width:0;font-size:.78rem;font-weight:700;gap:5px}.tpc select{width:100%;color:#183149;background:#fff;border:1px solid #9cbbd0;border-radius:8px;padding:8px;min-width:0;box-sizing:border-box}.tpc [hidden]{display:none!important}.tpc-flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center}.tpc-flow article{min-width:0;background:#fff;border:1px solid #b6c8db;border-radius:12px;padding:13px;min-height:124px;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:8px}.tpc-flow article:nth-of-type(2){background:#e4f3fc;border-color:#84b5dc}.tpc-flow article b{font-size:.78rem;color:#385a76}.tpc-flow article small{font-size:.74rem;color:#51677e;margin-top:auto}.tpc-flow article div{display:flex;flex-wrap:wrap;gap:5px}.tpc-flow article div span{border:1px solid #8eb5cd;border-radius:6px;background:#eef6ff;padding:5px 8px;font-family:monospace;overflow-wrap:anywhere;animation:tpc-in .32s ease-out}.tpc-flow article:last-of-type div span{background:#e5f5e9;border-color:#8cba9a}.tpc[data-ok=false] .tpc-flow article:last-of-type div span{background:#fff2e6;border-color:#e1a774}.tpc-arrow{color:#3978a6;font-size:1.4rem}.tpc-result{margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:#e3f4e9;border:1px solid #99c9aa;padding:10px 12px;border-radius:9px}.tpc[data-ok=false] .tpc-result{background:#fff0e3;border-color:#e2af7b}.tpc-foot{color:#496477}.tpc-result strong{color:#14613b}.tpc[data-ok=false] .tpc-result strong{color:#8c3a0d}@keyframes tpc-in{from{opacity:.25;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}@media(max-width:640px){.tpc-flow{grid-template-columns:1fr}.tpc-arrow{text-align:center;transform:rotate(90deg)}.tpc-flow article{min-height:0}}@media(prefers-reduced-motion:reduce){.tpc-flow article div span{animation:none}}
+</style>
