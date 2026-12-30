@@ -182620,5 +182620,632 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pp-nvlink-collective-order-local-probe-failure",
+    "kind": "analysis",
+    "title": "SGLang PP稳定性｜一个 Rank 的 GPU ID 解析失败，为什么 Gloo 会全组错位？",
+    "summary": "#63169开放候选：同node预先resolve失败跳过int32 gather造成object vote错序；真实Gloo作者对照及本站20次真实AST局部trace，明确sentinel与NCCL真实fallback边界。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #63169：同node探测修正",
+        "url": "https://github.com/sgl-project/sglang/pull/63169",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开故障或固定候选/基线源码"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始Issue #63166 Gloo错配",
+        "url": "https://github.com/sgl-project/sglang/issues/63166",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开故障或固定候选/基线源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "基线固定GPU ID gather",
+        "url": "https://github.com/sgl-project/sglang/blob/a0514398a3c5d35c02da02590364d29c5ef3ecba/python/sglang/srt/distributed/device_communicators/custom_all_reduce_utils.py#L462-L486",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开故障或固定候选/基线源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选固定GPU ID gather及负值拒绝",
+        "url": "https://github.com/ceshihao/sglang/blob/703ace9c392759c505b1474caa47c4d963af8247/python/sglang/srt/distributed/device_communicators/custom_all_reduce_utils.py#L462-L495",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开故障或固定候选/基线源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定PP copy engine agreement",
+        "url": "https://github.com/ceshihao/sglang/blob/703ace9c392759c505b1474caa47c4d963af8247/python/sglang/srt/distributed/pp_copy_engine.py#L166-L202",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributors",
+          "status": "attributed",
+          "note": "公开故障或固定候选/基线源码"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "非对称物理GPU ID解析异常跳过int32 collective，引发同组object gather错序。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "-1 sentinel保持同node collective顺序且拒绝NVLink能力；不可外推到已失效collective或跨节点clique。",
+        "sourceIndices": [
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放候选，实际H20、多节点NCCL数据面及完整服务恢复仍需验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "为何捕获了异常仍可能让集体通信失败？",
+      "为什么所有rank同时失败和单rank失败不同？",
+      "怎样验证真实NCCL fallback与服务恢复？"
+    ],
+    "related": [
+      {
+        "title": "多机推理/RDMA/hostNetwork",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
+      },
+      {
+        "title": "H20多卡通信组资源",
+        "path": "/radar/sglang-glm54-h20-nvshmem-team-exhaustion/"
+      },
+      {
+        "title": "DeepSeek V4.1 配置准入",
+        "path": "/radar/ascend-deepseek-v41-kv-dtype-static-admission-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放#63169及#63166；候选703ace9c、固定base a0514398实际函数AST 20局部rank调用，mock collectives和设备；作者真实Gloo与本站模拟分开。无GPU、NCCL、模型或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：多卡启动里，一个rank捕获异常反而可能让全组通信错位",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "text": "SGLang #63166/#63169指出PP Copy Engine能力探测中，一rank解析物理GPU index失败会在真正的int32 all_gather之前抛错。外层agree_on_copy_engine捕获后直接执行all_gather_object；其他rank正等待int32 gather，导致同CPU group集体操作顺序/消息形状不一致。作者真实双进程Gloo观察到abort或timeout。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "开放候选在本地resolve附近捕获异常写入-1 sentinel，仍进入原ID gather，全部rank检测负值后一致拒绝NVLink Copy Engine，再执行原vote。仅修复同node路径这一具体异常边界，跨节点clique、真实NCCL服务和显存数据通路仍需独立验证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：选择PP传输方式也涉及多rank协商",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "Copy Engine探测并非单个rank独立选择；agree_on_copy_engine通过CPU group收集所有rank的NVLink reachability、cuda.bindings.driver、staging bytes、hostname和IMEX状态，以首个类别拒绝原因与最大staging bytes形成一致决策。该gate不等于数据面已经建立。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "同节点in_one_nvlink_domain先判断same-node，再收集每rank真实物理GPU index而不是简单逻辑CUDA ordinal，之后查询全互连；多节点走独立clique路径。GPU index解析依赖设备/NVML/CUDA_VISIBLE_DEVICES信息，属于有可能只在一个rank发生的失败。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：何时抛错，比“是否被catch”更重要",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两个Rank进入同一通信组，却执行不同collective",
+              "caption": "原创逻辑对比，rank-local GPU index失败；旧路径错过第一个gather，候选保留同序列以一致拒绝Copy Engine。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "旧 Rank0",
+                  "detail": "resolve抛错，跳过ID gather",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "b",
+                  "label": "旧 Rank1",
+                  "detail": "成功resolve；ID gather int32",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "Rank0 object vote",
+                  "detail": "同一group，第一个gather形状/类型不同",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "Gloo mismatch",
+                  "detail": "作者观察abort/timeout",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "候选 Rank0",
+                  "detail": "resolve抛错 → sentinel -1",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "候选 Rank1",
+                  "detail": "成功resolve → 正常ID",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "同序列 ID gather",
+                  "detail": "所有rank均收到负ID，拒绝NVLink能力",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "h",
+                  "label": "同序列 object vote",
+                  "detail": "一致拒绝Copy Engine，NCCL路径",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "c",
+                  "label": "跨过第一步"
+                },
+                {
+                  "from": "b",
+                  "to": "d",
+                  "label": "等待ID gather"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "collective错配"
+                },
+                {
+                  "from": "e",
+                  "to": "g",
+                  "label": "-1仍参与"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "正常ID参与"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "一致能力判断"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径：次序错位",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选：一致降级",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "基线gather_physical_device_ids先resolve再构造int32 tensor与gather list，才执行dist.all_gather。若rank0在resolve抛错，外层catch设置reachable=false；同一group第一个collective变成all_gather_object，作者说明该操作首先交换8-byte int64 object长度，而另一个rank仍处于4-byte int32 gather。两个gather不是可交换的。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "候选把异常转换为-1并保留原all_gather；全组得到identical phys_ids、any(pid<0)直接返回false，不再执行实际NVLink查询，后续collective_vote保持顺序。若所有rank都在旧代码同一位置失败，都会跳过ID gather，序列反而一致；若异常发生在已经完成gather后的NVLink查询，外层catch也不会导致此次错序。风险是非对称提前退出。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者真实Gloo与本站CPU控制流对照边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者双进程实证与局部单测。",
+              "columns": [
+                "证据",
+                "实际观察",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#63166报告原始main",
+                    "rank0注入resolve异常，Gloo nread/preamble不符或timeout",
+                    "模拟local failure，非实际NVIDIA故障"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "#63169 作者base323d84f6e0",
+                    "无注入控制通过；注入rank0后object gather timeout，rank1 abort",
+                    "作者测量，不是本站机器"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#63169候选",
+                    "同一script约1ms，两个rank一致拒绝NVLink；无注入refusal=None",
+                    "不是NCCL传输测试、不是生产启动时间"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "环境和单测",
+                    "macOS same-node check和driver presence stub；真实Gloo collectives；12+5+2 CPU tests pass",
+                    "Base/Extra PR CI skipped，ROCm warning"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "本站另核验固定base a0514398与候选703ace9c实际函数AST（作者基线更早），只记录独立rank call trace，不运行Gloo，避免将源码分析包装成实际NCCL/多卡结果。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：collective前对称处理局部失败，不能靠任意catch隐藏网络异常",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "sentinel只表达能力未知/失败；负值不能传入真实NVLink查询。不能将所有通信失败都自动fallback，例如collective本身已崩溃时无可靠全组状态。此候选只改变同node物理ID解析的局部失败边界，其他分支仍需要单独分析。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "首先追踪每一rank的collective序号、group和payload类型；单独rank的早期原始GPU index失败可能是根因，后续Gloo报错和watchdog只是不同rank等待状态。增加超时或盲目禁NVLink不替代明确的同组契约。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：PP启动的失败负控应包含非对称本地探测错误",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "在授权独立环境固定TP/PP/EP、实际节点、设备、版本和CPU group，记录同rank首个失败与所有group collective顺序。分别注入rank0单独、rank1单独、全部rank失败、gather后link query失败；检查产生一致refusal、各rank完成协商及下游NCCL实际接管。不要在生产直接修改NVML或设备环境。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "只有后续真实模型服务完整Ready、实际请求成功、端到端SLO符合、关闭无悬挂资源才算恢复；CPU probe投票返回一致不能直接宣称PP服务稳定提升。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：20次本地rank真实函数的顺序复验",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际三个固定函数AST，模拟same-node、NVLink、GPU index和collective；为每个rank独立记录调用类型，group peers数据为合成输入。",
+              "columns": [
+                "场景",
+                "旧调用序列",
+                "候选调用序列"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "无失败",
+                    "两rank均 ID gather→object vote",
+                    "一致，继续能力判定"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "仅rank0/仅rank1 resolve失败",
+                    "失败rank仅object vote；另一rank ID→vote",
+                    "两rank ID→vote；负值先拒绝，不进行NVLink查询"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "两rank均resolve失败",
+                    "均只object vote，本地序列一致",
+                    "两rank ID→vote，一致拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "rank0 gather后query失败",
+                    "两rank已ID gather，仍都object vote",
+                    "同序列，能力失败仍可拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "text": "10种版本×场景组合，每组2次rank函数调用，共20次均符合预期；mock的object votes不是实际通信同步，本站没有安装Torch并没有运行双方真实Gloo、NVIDIA设备、NCCL或模型。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：collective序列与真实fallback可用分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离环境建议，非生产注入。",
+              "columns": [
+                "阶段",
+                "必须证明",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同node非对称resolve失败",
+                    "所有rank依然进入ID gather再vote，负值不进NVLink查询",
+                    "任何rank跳过第一个collective"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "对称及后阶段失败",
+                    "相同group顺序，无误触发 Copy Engine",
+                    "只跑单一成功或单rank单测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "跨节点与硬件",
+                    "实际clique路径、IMEX、driver及GPU拓扑组合",
+                    "将同node修复外推全部跨机路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实服务",
+                    "NCCL实际接管、完整Ready/正常输出/退场与SLO",
+                    "仅vote一致或CPU mock通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：开放PR、实际H20/多机与服务恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "截至12/30 16:24北京#63169仍开放，作者Gloo实证主要为同node注入，未提供真实H20 PP多卡/多节点、实际NVML异常、fallback NCCL传输与服务恢复数据；应跟进合并、正式版本和真实硬件正负控，而非直接写进生产变更。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
