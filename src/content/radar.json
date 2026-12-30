@@ -160473,5 +160473,727 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-kv-event-copy-identity-router-accuracy",
+    "kind": "analysis",
+    "title": "SGLang KV Events：Worker 明明还有缓存，为何路由器显示 0？",
+    "summary": "新 issue #63054 / draft #63033：同hash两物理副本，布尔索引删一即失；单改计数又被重复事件污染。固定源码AST与2617种合法事件顺序，区分producer、reader、snapshot和component更新。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "服务调度",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "12月30日 issue #63054：reader 忘记仍存在的副本",
+        "url": "https://github.com/sgl-project/sglang/issues/63054",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "公开作者真实CPU radix/两reader和合成模型流量，issue仍open。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "Draft PR #63033：producer与router配对修订",
+        "url": "https://github.com/sgl-project/sglang/pull/63033",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "draft未合并；作者CPU对照、局部测试、已知边界。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "固定 base RadixKey",
+        "url": "https://github.com/sgl-project/sglang/blob/6af44a321b9abc1199461f1805ef71d3927eb194/python/sglang/srt/mem_cache/radix_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "实际源码；执行child_key_at函数AST，mock最小Key字段。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 base Router tree",
+        "url": "https://github.com/sgl-project/sglang/blob/6af44a321b9abc1199461f1805ef71d3927eb194/sgl-router/src/state/kv_events/tree.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "原有worker/tier bit与清除逻辑。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 Router tree 固定head",
+        "url": "https://github.com/mileschintw/sglang/blob/72b47d94661b635ad2be15ad02ab8868effd63c4/sgl-router/src/state/kv_events/tree.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "extra copy per node/worker/tier、spend、LoRA独立分支。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 peer snapshot graft 固定head",
+        "url": "https://github.com/mileschintw/sglang/blob/72b47d94661b635ad2be15ad02ab8868effd63c4/sgl-router/src/state/kv_events/index/graft.rs",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "held replay后忘记副本计数；不是完整快照一致性协议。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 FlexKV load-back 固定head",
+        "url": "https://github.com/mileschintw/sglang/blob/72b47d94661b635ad2be15ad02ab8868effd63c4/python/sglang/srt/mem_cache/storage/flexkv/flexkv_radix_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "loaded node publishing范围。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 HiCache Python tree core 固定head",
+        "url": "https://github.com/mileschintw/sglang/blob/72b47d94661b635ad2be15ad02ab8868effd63c4/python/sglang/srt/mem_cache/unified_cache/unified_tree_core.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "commit backup mark与write through finish、split行为。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Draft #60799：component placement",
+        "url": "https://github.com/sgl-project/sglang/pull/60799",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "仍draft；组件状态更新与副本新增语义需要分别表示。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "草案同时解决producer重复发与router提前遗忘。",
+        "sourceIndices": [
+          0,
+          1,
+          4,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者合成27%漏块不等于真实命中率损失或吞吐增益。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "draft、indexer和快照边界仍未完成。",
+        "sourceIndices": [
+          0,
+          1,
+          5,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "为什么多个extra_key会映射到相同事件hash？",
+      "为什么单改计数会引入虚假命中？",
+      "快照恢复能否保留物理副本数量？"
+    ],
+    "related": [
+      {
+        "title": "sgl-router交付边界",
+        "path": "/radar/sgl-router-v0-1-0/"
+      },
+      {
+        "title": "Beam流量形态与缓存取舍",
+        "path": "/radar/beam-traffic-shape-serving-decision-contract/"
+      },
+      {
+        "title": "Mooncake连接世代及NPU交付",
+        "path": "/radar/mooncake-0315-rc1-qp-generation-npu-wheel-admission/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开 issue #63054 与未合并 draft #63033（base6af44a32/head72b47d94），固定Python child_key_at AST及Rust源码只读审查；独立2617种1–4副本合法顺序、重复store与tier反例。未运行真实Router/Rust tree/KV原生hash、GPU/NPU或现网。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：cache-aware routing首先要知道自己索引的是什么",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "事件的hash、worker、tier标识是“可被路由器查询的前缀”，未必唯一指向一个物理副本。两个不同extra_key的节点可以对外发同样hash。若router用一个bit表示存在，删除其中一个副本，就会误把仍在worker上的另一个副本也删掉。可能让本该命中的请求绕行或重新prefill。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5,
+                8
+              ],
+              "text": "新draft提出同时修producer重复发布与reader引用计数。只改一边会将false miss变成false hit；当前未合并、indexer bridge待独立工作，快照与组件更新仍有歧义。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：三份不同的账，不该混成一个命中率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同一逻辑前缀的不同身份",
+              "columns": [
+                "对象",
+                "真实含义",
+                "可能的误判"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "RadixKey/节点",
+                    "token、extra_key、salt、media等实际索引维度",
+                    "节点不同不等同hash不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "事件block hash",
+                    "面向查询的前缀身份；plain extra_key默认不包括",
+                    "两个copy对外hash相同"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Router worker/tier bit",
+                    "至少一个副本存在的查询状态",
+                    "一个removed清空全部"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "Snapshot/事件进度",
+                    "已收信息和水位",
+                    "水位/事件重放不证明副本数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Elastic EP增加额外键的例子来自作者。不是说每个业务都高频发生，也不能据此把已有命中率异常归因这里。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：删除的是一个副本，还是整个逻辑存在状态？",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同hash的两副本和一次逐出",
+              "caption": "原创教学：固定2 blocks A/B；物理node extra_key不同，但公开前缀hash一致。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "Store α：H1,H2",
+                  "detail": "worker0 / device / extra key=a",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n1",
+                  "label": "Store β：H1,H2",
+                  "detail": "同worker/tier，extra key=b",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n2",
+                  "label": "Remove α；旧bit清空",
+                  "detail": "仍有β两个物理blocks",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n3",
+                  "label": "查询H1,H2→0",
+                  "detail": "失去缓存亲和，可能重算",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n4",
+                  "label": "同样两次Store",
+                  "detail": "bit=1、extra_count=1 / block",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n5",
+                  "label": "Remove α先耗额外计数",
+                  "detail": "bit仍1，extra=0",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n6",
+                  "label": "Remove β最后清bit",
+                  "detail": "物理和索引都为空",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n7",
+                  "label": "检查producer与snapshot",
+                  "detail": "重复store、重放、tier、component",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径：身份信息不足",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "新路径：身份与完成分开",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "候选Rust tree按node/worker/tier记录extra_copies，首次Store设bit，重复Store且ExtraCopy类型时增加计数。Remove先spend extra，然后只清除没有额外副本的tier；clear worker/prune销毁对应计数。LoRA已有自己的map，走Noop重复策略，不是新的通用重复加法。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                6,
+                7
+              ],
+              "text": "Producer也必须修：FlexKV load-back仅发送新载入节点，避免重新宣称旧前缀；HiCache backup标记真正搬运Full KV的节点，finish write-through只发布已标记节点并清标记，split保留标记到两段。作者Mamba未实测，仅SWA。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者真实CPU链路与合成业务流量不能混写",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者缓存、snapshot和router比较（blocks）",
+              "columns": [
+                "负载",
+                "物理剩余",
+                "旧snapshot→候选",
+                "旧router→候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "两extra_key同hash，逐出一份",
+                    "2",
+                    "2→2",
+                    "0→2"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "FlexKV挂在已有前缀后load-back再全逐出",
+                    "0",
+                    "2→0",
+                    "0→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWA backup覆盖已发过祖先再全逐出",
+                    "0",
+                    "1→0",
+                    "0→0"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者另在Qwen3-0.6B合成回放（每25请求中20重复六个prompt、三种extra_key选择）15轮累加，worker实际1107块、indexer漏294块，约27%。这是人工压力构型，非真实服务cache hit损失，不等于全链路TTFT下降。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者报告Router lib 1387→1390通过；component 165通过、1失败新旧都有；proxy282通过、1 ignored；Python memory tests 922→924、2失败两版本均是CUDA子进程初始化；其他4文件两版均崩溃未计。不宣称全套测试干净或已有正式CI。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：引用计数不能解决所有消息语义问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4,
+                6,
+                7
+              ],
+              "text": "全链路最终一致需要producer每一个副本恰好发一组store/remove。如果同一个copy发两次Store但只有一次Remove，reader计数将遗留一次；这是错误命中，会对错误的worker做路由。反之，旧bool在两个copy合法store/remove时会提前丢。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                5,
+                8
+              ],
+              "text": "peer snapshot当前不带copy count，候选graft replay held batches后清除extra counts，用于避免重放已在snapshot的store重复，但也可能无法恢复实际副本数。PR明确late batch在graft后仍可能被重复计数，未提供实测。组件级事件还可能是同copy placement更新，不当然代表新增copy。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                8
+              ],
+              "text": "合适的长期协议可能是稳定copy身份、版本和幂等事件或producer对每个hash按first/last发送，具体要与tier/component/LoRA以及恢复语义一起权衡。该条是设计建议，不是已接受方案。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：错路由不一定是模型或网络慢",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "上线前验证同prompt不同extra_key、不同worker/tier、L2→device load-back、SWA备份、snapshot recovery、事件gap或重复。保留engine可枚举的真实缓存状态与router/indexer查询结果独立比对，不能只对比两reader互相一致。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "在隔离回放固定模型、tokenizer、route policy和负载，观察prefix预测cache hit与实际engine hit偏差、误命中/漏命中、重复prefill、队列、TTFT与完成率。开关变化需有同源冷/热请求负控，不能拿作者27%当作节省卡量的估算。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立实验：2617种合法顺序和两个必要反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定源AST + 独立事件账模型",
+              "columns": [
+                "输入",
+                "真实是否存在",
+                "旧bit",
+                "新计数（假设producer恰好一次）"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Store A；Store B；Remove A",
+                    "是",
+                    "否",
+                    "是"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "随上一步；Remove B",
+                    "否",
+                    "否",
+                    "否"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Store A被重复发送；Remove A",
+                    "否",
+                    "否",
+                    "是（假阳性）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "device移除但host仍在",
+                    "host是",
+                    "按tier",
+                    "按tier是"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本地固定 base RadixKey.child_key_at AST运行得到 extra_key=a/b 的不同child key，事件hash共享依据作者显式复现。独立对1–4物理副本的全部合法配对Store/Remove顺序共2617条，计数预测在每步与物理集合一致；这不是Rust Router正式测试，不能推出实际无线程竞争、无限乱序或快照已可靠。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "负控重复Store仅一次物理副本，删除后真实为空却计数剩1；tier隔离时device删除不应清host。未知组件更新与snapshot次序用反例解释，而不当作已验证恢复实现。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：按身份、顺序和实际状态建立闭环",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议隔离测试矩阵",
+              "columns": [
+                "关口",
+                "正反样本",
+                "通过条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "物理身份",
+                    "相同token，不同extra_key；相同key重复",
+                    "同hash多副本与同copy区分"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "producer",
+                    "FlexKV、HiCache重复/拆分、多tier",
+                    "每copy store/remove与真实生命周期对齐"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "reader",
+                    "0/1/2/3副本；LoRA；clear/prune",
+                    "最后一个才清位；无残留计数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "恢复",
+                    "snapshot+held replay+late replay+gap",
+                    "不因重复或丢失产生虚假查询；未支持功能准确拒绝"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "固定请求回放与真实cache telemetry",
+                    "router预测与engine实际一致，再看SLO和卡时"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：draft状态、indexer与component placement",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                8
+              ],
+              "text": "截至12月30日公开PR仍draft、issue仍open。indexer reader修复尚未在该PR，peer snapshot计数与late batch恢复待完善，draft component_types进一步暴露同copy更新 vs 新copy歧义。H20/910目标镜像、真实混合流量、队列及延迟影响无证据。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

@@ -1,0 +1,37 @@
+---
+import {copyScenarios,renderCopyState} from '../lib/kv-event-copy-walkthrough';
+---
+<section class="kvc-walk" id="kv-event-copy-interactive" data-kvc aria-labelledby="kvc-title">
+  <div class="kvc-intro"><span>机制实验 · 物理副本 vs 逻辑 hash</span><h3 id="kvc-title">Worker 保留了 H1/H2，Router 为什么忘了？</h3><p>原创 CPU 教学状态机。每个 α/β 节点含相同的两个事件 hash；真实节点身份不同。没有执行生产引擎、网络或真实散列。切换场景观察物理对象、布尔索引和计数三种证据。</p></div>
+  <label data-kvc-controls hidden>对照场景 <select data-kvc-scenario>{copyScenarios.map(x=><option value={x.id}>{x.label}</option>)}</select></label>
+  <div class="kvc-controls" data-kvc-player hidden><button type="button" data-kvc-prev aria-label="上一步">←</button><button type="button" data-kvc-play aria-pressed="false">播放</button><button type="button" data-kvc-next aria-label="下一步">→</button><button type="button" data-kvc-replay>重播</button><input type="range" min="0" max="4" value="3" data-kvc-seek aria-label="事件回放进度"/><output data-kvc-progress>3 / 4</output></div>
+  <div data-kvc-stage set:html={renderCopyState('two',3)}></div>
+  <div class="kvc-boundary"><article><b>Producer 必须配对</b><span>FlexKV 重发旧前缀、HiCache backup 重复 Store；只改计数会过度累计。</span></article><article><b>Snapshot 不是完整计数</b><span>草案恢复时会清理 held replay 额外计数；快照不携带副本数，late replay 仍可能重复计数。</span></article><article><b>组件更新不等于新副本</b><span>同一 copy 在 SWA / Mamba placement 更新时，必须区分更新和新增；#60799 仍 draft。</span></article></div>
+  <noscript><p>无脚本展示首个反例的关键阶段：α逐出时β仍有两个块，旧布尔为0，候选计数为1。重复Store的反向例见正文实验表。</p></noscript>
+</section>
+<script>
+import {copyScenarios,renderCopyState} from '../lib/kv-event-copy-walkthrough';
+const root=document.querySelector<HTMLElement>('[data-kvc]');
+if(root){
+ const sel=root.querySelector<HTMLSelectElement>('[data-kvc-scenario]')!,seek=root.querySelector<HTMLInputElement>('[data-kvc-seek]')!,play=root.querySelector<HTMLButtonElement>('[data-kvc-play]')!,stage=root.querySelector<HTMLElement>('[data-kvc-stage]')!,status=root.querySelector<HTMLOutputElement>('[data-kvc-progress]')!;
+ let phase=3,id='two',timer:number|undefined;const motion=matchMedia('(prefers-reduced-motion: reduce)');const max=()=>copyScenarios.find(x=>x.id===id)!.actions.length;
+ const stop=()=>{if(timer!==undefined)clearInterval(timer);timer=undefined;play.textContent='播放';play.setAttribute('aria-pressed','false')};
+ const draw=()=>{phase=Math.min(max(),Math.max(0,phase));seek.max=String(max());seek.value=String(phase);status.value=phase+' / '+max();stage.innerHTML=renderCopyState(id,phase)};
+ const start=()=>{stop();if(phase===max())phase=0;draw();play.textContent='暂停';play.setAttribute('aria-pressed','true');timer=window.setInterval(()=>{phase++;draw();if(phase===max())stop()},1250)};
+ root.querySelectorAll<HTMLElement>('[data-kvc-controls],[data-kvc-player]').forEach(x=>x.hidden=false);
+ sel.onchange=()=>{stop();id=sel.value;phase=copyScenarios.find(x=>x.id===id)!.focus;draw()};
+ seek.oninput=()=>{stop();phase=Number(seek.value);draw()};
+ root.querySelector<HTMLButtonElement>('[data-kvc-prev]')!.onclick=()=>{stop();phase--;draw()};
+ root.querySelector<HTMLButtonElement>('[data-kvc-next]')!.onclick=()=>{stop();phase++;draw()};
+ root.querySelector<HTMLButtonElement>('[data-kvc-replay]')!.onclick=()=>{stop();phase=0;draw();if(!motion.matches)start()};
+ play.onclick=()=>timer===undefined?start():stop();
+ motion.addEventListener('change',()=>{if(motion.matches)stop()});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+ let seen=false;const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){if(!seen&&!motion.matches){seen=true;phase=0;start()}}else stop()},{threshold:.15});io.observe(root);
+ draw();
+}
+</script>
+<style>
+.kvc-walk{border:1px solid #b9ccdf;background:#f6f9fc;border-radius:16px;padding:clamp(12px,2.5vw,24px);margin:24px 0;color:#203349;overflow:hidden}.kvc-intro span{font-size:12px;color:#366eaa;font-weight:700;letter-spacing:.04em}.kvc-intro h3{margin:5px 0 8px;color:#172c40}.kvc-intro p{font-size:14px;color:#52667a;margin:0 0 12px}.kvc-walk label{font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.kvc-walk select,.kvc-walk button{border:1px solid #adbed2;background:white;color:#203349;border-radius:7px;padding:7px 10px;font-size:13px;max-width:100%}.kvc-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.kvc-controls input{flex:1;min-width:90px;accent-color:#286ca2}.kvc-controls output{font-variant-numeric:tabular-nums;font-size:13px}.kvc-walk [hidden]{display:none!important}
+.kvc-walk :global(.kvc-current){display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-radius:8px;background:#e4eef9;padding:12px;margin:12px 0;color:#284d73}.kvc-walk :global(.kvc-current strong){color:#165b92}.kvc-walk :global(.kvc-current small){flex-basis:100%;font-size:12px}.kvc-walk :global(.kvc-grid){display:grid;grid-template-columns:1fr 1.1fr;gap:12px}.kvc-walk :global(.kvc-board){padding:10px;border:1px solid #c5d4e2;background:#fff;border-radius:10px;min-width:0}.kvc-walk :global(.kvc-board h4){margin:0 0 12px;font-size:15px}.kvc-walk :global(.kvc-tier),.kvc-walk :global(.kvc-index){border-top:1px solid #dbe4ec;padding:12px 0;min-width:0}.kvc-walk :global(.kvc-copies),.kvc-walk :global(.kvc-index){display:grid;grid-template-columns:1fr 1fr;gap:7px}.kvc-walk :global(.kvc-index>b){grid-column:1/-1}.kvc-walk :global(.kvc-index>div){min-width:0}.kvc-walk :global(.kvc-pair){display:grid;grid-template-columns:1fr 1fr;padding:5px;gap:4px;border:1px solid #b9c8d8;border-radius:7px;min-width:0}.kvc-walk :global(.kvc-pair span){background:#edf2f7;border:1px solid #c1ccd8;border-radius:4px;text-align:center;font-size:12px;line-height:25px;color:#8291a4}.kvc-walk :global(.kvc-pair.active span){background:#ccebdc;border-color:#4b9c7f;color:#176348;font-weight:700;animation:kvc-in .25s ease}.kvc-walk :global(.kvc-pair small){grid-column:1/-1;font-size:11px;overflow-wrap:anywhere}.kvc-walk :global(.kvc-index small),.kvc-walk :global(.kvc-tier small){font-size:12px;color:#52667a}.kvc-walk :global(.kvc-index em){display:block;font-style:normal;font-size:11px;margin-top:5px}.kvc-walk :global(.kvc-index em.bad){color:#9e321e;font-weight:700;background:#ffe8e0;padding:4px;border-radius:5px}.kvc-walk :global(.kvc-timeline){display:flex;list-style:none;padding:0;gap:5px;flex-wrap:wrap;margin:12px 0}.kvc-walk :global(.kvc-timeline li){padding:5px 8px;background:#eef2f6;border-radius:5px;font-size:11px;color:#5d6e80}.kvc-walk :global(.kvc-timeline li.now){background:#235782;color:white}.kvc-walk :global(.kvc-timeline li.past){background:#ddede6;color:#287051}.kvc-boundary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.kvc-boundary article{padding:10px;border:1px solid #d6dee9;border-radius:8px;background:white;font-size:12px;min-width:0}.kvc-boundary b,.kvc-boundary span{display:block}.kvc-boundary b{color:#344f68;margin-bottom:5px}.kvc-boundary span{color:#556a7f} @keyframes kvc-in{from{opacity:.5;transform:scale(.94)}to{opacity:1;transform:scale(1)}}@media(max-width:760px){.kvc-walk :global(.kvc-grid),.kvc-boundary{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){.kvc-walk :global(.kvc-pair.active span){animation:none}}
+</style>
