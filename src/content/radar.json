@@ -166623,5 +166623,852 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "qwen4-h20-bf16-mtp-load-shape-tradeoff",
+    "kind": "analysis",
+    "title": "8×H20 真实配方｜Qwen4-35B-A3B：MTP 吞吐涨33%，为什么 TPOT 反而变慢41%？",
+    "summary": "12/30 SGLang开放 cookbook PR #63090，作者8×96GB H20 BF16 TP8/attention DP8/EP8；并发1/8/32的 MTP 吞吐、P50 TTFT/TPOT对照、显存与GSM8K，固定配置和 benchmark 源复验，不外推FP8/PD/生产。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "GPU 通信",
+      "服务调度",
+      "故障分析",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63090 · H20 96GB Qwen4 BF16 配方及作者测量",
+        "url": "https://github.com/sgl-project/sglang/pull/63090",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "12/30核对开放、未合并；仅改文档/配置和目录，作者单机8 H20测试。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选配方 MDX",
+        "url": "https://github.com/fms-zth/moe-learn/blob/631d6c6e4fe13888eb2eeda64c70f77985f5c4b2/docs/cookbook/autoregressive/Qwen/Qwen4-35B-A3B.mdx",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "直接读取第2.10节，表格、配置、缓存、显存和GSM8K结果。"
+        }
+      },
+      {
+        "title": "固定 deployment panel 配置",
+        "url": "https://github.com/fms-zth/moe-learn/blob/631d6c6e4fe13888eb2eeda64c70f77985f5c4b2/docs/src/snippets/configs/Qwen/qwen4.jsx",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "H20 BF16 None/MTP 两个 Python-only 配方，局部文本解析。"
+        }
+      },
+      {
+        "title": "固定 CLI catalog",
+        "url": "https://github.com/fms-zth/moe-learn/blob/631d6c6e4fe13888eb2eeda64c70f77985f5c4b2/python/sglang/cli/_commands/Qwen--Qwen4-35B-A3B.json",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "H20单一MTP目录记录；精确对照模板展开，不执行命令。"
+        }
+      },
+      {
+        "title": "作者实际测试引擎固定 commit",
+        "url": "https://github.com/sgl-project/sglang/commit/773269d110f6188cfb9456217be01f280e2ebe64",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "引擎源码导入版本，与新 cookbook PR 不同。"
+        }
+      },
+      {
+        "title": "固定引擎 random-ids 数据生成",
+        "url": "https://github.com/sgl-project/sglang/blob/773269d110f6188cfb9456217be01f280e2ebe64/python/sglang/benchmark/datasets/random.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "直接核对 RandomDataset.from_args / sample随机offset的连续ID生成。"
+        }
+      },
+      {
+        "title": "固定引擎吞吐和时延统计",
+        "url": "https://github.com/sgl-project/sglang/blob/773269d110f6188cfb9456217be01f280e2ebe64/python/sglang/benchmark/traffic_metrics.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "直接核对成功请求、输出吞吐、逐请求TPOT与median。"
+        }
+      },
+      {
+        "title": "固定 server_traffic 主入口",
+        "url": "https://github.com/sgl-project/sglang/blob/773269d110f6188cfb9456217be01f280e2ebe64/python/sglang/benchmark/server_traffic.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang / contributor",
+          "status": "attributed",
+          "note": "存储/输出统计及accept_length字段的实际源文件。"
+        }
+      },
+      {
+        "title": "GSM8K 公共测试集入口",
+        "url": "https://github.com/openai/grade-school-math/blob/master/grade_school_math/data/test.jsonl",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "OpenAI grade-school-math authors",
+          "status": "attributed",
+          "note": "作者使用的公共测试集入口；本站未重新运行问题。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定两份候选配方除六个 speculative 参数外 flags/env相同；CLI catalog只含MTP H20默认记录。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者并发32的MTP吞吐、P50 TTFT和P50 TPOT变化方向不同，不能合成单一加速倍率。",
+        "sourceIndices": [
+          0,
+          1,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "自然业务分布、P95/P99、FP8权重、P/D分离、容器和目标生产环境尚未验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "并发32吞吐增加、TPOT变慢时，怎样按在线服务SLO选择策略？",
+      "BF16权重与FP8 QSA indexer为何不是同一量化口径？",
+      "如何在目标负载独立复验MTP acceptance、完整输出、峰值显存与SLO？"
+    ],
+    "related": [
+      {
+        "title": "Qwen4 在910B的长上下文准入",
+        "path": "/radar/qwen4-ascend-long-context-admission/"
+      },
+      {
+        "title": "DSpine2 验证槽与anchor",
+        "path": "/radar/dspine2-draft-state-anchor-admission/"
+      },
+      {
+        "title": "MoE 通信计量",
+        "path": "/radar/moe-inference-communication-calls-bytes-kv-granularity/"
+      },
+      {
+        "title": "推理排障路线",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "SGLang 12/30开放文档PR #63090，固定候选631d6c6与作者测试引擎773269d1；直接对照8张96GB H20 BF16 配方、作者合成负载/GSM8K和统计源码。本站没有运行H20、昇腾或生产，PR尚未合并，不把作者标记 verified 当正式镜像认证。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：MTP 不是所有负载下的逐token延迟优化",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "作者在同一8×H20 96GB节点测试两种策略。并发32时聚合输出吞吐1418.57→1881.85 tok/s（+32.66%），P50 TTFT 1712.78→542.60ms（−68.32%），但P50 TPOT 8.88→12.49ms（+40.65%）。如果产品主要约束交互TPOT，这组数据不能直接判MTP胜出。",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "并发1的TTFT反而升10.14%，TPOT降65.47%；并发8则三项中位均改善。真实负载中的吞吐分布、尾延迟和完整输出未在报告给出，需要同配置实测。PR仅提交 cookbook/CLI，未改 engine。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么这份配方更接近 H20 实际部署",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "作者节点8×96GB H20（不是H20-3e），固定SGLang源码773269d1，PyTorch 2.15.0+cu132、Transformers 5.19.0、TileLang 0.1.12、FlashInfer 0.7.8、driver 580.126.09，以Python源版本实际导入。没有验证容器镜像或其他H20 SKU。",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "basis": "author"
+            },
+            {
+              "type": "paragraph",
+              "text": "共同参数为TP8、attention DP8、EP8（同八卡的不同并行维度，不能乘成512卡），DeepEP + deep_gemm、FA3 + linear-attn FlashInfer，BF16模型权重、FP8 QSA indexer。256Ki-token上下文并非1M；两策略均保持Python radix及关闭DP speculative prefill coordination。PLE embedding table checkpoint约38 GiB，默认host pinned offload；除了GPU显存还有CPU RAM与pinning预留。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：保持目标路径一致，额外的候选与验证改变 decode 成本",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一 8×H20 配方，两条 decode 策略，各自测吞吐和时延",
+              "caption": "原创对照关系，不是捕获到的实际GPU时序。作者数据只在指定合成流量、固定源码与单机运行中成立。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "固定同一配方",
+                  "detail": "BF16、TP8 / attention DP8 / EP8",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "原生 Decode",
+                  "detail": "每轮正常 target forward",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "同长度负载",
+                  "detail": "1024输入 / 128输出，64请求",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "d",
+                  "label": "单独测三指标",
+                  "detail": "吞吐、P50 TTFT、P50 TPOT",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "e",
+                  "label": "固定同一配方",
+                  "detail": "额外六个 speculative 参数",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "NEXTN MTP",
+                  "detail": "steps3 / top-k1 / draft4",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "g",
+                  "label": "校验与接受",
+                  "detail": "可能减少轮次、增加状态开销",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "按负载独立验收",
+                  "detail": "吞吐与两种时延可相反",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "无MTP"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "匹配请求"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "分别测量"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "启用NEXTN"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "校验候选"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "分别测量"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "None · 无投机",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "MTP · 模型内 NEXTN",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "对固定源两格配置做独立文本解析：环境变量和全部共同flags相同，MTP独有6项为NEXTN、steps3、eagle top-k1、draft tokens4，以及speculative MoE两项backend。生成CLI catalog只包含H20的MTP一条默认项；不表示None配方不存在，后者在原配置面板明确存在。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "并行拓扑、max_running_requests128、context-length262144、chunked-prefill-size32768（按作者每attention rank 4096）、Mamba cache size1760（报告每rank220 slots）、max-total-tokens1120000（报告每rank分配）、mem-fraction-static0.70相同。不能把配置概念的容量预算直接当8卡全量可用请求数；还取决于GDN/QSA的异构状态、并发和调度。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "MTP验证候选可能减少主模型round trips，却引入draft KV、验证中间状态和更多计算/通信；不同并发下，排队与每轮候选接受数可能影响TTFT、TPOT和总吞吐。当前数据未分解各原因；不能从单张表直接断言某个kernel或DP coordination引起并发32 TPOT抬升。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：每个并发分开比较吞吐、TTFT、TPOT",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者原始 6 组数据（64 请求/行；每行单次；聚合吞吐，时延 P50）",
+              "columns": [
+                "并发 cap / 策略",
+                "输出 tok/s",
+                "P50 TTFT ms",
+                "P50 TPOT ms"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1 / None",
+                    "106.49",
+                    "150.41",
+                    "7.79"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "1 / MTP",
+                    "240.89",
+                    "165.66",
+                    "2.69"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "8 / None",
+                    "752.10",
+                    "296.78",
+                    "8.15"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "8 / MTP",
+                    "795.49",
+                    "172.72",
+                    "7.63"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "32 / None",
+                    "1418.57",
+                    "1712.78",
+                    "8.88"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "32 / MTP",
+                    "1881.85",
+                    "542.60",
+                    "12.49"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "独立复算 MTP 相对 None 的百分比变化；延迟更低为好",
+              "columns": [
+                "并发 cap",
+                "输出吞吐变化",
+                "TTFT变化",
+                "TPOT变化"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1",
+                    "+126.21%",
+                    "+10.14%",
+                    "−65.47%"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "8",
+                    "+5.77%",
+                    "−41.80%",
+                    "−6.38%"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "32",
+                    "+32.66%",
+                    "−68.32%",
+                    "+40.65%"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "作者每行64请求、1024输入×128输出、4 warmup后flush、temperature0、random-ids、seed42，合计384 measured requests全部成功。固定源码RandomDataset以random offset+i+j模vocab生成连续ID；会影响候选接受和prefix结构，与真实自然语言、长Agent多轮、工具调用不同。",
+              "sourceIndices": [
+                0,
+                1,
+                5
+              ],
+              "basis": "author"
+            },
+            {
+              "type": "table",
+              "caption": "另外两项作者证据，不合并为同一个性能量",
+              "columns": [
+                "指标",
+                "None / MTP",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "GPU显存采样高位",
+                    "60.2 / 67.3 GiB（+7.1 GiB）",
+                    "约5秒nvidia-smi采样，非瞬时真实峰值；同target KV budget"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "MTP mean acceptance length",
+                    "并发1/8/32：3.47 / 3.33 / 3.29",
+                    "不同负载；不是生产接受率，也不等于端到端倍率"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "GSM8K严格最终数字",
+                    "1260/1319 (95.53%) / 1264/1319 (95.83%)",
+                    "同测试一次；要求end_turn，没有推断显著性"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    8
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "宽松末尾数字",
+                    "1272/1319 (96.44%) / 1274/1319 (96.59%)",
+                    "一条None限长，MTP无截断；两组无请求错误"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    8
+                  ],
+                  "basis": "author"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "固定 traffic_metrics.py 对成功请求计算每请求TPOT=(端到端latency−TTFT)/(输出token数−1)，仅输出>1纳入；之后取median。输出吞吐是成功输出长度之和/测量duration，包含并发调度影响。P50 TPOT不是GPU kernel时间、也不是每用户完整生成总时间；不要把不同中位数简单相加当真实P50 E2E。",
+              "sourceIndices": [
+                6,
+                7
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：不同产品的服务目标决定是否采用 MTP",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "低并发关注交互体验时，TTFT与TPOT会竞争；高并发在吞吐、首字等待、逐token节拍、完整请求和尾时延之间权衡。MTP更高的aggregate tok/s未必提高SLO-qualified goodput。作者仅P50，无P95/P99、真实到达序列、并发驻留或每请求SLO统计，无法判断生产收益。",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "BF16权重与FP8 indexer不是FP8权重量化。两策略相同target缓存预算，但MTP额外状态使作者采样显存增加约7.1GiB。实际部署还应考虑PLE offload/pinned host峰值、冷启动、GPU graph额外空间和过载恢复；不能以96GB−67.3GiB直接承诺业务可新增的KV。",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：把它用作 H20 候选方案，而不是直接上线模板",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "在已授权的隔离真实H20环境，固定模型、源码与镜像、Python load path、并行、图配置、缓存预算、请求协议及采样参数。先确认所用镜像确实包含Qwen4相应适配；验证两组可Ready、完整工具调用/输出、冷态/回暖。作者为Python-only配方，不直接替换真实工厂镜像。",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "相同输入分布、会话/共享prefix、请求到达与输出长，A/B比并发和traffic shape，重复轮次并记录P95/P99 TTFT、TPOT、完整输出、SLO-qualified goodput、GPU/Host峰值、KV/acceptance反馈、失败/限长与回退。benchmark flush缓存只限隔离服务；不在生产上直接运行。",
+              "sourceIndices": [
+                1,
+                5,
+                6,
+                7
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立复验：配置差分、目录与算术；另有交互选条件",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站本地 CPU/静态复验，不启动模型",
+              "columns": [
+                "检查",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "H20两配置格",
+                    "共同flags/env完全相同；MTP独有6项",
+                    "具体backend编译/可用性仍需真实硬件"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "CLI catalog",
+                    "一条H20 MTP记录，展开placeholder逐token匹配配置；8GPU",
+                    "None可在配置面板选择，目录只收默认"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "6条原始MDX table",
+                    "正则解析6行，复算9个变化百分比",
+                    "无原始逐请求日志，不能推导尾分位数"
+                  ],
+                  "sourceIndices": [
+                    1
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "准确率/显存差",
+                    "strict +4/1319≈+0.303百分点；宽松+2≈0.152百分点；+7.1GiB",
+                    "无显著性或真实峰值结论"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "固定benchmark源码",
+                    "连续随机ID与成功请求的TPOT/throughput计算语义",
+                    "不执行真实benchmark，不导入模型"
+                  ],
+                  "sourceIndices": [
+                    5,
+                    6,
+                    7
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "上方交互把三项P50门限和最小吞吐作为任选的教学条件，只测试作者已测的并发1/8/32。没有中间并发插值、外推或真实SLO建议；门限通过只表示这张作者中位表的条件符合，并不代表实际生产准入。",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：配方准确只是第一道门，必须独立看完整业务",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议验证门（待执行）",
+              "columns": [
+                "门",
+                "有效证据",
+                "反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "制品/兼容",
+                    "实际镜像版本、导入源、BF16权重/FP8 indexer、TP/DP/EP",
+                    "H20-3e/H200或FP8权重收益套过来"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "调度/资源",
+                    "相同cache budget、真实峰值GPU/Host、Ready与冷启动",
+                    "5s采样未看见尖峰；context 262144当1M"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "配对真实请求、完整输出、工具/结束原因、限制输出",
+                    "HTTP 200或少量GSM8K差异代替完整验收"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    8
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "SLO/收益",
+                    "匹配分布的尾时延、SLO goodput、卡时、回退",
+                    "只看aggregate吞吐；忽略32并发TPOT升"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：从公开单次实验到生产上线的距离",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#63090 截至核对仍Open，作者实测固定8×96GB H20 Python源，不证明正式release、Docker、FP8权重、H20-3e、PD、多节点、H20/NPU其他规格；也没有自然业务重复与trace级完整数据。所有实际服务策略仍须按批准的实验与灰度流程验证。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
