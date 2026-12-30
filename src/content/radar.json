@@ -171018,5 +171018,657 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "mooncake-batch-get-into-memory-ssd-fallback",
+    "kind": "analysis",
+    "title": "Mooncake KV Pool｜内存副本失联但SSD还健康，为什么批量读取仍可能失败？",
+    "summary": "12/30开放#7083：batch_get_into仅对MEMORY TRANSFER_FAIL主键批量刷新一次，选择完整同尺寸LOCAL_DISK，校验/租约后fan-out；独立124组真实局部C++ helper及5项结构检查，不是生产实测。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "GPU 通信",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 PR #7083",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7083",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "开放候选未合并；作者隔离C++ fixture及待运行Linux集成。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "固定原始 RealClient",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/b4246a18182bf8042d7fc66753732c1384990dc1/mooncake-store/src/real_client.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "base b4246a1，原始batch_get_into路径。"
+        }
+      },
+      {
+        "title": "固定候选 RealClient",
+        "url": "https://github.com/xianlubird/Mooncake/blob/d2fa8dfd0f2be49554d60efd5680056182bdfe8c/mooncake-store/src/real_client.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "head d2fa8df，刷新metadata及SSD验证后fan-out。"
+        }
+      },
+      {
+        "title": "固定去重与fan-out helper",
+        "url": "https://github.com/xianlubird/Mooncake/blob/d2fa8dfd0f2be49554d60efd5680056182bdfe8c/mooncake-store/include/batch_read_fanout.h",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "实际局部C++函数用于本站stub CPU验证。"
+        }
+      },
+      {
+        "title": "固定SSD node测试",
+        "url": "https://github.com/xianlubird/Mooncake/blob/d2fa8dfd0f2be49554d60efd5680056182bdfe8c/mooncake-store/tests/ssd_fallback_node.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "注册caller buffers，核对length/byte。"
+        }
+      },
+      {
+        "title": "固定暂停/终止测试驱动",
+        "url": "https://github.com/xianlubird/Mooncake/blob/d2fa8dfd0f2be49554d60efd5680056182bdfe8c/mooncake-store/tests/ssd_fallback_test.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "single/batch/into与pause/crash测试定义；作者未运行完整Linux。"
+        }
+      },
+      {
+        "title": "独立候选 #7084：classic TCP 超时退场",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7084",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake contributor",
+          "status": "attributed",
+          "note": "独立同base候选，非#7083依赖已合入；缓冲区退场须独立核验。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "候选只刷新MEMORY且TRANSFER_FAIL的唯一主key，不能泛化所有错误或所有存储介质。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "同尺寸完整SSD、刷新后的checksum和lease以及重复槽最终fan-out是独立正确性约束。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "Linux集成、设备注册buffer和TCP异步超时退场、真实GPU/NPU均未独立实测，不能从SSD可用推断旧传输已停止。",
+        "sourceIndices": [
+          0,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "为什么A/B/A只需要读两个主键？",
+      "为什么要重新查询且验证尺寸、checksum和lease？",
+      "内存传输错误返回是否证明旧写入已结束？"
+    ],
+    "related": [
+      {
+        "title": "HiCache/Mooncake前缀放置与故障域",
+        "path": "/radar/hicache-mooncake-prefix-placement-failure-domain/"
+      },
+      {
+        "title": "Mooncake RDMA错误边界",
+        "path": "/radar/mooncake-rdma-failure-containment/"
+      },
+      {
+        "title": "异步资源退场契约",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      },
+      {
+        "title": "SGLang Mooncake注册错误",
+        "path": "/radar/sglang-mooncake-registration-failure-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Mooncake #7083开放候选固定base/head、测试定义。作者隔离C++ harness与待执行Linux集成分开。本站真实局部C++函数以stub类型/CPU字节在sanitizer运行，另结构检查；未执行完整Store、网络、设备或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：健康SSD副本也不会自动让批量读成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "当master仍公布失联MEMORY和健康LOCAL_DISK，旧batch_get_into在内存失败后直接传递错误；A/B/A会出现两个A失败，即使SSD有正确副本。候选仅对TRANSFER_FAIL且前选MEMORY的主键刷新一次，合适SSD进入正常验证路径，最终复制到重复目的buffer。",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "不是无条件重试，也不是重新路由到任意磁盘。无符合副本/刷新失败保留原TRANSFER_FAIL；checksum/lease/copy失败保持错误，健康B不重读。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：批量结果槽和物理主传输不是一一对应",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "batch_get_into接收keys/buffers/sizes，预先按选择副本和所需尺寸检查buffer；MEMORY/NOF走直接路径，LOCAL_DISK走本地磁盘处理，普通DISK/部分DFS另走buffer。PlanDuplicateKeys对有效操作按key保留首个primary，其他目的槽稍后依赖原结果。",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "重复key只有一个网络读取，不意味着返回一份结果。每个调用方buffer必须有独立最终长度或错误，复制前应验证primary，而不是看到已排队时预设长度就认为完成。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：刷新失败键、复用正常SSD校验、延后fan-out",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Mooncake：失败主读后的单键回退与批量结算",
+              "caption": "原创双泳道。上面是失败直接结算路径，下面只展示符合条件的A回退。B成功不重复读；无真实时间或设备测量。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "A・B・A",
+                  "detail": "三个caller注册buffer",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "b",
+                  "label": "MEMORY主读",
+                  "detail": "每个唯一key一个主传输",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "A失败/B成功",
+                  "detail": "TRANSFER_FAIL独立结算",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "旧fan-out",
+                  "detail": "A错误传播到重复槽",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "只刷新失败A",
+                  "detail": "单次BatchQuery",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "完整同尺寸SSD",
+                  "detail": "COMPLETE + LOCAL_DISK",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "SSD验证",
+                  "detail": "刷新checksum/lease",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "最终fan-out",
+                  "detail": "仅验证成功才复制；失败传播",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "顺序约束"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "顺序约束"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "原路径 · A错误传播",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 验证后再完成重复槽",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "候选先写入原失败error，再从dedup.primaries收集MEMORY TRANSFER_FAIL。fallback_keys非空时单次BatchQuery，仅从刷新结果选择status COMPLETE、LOCAL_DISK且calculate_total_size == op.total_size的第一个副本。没有候选保留错误。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "queue_local_disk保存fresh query和replica、原caller目的buffer及尺寸；批量SSD读取检查read.failed_keys、VerifyObjectChecksum，再在read尚未检查lease时检查master lease。此时才调用pending_dup_jobs的FanOutDuplicates：primary失败→复制错误；尺寸冲突→INTERNAL_ERROR；copy失败→对应错误；否则返回primary成功长度。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "前置错误的内存传输可能已经部分改写primary buffer，后来的SSD校验失败也不保证primary内容未变。收到失败就不能消费该buffer；重复槽在primary失败时不会执行fan-out。独立 #7084 正在处理classic TCP超时返回后旧receive仍改写caller buffer的风险，不能把#7083的fallback当成所有传输退场已安全。",
+              "sourceIndices": [
+                2,
+                3,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者隔离验证与真实集成待补",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开候选证据",
+              "columns": [
+                "项",
+                "作者结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A/B/A示例",
+                    "原两A TRANSFER_FAIL；候选示例4096/4096/4096",
+                    "描述与隔离fixture，不等于线上"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "实际函数隔离C++",
+                    "5场景/22结果槽，ASan和UBSan通过",
+                    "模拟metadata、传输和SSD"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "Linux集成",
+                    "6个驱动/CTest注册检查；pause/crash完整Store集成等待",
+                    "作者本地无完整Linux二进制"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "注册buffer测试定义",
+                    "4KiB每槽，读后检查长度及内容、unregister、重复键及metadata次数",
+                    "定义已见，未独立运行全集"
+                  ],
+                  "sourceIndices": [
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "当前发布状态",
+                    "#7083 open，#7084亦open",
+                    "不是正式发行或现网可用"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    6
+                  ],
+                  "basis": "pending"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：多一次控制面查询与磁盘读取，不等于减时延",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "对内存故障仍可维持对象可读性，但增加刷新、SSD I/O与校验成本。若初始传输发生超时才返回，fallback并不会缩短其等待；作者没有提供P95/P99或实际端到端收益。",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "恢复后不移除原MEMORY route，这意味着每次新读取仍应按实际健康状态和现网策略判断。重试有限，不应加入无边界循环或吞掉checksum/lease错误。",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产视角：先证明故障域、读结果及缓冲区退场",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "建议记录每key去重主读次数、首次选择medium/epoch、TRANSFER_FAIL、BatchQuery耗时与fresh replica状态/size、SSD读取及checksum/lease结果、fan-out结果和buffer所有权。关联上层请求失败与实际KV cache恢复；只看对象仍在或SSD可读不足。",
+              "sourceIndices": [
+                2
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "针对真实H20/910与RDMA/TCP等，需确认旧传输已经结束/排空，尤其是使用同一注册buffer回退SSD时。#7084独立候选讨论classic TCP 60s门限和排空可能更久，无普遍SLO保证。单请求失败与会话终态要一起看。",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU验证：实际helper与源结构检查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "Clang C++17 ASan/UBSan 实际摘取固定函数，使用stub类型和CPU小bytearray",
+              "columns": [
+                "组",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "27组SSD selector",
+                    "3状态×3介质×3尺寸；仅完整同尺寸LOCAL_DISK选中；另first-match/empty",
+                    "真实SelectLocalDiskFallback"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "81组4-key排列",
+                    "三字母四位遍历，首个主key唯一，重复指向最早槽",
+                    "真实PlanDuplicateKeys"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "16组fan-out",
+                    "primary成功/3种失败×尺寸冲突×copy失败；验证错误优先、copy次数、独立B和重复字节",
+                    "真实FanOutDuplicates，stub copy"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "5项结构",
+                    "限定错误/medium，先写error，refresh→select→queue，SSD读取/校验/lease→fan-out，旧fan-out位置",
+                    "固定源码顺序，非全RealClient运行"
+                  ],
+                  "sourceIndices": [
+                    1,
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "本站编译真实selector/plan/fan-out函数，不启动Mooncake master、网络、GPU/NPU。交互为A/B/A合成演示，展示每条buffer的终态，不提供虚构的服务时延。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：保留错误、版本一致性与传输所有权",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议受控矩阵（未运行生产）",
+              "columns": [
+                "门",
+                "应观察",
+                "反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "只对明确故障回退",
+                    "唯一失败MEMORY key刷新一次、B成功不重试",
+                    "NOF或其他error不盲目回退"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "副本有效性",
+                    "fresh COMPLETE LOCAL_DISK同尺寸",
+                    "尺寸不同/未完成或refresh失败保留原错误"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "数据正确性",
+                    "checksum/lease失败反映到全部依赖槽，复制次数和字节验证",
+                    "失败仍把预设长度当成功"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "设备buffer退场",
+                    "旧传输终止且新读安全，数据最终一致、error时不消费",
+                    "旧receive迟到改写复用buffer"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    6
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "服务SLO",
+                    "同负载故障注入、全量成功与P95/P99、恢复后route一致",
+                    "仅3个buf通过不证明线上SLO"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实故障注入与正式版本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#7083开放未合并，作者全Linux Store测试待执行。实际设备/RDMA/TCP、SSD吞吐、租约并发/数据版本、退场和真实模型SLO未独立证实。不要直接修改线上或把候选当正式版本。",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
