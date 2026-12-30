@@ -1,0 +1,4 @@
+import test from'node:test';import assert from'node:assert/strict';import{gain,gate,gateCases,paired,history,renderAssay}from'../src/lib/assay-walkthrough.ts';
+test('local gain is not stack gain and historical block count ratio',()=>{assert(Math.abs(gain(.2,2)-1/9)<1e-12);assert(gain(.2,1.1,.62,.03)<0);assert.equal(history().remaining,144/456);assert.match(renderAssay('resource','historical',5),/0正式gate失败 \/ undo/);});
+test('three pairs: mean strictly >bar and single-look lower positive, with holdout',()=>{assert(paired([.38,.39,.40]).pass);assert(!paired([-.3,.3,1.1]).pass);assert(!paired([.18,.19,.20]).pass);assert.deepEqual(gateCases.map(c=>gate(c).pass),[true,false,false,false,false]);assert.equal(gate(gateCases[3]).loss,.012);});
+test('paired automatic compound and separate v2 ratio',()=>{const h=history();assert(h.auto>.13&&h.auto<.134);assert.equal(h.total,16604/6116);assert.match(renderAssay('history','baseline',5),/自动四项复合 \+13.3%/);});
