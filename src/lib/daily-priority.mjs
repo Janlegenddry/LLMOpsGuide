@@ -43,3 +43,7 @@ export function chooseDailyPriority(candidates,visibleCount){
  const selected=groups.flatMap(g=>g.length?[g.shift()]:[]);
  return selected.concat(groups.flat().sort(sort)).slice(0,3);
 }
+
+export function priorityExcerptIndex(data){
+ return {version:1,entries:[...priorityMetadata(data)].flatMap(([key,value])=>value.summary?[[key,value.summary]]:[])};
+}

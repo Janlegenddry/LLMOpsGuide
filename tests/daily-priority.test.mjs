@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {priorityMetadata,candidatesForDay,chooseDailyPriority} from '../src/lib/daily-priority.mjs';
+import {priorityExcerptIndex,priorityMetadata,candidatesForDay,chooseDailyPriority} from '../src/lib/daily-priority.mjs';
 const evidence={id:'evidence',blocks:[{type:'table',rows:[{}]}]},acceptance={id:'acceptance',blocks:[{type:'table',rows:[{}]}]};
 const r={id:'report',topics:['SGLang','故障分析','KV Cache'],sources:[{}],report:{sections:[evidence,acceptance,{id:'mechanism'},{id:'experiments'}]}};
 const data={sota:[{id:'api',kind:'api',sources:[{}]},{id:'release',kind:'release',sources:[{}]},{id:'weights',kind:'open-weights',sources:[{}]},{id:'updated',kind:'open-weights',sources:[{}]}],radar:[r,{...r,id:'no-evidence',report:{sections:[acceptance]}},{...r,id:'unrelated',topics:['其他']}],labs:[{id:'one'}]};
@@ -28,4 +28,9 @@ test('priority excerpt preserves the entire published summary including its evid
  assert.equal(candidates.find(x=>x.key==='sota:weight').summary,'已开放权重；许可证限制需核对。');
  assert.equal(candidates.find(x=>x.key==='animations:lab-one').summary,null);
  assert.equal(chooseDailyPriority(candidates,5).length,3);
+});
+
+test('lazy excerpt index only includes actual qualified summaries; no labs or ineligible records',()=>{
+ const x=priorityExcerptIndex({sota:[{id:'weight',kind:'open-weights',sources:[{}],summary:'权重许可见来源。'},{id:'api',kind:'api',sources:[{}],summary:'不列入'}],radar:[{...r,summary:'完整边界。'},{...r,id:'bad',topics:['其他'],summary:'不列入'}],labs:[{id:'one'}]});
+ assert.deepEqual(x,{version:1,entries:[['sota:weight','权重许可见来源。'],['radar:report','完整边界。']]});
 });

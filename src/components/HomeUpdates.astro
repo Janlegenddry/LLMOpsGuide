@@ -17,7 +17,7 @@ const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records
 // Provider disambiguates distinct hosted API events without rewriting their ledger titles.
 const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'+r.id,r.publisher]));
 ---
-<section class="daily-desk" id="today" aria-labelledby="daily-title" data-daily-desk data-site-base={withBase("/")} data-build-generated-at={feed.generatedAt} data-build-day={feed.today} data-build-at={stamp}>
+<section class="daily-desk" id="today" aria-labelledby="daily-title" data-daily-desk data-site-base={withBase("/")} data-build-generated-at={feed.generatedAt} data-build-day={feed.today} data-build-at={stamp} data-priority-excerpts-url={withBase("/api/home-priority-excerpts.json")}>
   <header class="daily-head">
     <div class="daily-heading">
       <div class="daily-eyebrow"><span class="daily-pulse" aria-hidden="true"></span> GUANZHI LIBRARY <span>/</span> 每日阅读入口</div>
@@ -74,7 +74,7 @@ const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'
       </aside>
       <div class="daily-result-nav" data-result-nav hidden><span data-result-summary></span><a href="#daily-filter-controls" data-back-filters>返回筛选 ↑</a></div>
       <ol class="daily-list" id={'daily-all-'+day}>
-        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-api-provider={apiProviders.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason} data-priority-summary={byKey.get(r.key)?.summary||undefined}>
+        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-api-provider={apiProviders.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
           <div class="daily-row-meta"><time datetime={r.at}>{time(r.at)}</time><span class="daily-badge" data-tone={r.category}>{categoryMap.get(r.category)}</span><span class="daily-change" data-kind={r.change}>{r.change==='updated'?'更新':r.sourceDate&&r.sourceDate<r.day?'补录':'新增'}</span></div>
           <div class="daily-row-main"><a href={withBase(r.href)} aria-label={apiProviders.has(r.key)?r.title+' · '+apiProviders.get(r.key):undefined}>{r.title} <span aria-hidden="true">↗</span></a>{apiProviders.has(r.key)&&<small class="daily-api-provider">渠道：{apiProviders.get(r.key)}</small>}{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':r.category==='aihot'?'最早原帖日期':'原始日期'} {r.sourceDate}</small>}{pairs.filter(pair=>pair.primaryKey===r.key).map(pair=>{const alias=records.find(x=>x.key===pair.aliasKey)!;return <small data-related-event={pair.aliasKey} hidden><a href={withBase(alias.href)}>{pair.kind==='aihot'?'亦见 AIHOT 原帖观察':'关联状态同步（'+alias.title+(apiProviders.has(alias.key)?' · '+apiProviders.get(alias.key):'')+'）'} ↗</a></small>})}</div>
 
@@ -102,6 +102,35 @@ if(desk){
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  const buttons=[...desk.querySelectorAll<HTMLButtonElement>('[data-day]')],filters=[...desk.querySelectorAll<HTMLButtonElement>('[data-cat]')],panels=[...desk.querySelectorAll<HTMLElement>('[data-panel]')];
  const buildDay=desk.dataset.buildDay!;
+ // The three initial excerpts are in SSR. Fetch remaining reviewed summaries
+ // only when reading state/date actually selects a different recommendation.
+ const priorityExcerpts=new Map<string,string>();
+ for(const item of desk.querySelectorAll<HTMLElement>('[data-priority-key]')){
+  const excerpt=item.querySelector<HTMLElement>('[data-priority-excerpt]');
+  if(item.dataset.priorityKey&&excerpt?.textContent)priorityExcerpts.set(item.dataset.priorityKey,excerpt.textContent);
+ }
+ let priorityExcerptsPending=false,priorityExcerptsLoaded=false;
+ function updatePriorityExcerpt(item:HTMLElement){
+  const excerpt=item.querySelector<HTMLElement>('[data-priority-excerpt]');
+  if(!excerpt)return;
+  const summary=priorityExcerpts.get(item.dataset.priorityKey||'')||'';
+  excerpt.textContent=summary;excerpt.hidden=!summary;
+ }
+ function loadPriorityExcerpts(){
+  if(priorityExcerptsLoaded||priorityExcerptsPending)return;
+  priorityExcerptsPending=true;
+  fetch(desk!.dataset.priorityExcerptsUrl!).then(async res=>{
+   if(!res.ok)throw Error('摘要索引暂不可用');
+   const data=await res.json();
+   if(data.version!==1||!Array.isArray(data.entries)||data.entries.length>10000)throw Error('摘要索引格式错误');
+   for(const pair of data.entries){
+    if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||! /^(radar|sota):[a-z0-9-]+$/.test(pair[0])||typeof pair[1]!=='string'||!pair[1].trim()||pair[1].length>1600)throw Error('摘要条目格式错误');
+   }
+   for(const [key,summary] of data.entries)priorityExcerpts.set(key,summary);
+   for(const item of desk!.querySelectorAll<HTMLElement>('[data-priority-key]'))updatePriorityExcerpt(item);
+  }).catch(()=>{/* Actual title, reason and direct link remain usable. */}).finally(()=>{priorityExcerptsPending=false;priorityExcerptsLoaded=true;});
+ }
+
  const mobileDay=desk.querySelector<HTMLSelectElement>('[data-mobile-day]')!,mobileCat=desk.querySelector<HTMLSelectElement>('[data-mobile-cat]')!,queryInput=desk.querySelector<HTMLInputElement>('[data-daily-query]')!,queryClear=desk.querySelector<HTMLButtonElement>('[data-query-clear]')!;
  const anchorDay=()=>dailyAnchorDay(location.hash,panels.map(p=>p.dataset.panel!));
  const initialAnchor=anchorDay();let day=initialAnchor||today,cat='all',query='';
@@ -174,7 +203,7 @@ if(desk){
    // Explicit category/read filters are authoritative; do not leak unrelated
    // items or make a manually marked item reappear as a recommendation.
    const unread=rows.filter(r=>!r.hidden&&!reading.isAlreadyRead(r));
-   const candidates=unread.flatMap((r,index)=>r.dataset.priorityKind?[{key:r.dataset.key!,kind:r.dataset.priorityKind,score:Number(r.dataset.priorityScore),reason:r.dataset.priorityReason!,summary:r.dataset.prioritySummary||null,index}]:[]);
+   const candidates=unread.flatMap((r,index)=>r.dataset.priorityKind?[{key:r.dataset.key!,kind:r.dataset.priorityKind,score:Number(r.dataset.priorityScore),reason:r.dataset.priorityReason!,index}]:[]);
    const picks=cat==='all'&&reading.getFilter()==='all'&&!terms?chooseDailyPriority(candidates,unread.length):[];
    priority.hidden=!picks.length;
    if(picks.map(p=>p.key).join('|')!==[...list.children].map(el=>(el as HTMLElement).dataset.priorityKey).join('|')){
@@ -183,9 +212,10 @@ if(desk){
     for(const pick of picks){
      const row=rows.find(r=>r.dataset.key===pick.key)!,original=row.querySelector<HTMLAnchorElement>('.daily-row-main a')!;
      const copy=tmpl.content.cloneNode(true) as DocumentFragment,li=copy.querySelector('li')!,link=li.querySelector('a')!;
-     li.dataset.priorityKey=pick.key;link.setAttribute('href',original.getAttribute('href')!);link.textContent=original.textContent;li.querySelector('small')!.textContent=pick.reason;const excerpt=li.querySelector<HTMLElement>('[data-priority-excerpt]')!;excerpt.textContent=pick.summary||'';excerpt.hidden=!pick.summary;list.append(copy);
+     li.dataset.priorityKey=pick.key;link.setAttribute('href',original.getAttribute('href')!);link.textContent=original.textContent;li.querySelector('small')!.textContent=pick.reason;updatePriorityExcerpt(li);list.append(copy);
     }
    }
+   if(picks.some(p=>p.kind!=='lab'&&!priorityExcerpts.has(p.key)))loadPriorityExcerpts();
    const nav=panel.querySelector<HTMLElement>('[data-result-nav]')!;nav.hidden=count<=6;nav.querySelector('[data-result-summary]')!.textContent=(mobileCat.selectedOptions[0]?.dataset.label||'全部')+' · '+count+' 条';
    const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?(categoryRows.length?'此阅读状态暂无内容。':terms?'当前标题或渠道关键词与栏目没有匹配。':'该栏目当天暂无更新。'):'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
   }
