@@ -61534,6 +61534,858 @@
   },
   {
     "schemaVersion": 1,
+    "id": "unison-shared-fabric-slo-expansion-contract",
+    "kind": "analysis",
+    "title": "Unison：扩容搬权重时，为什么保护旧 Decode 反而可能降低全局 SLO？",
+    "summary": "公开Unison论文：把旧副本NCCL进度、新副本权重传输/初始化、队列请求TTFT与TPOT交集放到同一时间轴。复核六GPU受限链路的作者结果、真实违约取舍与跨QP在途字节；不是目标生产性能或弹缩部署方案。",
+    "publishedAt": "2026-12-10",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "GPU 通信",
+      "服务调度",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Unison v1：SLO-driven bandwidth scheduling",
+        "url": "https://arxiv.org/html/2612.16457v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Unison authors (Hunan University / Ant Group)",
+          "status": "attributed",
+          "note": "固定预印本v1，§3–5、表1–3，作者六GPU测试床，不是本站/生产实测。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "arXiv 版本与日期",
+        "url": "https://arxiv.org/abs/2612.16457v1",
+        "review": {
+          "category": "paper",
+          "publisher": "Unison authors",
+          "status": "attributed",
+          "note": "公开原文已查阅；不等价作者原型或本文的目标环境实测。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "ModelExpress 官方项目",
+        "url": "https://github.com/ai-dynamo/modelexpress",
+        "review": {
+          "category": "community",
+          "publisher": "NVIDIA Dynamo",
+          "status": "attributed",
+          "note": "公开原文已查阅；不等价作者原型或本文的目标环境实测。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "BurstGPT 开放 trace 项目",
+        "url": "https://github.com/HPMLL/BurstGPT",
+        "review": {
+          "category": "community",
+          "publisher": "BurstGPT authors",
+          "status": "attributed",
+          "note": "公开原文已查阅；不等价作者原型或本文的目标环境实测。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "R-Fork：权重经 peer-to-peer 加载的公开方案",
+        "url": "https://www.lmsys.org/blog/2025-12-10-rfork",
+        "review": {
+          "category": "blog",
+          "publisher": "SGLang / Ant Group DeepXPU",
+          "status": "attributed",
+          "note": "公开原文已查阅；不等价作者原型或本文的目标环境实测。"
+        },
+        "publishedAt": "2025-12-10",
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "同一请求的TTFT、TPOT交集定义与旧服务分层保护不一样；公开Llama对照联合达标提高，TPOT达标率下降。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "控制器读回、loader有界在途字节和最终物理完成是三个不同证据；不能将作者窗大小和排空时间外推。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "没有核实目标SGLang/H20/Ascend或Unison固定原型源码。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为什么优先NCCL可能使队列持续增长？",
+      "联合达标改善是否证明旧流完全无损？",
+      "撤回权重带宽之后还需要哪些资源收据？"
+    ],
+    "related": [
+      {
+        "title": "请求级SLO与goodput共同分母",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "Ready 与真实首请求覆盖",
+        "path": "/radar/inference-ready-first-request-warmup-coverage/"
+      },
+      {
+        "title": "Mooncake在途窗口",
+        "path": "/radar/mooncake-batchget-inflight-window/"
+      },
+      {
+        "title": "Nimbus过载准入与承诺",
+        "path": "/radar/nimbus-certified-commitment-inference-overload/"
+      },
+      {
+        "title": "多机 RDMA 与 hostNetwork",
+        "path": "/radar/multinode-inference-rdma-hostnetwork-transport/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定公开论文v1与公开组件、trace、R-Fork项目证据。原作者的六GPU受控实验、真实trace缩放、数值与限制完全分开；本站纯CPU教学算术17显式断言，未执行真实设备、通信、模型、NIC或生产环境。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：优先保住每个正在生成的请求，不一定保住整个服务",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "扩容时从在线副本借用高速计算网络拉取权重，会和原副本的跨机通信竞争。只给推理固定最高优先级可保护既有 Decode，却可能让新副本迟迟未就绪、队列爆长、TTFT违约。Unison研究按同一批请求的TTFT与TPOT联合达标预测决定借多少带宽。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "这个机制不等同自动弹缩或单一 RDMA 加速，也不保证每条在线流都不受损。论文的Llama受控对照里，联合达标改善同时TPOT达标率从100%降至98.55%。如果业务不允许已接纳的高优先级流退化，额外的守护与分层约束是服务侧验收条件。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对推理SRE最有用的不是直接套用比例，而是把旧副本SLO、新副本真正可入流时间、权重传输在途字节、恢复原限速后的真实网络/服务状态分成独立收据。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：两张网络、三个就绪阶段",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "弹性启动可由持久存储读取模型，或借用已有计算网络进行权重 peer-to-peer。R-Fork 与ModelExpress是公开的此类研究/组件；Unison论文只研究共享计算链路上的带宽调度，原有平台仍负责触发扩容、选择传输路径和请求路由。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "旧副本TP/跨机NCCL为正在执行的请求提供进度，新副本的所有权重分片到齐之后，还需图恢复/引擎初始化和实际请求准入。这三个时刻不能合并为下载结束。PD场景论文从已有D节点拉权重，P节点的KV传输并不在本例受管源NIC的同一个配置范围。"
+            },
+            {
+              "type": "table",
+              "caption": "作者评测边界：不是线上H20/910",
+              "columns": [
+                "维度",
+                "原作者设置",
+                "外推限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "设备",
+                    "6台单GPU Quadro RTX4000 8GiB，ConnectX-6 Dx 200Gbps RoCEv2，vLLM0.19.1/NCCL2.27.5/CUDA12.9，PD加NIXL0.9.0",
+                    "不是生产大模型或目标H20/910"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "刻意共享窄链路",
+                    "Qwen每source交换机出向shaping 5Gbps、Llama10Gbps；裸200Gbps两NIC下3.4GB权重约70ms",
+                    "为了把权重搬运和既有推理重叠延长到数秒，不等价200Gbps实际拥塞"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "模型与切分",
+                    "Qwen3-1.7B、Llama3.2-3B；每个replica跨两个server TP2；PD为P/旧D/新D各2",
+                    "不验证大模型多卡/跨异构rank"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "负载及SLO",
+                    "4段BurstGPT真实trace按容量缩放，4请求排队0.5s触发扩容；8并发1024in/256out暖态参照，名义TTFT=5×、TPOT=2×参照",
+                    "不是不缩放线上流量，也不是用户实际SLO"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：同一时间线同时预测旧服务和新容量",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "共享链路分配：旧副本在服务，新副本在启动",
+              "caption": "原创逻辑图；源端NIC是两类流共同瓶颈，非实测时序。PD的P→D KV不自动视为本例受管NCCL流。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "active",
+                  "label": "旧副本在途请求",
+                  "detail": "TP/Decode工作持续运行，消费跨机NCCL资源。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "share",
+                  "label": "受管源NIC",
+                  "detail": "保留硬件优先级；权重保留份额α，推理cap为(1−α)B。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "progress",
+                  "label": "旧请求进度",
+                  "detail": "TPOT与释放slot的时刻受到影响。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "finish",
+                  "label": "旧请求完成",
+                  "detail": "按同一请求判断完整完成及两个SLO。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "source",
+                  "label": "已知权重源",
+                  "detail": "已有副本匹配rank提供分片，不等于任意复制。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "rdma",
+                  "label": "权重RDMA拉取",
+                  "detail": "在共享源NIC低优队列搬运，需结算在途字节。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "shards",
+                  "label": "所有分片齐套",
+                  "detail": "最慢 rank决定总结束；单分片成功不是整个副本就绪。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "new",
+                  "label": "新replica接流",
+                  "detail": "Graph恢复/引擎初始化后，真实接收到达请求。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "active",
+                  "to": "share",
+                  "label": "NCCL高优"
+                },
+                {
+                  "from": "share",
+                  "to": "progress",
+                  "label": "分配影响速率"
+                },
+                {
+                  "from": "progress",
+                  "to": "finish",
+                  "label": "真实终态"
+                },
+                {
+                  "from": "source",
+                  "to": "rdma",
+                  "label": "matching rank"
+                },
+                {
+                  "from": "rdma",
+                  "to": "shards",
+                  "label": "全部完成"
+                },
+                {
+                  "from": "shards",
+                  "to": "new",
+                  "label": "初始化后接流"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧服务",
+                    "tone": "compute",
+                    "nodeIds": [
+                      "active",
+                      "share",
+                      "progress",
+                      "finish"
+                    ]
+                  },
+                  {
+                    "title": "新容量",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "source",
+                      "rdma",
+                      "shards",
+                      "new"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "JSAM对相同请求集合比较保持当前份额、离散常量份额和一次切换份额。预计新达标一条记+1、失去达标一条记−1，收益在双指标均达标的交集上计算。预测净增大于0才调整当前控制周期份额；并列取预计总TTFT更低者。这是在线预测，不是已有请求不可违约的硬承诺。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "控制器每125ms采快照，异步求解；受管源NIC将推理TC7限制为(1−α)B，权重TC0低优可用保留及推理未占用带宽。变更前仍检查transfer是否有效，实际cap读回；α=0、搬完或取消恢复原strict priority。论文原型用Linux DCB netlink实现，本页不提供生产配置修改。"
+            },
+            {
+              "type": "diagram",
+              "title": "撤回控制与物理在途字节：不是写一个新cap就立即结束",
+              "caption": "原创控制与数据收据分层，论文的credit是每loader跨其QP，非所有系统的全局上限。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "sample",
+                  "label": "采样",
+                  "detail": "旧req、队列/剩余输出、剩余权重和当前配置。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "predict",
+                  "label": "同队列模拟",
+                  "detail": "同集合常量/一次切换计划，比较净达标数量。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "apply",
+                  "label": "应用与读回",
+                  "detail": "仅仍active且改变份额执行；NIC配置回读。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "reflect",
+                  "label": "监测真实效果",
+                  "detail": "实际TTFT/TPOT、旧请求与新Ready时间。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "posted",
+                  "label": "已提交P",
+                  "detail": "多QP都计入一个loader的posted累计字节。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "done",
+                  "label": "已完成C",
+                  "detail": "按CQ完成回收credit；不能凭本地cap改变提前扣掉。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "credit",
+                  "label": "P−C+m≤W",
+                  "detail": "达到上限就不再submit新的m bytes。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "drain",
+                  "label": "撤回后确认",
+                  "detail": "最后RDMA completion再测实际流量恢复，区分图初始化。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "sample",
+                  "to": "predict",
+                  "label": "异步快照"
+                },
+                {
+                  "from": "predict",
+                  "to": "apply",
+                  "label": "正收益才换"
+                },
+                {
+                  "from": "apply",
+                  "to": "reflect",
+                  "label": "读回与实测"
+                },
+                {
+                  "from": "posted",
+                  "to": "done",
+                  "label": "真实completion"
+                },
+                {
+                  "from": "done",
+                  "to": "credit",
+                  "label": "归还credit"
+                },
+                {
+                  "from": "credit",
+                  "to": "drain",
+                  "label": "有界未完成"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "控制层",
+                    "tone": "control",
+                    "nodeIds": [
+                      "sample",
+                      "predict",
+                      "apply",
+                      "reflect"
+                    ]
+                  },
+                  {
+                    "title": "数据层",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "posted",
+                      "done",
+                      "credit",
+                      "drain"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：联合达标提高，但旧服务的尾部可能变差",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "论文表1–3的匹配条件（作者测量）",
+              "columns": [
+                "场景/策略",
+                "Joint TTFT∧TPOT",
+                "TTFT / TPOT attainment",
+                "P95 TTFT秒 / TPOT毫秒"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "PD Qwen SP",
+                    "58.85%",
+                    "58.85% / 100%",
+                    "6.73 / 18.85"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "PD Qwen Unison",
+                    "93.49%",
+                    "93.49% / 100%",
+                    "4.40 / 24.58"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "PD Llama SP",
+                    "84.22%",
+                    "84.22% / 100%",
+                    "7.35 / 21.85"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "PD Llama Unison",
+                    "93.70%",
+                    "94.15% / 98.55%",
+                    "5.79 / 26.89"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同置 Qwen 严格0.7×SLO SP",
+                    "49.22%",
+                    "57.92% / 88.22%",
+                    "6.35 / 19.94"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同置 Qwen 严格0.7×SLO Unison",
+                    "77.76%",
+                    "93.35% / 84.41%",
+                    "4.01 / 26.28"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "按公开表复算，PD Qwen联合+34.64百分点（约1.589×），但TPOT P95也变高；PD Llama联合+9.48个百分点，确实有TPOT违约增加，不能表述成两项都改善。名义SLO同置作者报100%对85.42%，消融图同置99.78%为另一轮观察；不拼接。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者的128KiB窗使用64KiB WR，每个loader跨相应QP；5/10Gbps下中位weight goodput到4.10/8.17Gbps（约配额91%），最大撤回至最后RDMA completion1.33/1.10ms；2MiB窗无goodput增量，最大6.71/3.66ms。12次撤回/窗/链路，这不是目标硬件或服务尾时延。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：最优联合数量不自动等于已接纳请求的公平性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果可接纳的资源更快到达，短时间暂停一部分旧副本速率可能让更多队列请求达标，但不能从联合平均收益证明旧流总是公平。对于不可牺牲的高优流，把分层SLO/最大单请求退化或错误阈值独立作为候选过滤；无真实证据不能扩大范围。此为服务侧建议，不是论文原型的已实现功能。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者链路敏感性：5→10Gbps时，同置严格SLO相比最强基线的优势约15.5→0.5个百分点，说明当瓶颈缓解，严格优先也能更快搬运。相同模型容量、同位置、不同链路负载会改变最值得做的优化。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "该方案统一为共同α，异构link/不均匀分片要按最慢shard考虑，论文仅讨论扩展，未验证异构per-source分配。KD/KV迁移与权重大规模复制可共用物理设备但流量类型/可用语义不同。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "落地：不负责弹缩算法，也能定义扩容期间的稳定性承诺",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "从SRE视角，先确认网络来源、接收节点、rank绑定、共享瓶颈和真正服务期；区分加载开始/分片完成、Graph恢复、Pod Ready、真实客户端首个完整有效响应。用同一个扩容事件ID关联已有和新增副本，保留版本、请求长度及流状态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "实际运营最重要的观察：旧副本合格goodput、新副本可接合格请求时间，队列积压与完成分母，老/新请求的TTFT+TPOT交集及尾部、网络类别的在途字节与最后completion、撤回后实际cap/流量是否恢复。GPU均值和NIC平均带宽无法独立回答这些问题。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "典型反例：正在加载现有副本的peer权重时旧流超时；即使新副本很快Ready，也需要检查已接纳流的业务完整性和取消结算。仅有网络cap成功返回或带宽监控下落，不证明旧RDMA完成或旧资源安全。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：本站独立算术与最小教学反例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站纯CPU fixture.py 17个显式断言及请求集合长度guard，不是JSAM实现或原作者GPU再现。教学4条同身份请求：strict下前两达标后两未；假设强制权重方案把后两变达标却使第一条TPOT失败，联合3/4净+1；另一方案四条达标净+2。前者即使有正收益，若要求保护已接纳第一条仍可独立拒绝。"
+            },
+            {
+              "type": "table",
+              "caption": "独立算术对照（合成条件，不能代替物理验证）",
+              "columns": [
+                "输入",
+                "算术结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "10Gbps, α=40%",
+                    "推理cap6Gbps、权重保留4Gbps",
+                    "不是实测流量，闲置时权重可取得更多"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "窗128KiB、WR64KiB",
+                    "可同时提交2个WR；第三个等待CQ归credit",
+                    "跨loader所管QP，与全局多源上限不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "128KiB有效4.5Gbps",
+                    "纯序列化约0.233ms",
+                    "不等价实测撤回、排队或最后CQ的1.33ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Llama公开表94.15% /98.55% /93.70%",
+                    "仅TTFT0.45%、仅TPOT4.85%、两项皆未1.00%",
+                    "由舍入后的公开交集复算，不是原始请求明细"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "一个shard未完成 / 全到但引擎未初始化",
+                    "均不可宣称可接入服务",
+                    "必须实际客户端验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [],
+              "text": "必须通过授权的隔离环境、同源同版本同拓扑对照、代表性的流量曲线、相同SLO及真实请求完整性后，才可能评估业务适配；未执行NIC变更、RDMA、真实模型或生产请求。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：正收益预测与真实结果不能互相替代",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议门禁（未在线验证）",
+              "columns": [
+                "维度",
+                "必须独立留存",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "共同分母",
+                    "同一offered集合、同版本、同流量、同TTFT/TPOT定义及完整终态",
+                    "只看TTFT/TPOT各自成功率，或漏掉取消/超时"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "旧副本保护",
+                    "按优先级/租户、已接纳请求、普通队列分别对照P95/P99、错误",
+                    "不能容忍的既有流退化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "新副本容量",
+                    "全部rank权重收据、初始化、实际入流、有效完整结果",
+                    "只看分片/Ready即算容量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "控制与撤回",
+                    "采样延迟、求解完成、cap读回、post−complete、最后completion及真实恢复",
+                    "只凭控制返回或等待固定时长即认为安全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回滚和范围",
+                    "严格优先恢复、旧/新流正确性、错配隔离，评估瓶颈是否存在",
+                    "拓扑/卡型未验证或无真实SLO对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者的125ms控制周期，在171决策中平均snapshot到结果10.66ms；单核1000请求重放P95约52.40ms。控制延迟需在目标请求规模、当前硬件和真实多源拓扑重测，不以论文均值保证实际每轮及时。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界：预印本的原型不是正式引擎功能",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "来源为公开预印本 arXiv:2612.16457v1（12月10日），作者属公开大学及企业研究合作。未找到并核实Unison原型固定源码，公开ModelExpress或R-Fork并不证明它们已经包含论文JSAM实现。未执行用户公司的内部调度、NIC、机房或模型服务。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "还需验证目标H20、昇腾910、实际SGLang/Ascend、RDMA/NCCL竞争、跨机部署网络、故障与崩溃的撤回结算、多优先级场景；论文0.19.1小模型测试床结果不直接外推。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "llmd-curvebender-pd-revision-rollout-contract",
     "kind": "analysis",
     "title": "推理服务滚动升级：llm-d真实生产如何让P/D同版本、逐组排空而持续服务？",
