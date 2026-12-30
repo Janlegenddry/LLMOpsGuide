@@ -1034,6 +1034,59 @@ export const fieldPaths: FieldPath[] = [
     boundary:'公开 vLLM #78980 的测试为CPU tiering；Mooncake TCP是不同实现和传输链路。本站局部源代码复验不代表H20/910或用户实际共享KV架构已复现、可直接改配置。',
   },
 
+  {
+    id:'pd-cancellation-health-stall',short:'断连风暴与探针卡顿',symptom:'P/D 压测集中取消后 Decode 的 /health 卡顿，liveness 先于业务恢复重启实例',
+    question:'是 APIServer 输出洪峰饿死 event loop、未派发 P 的 D 接收等待，还是实质 engine 故障？',
+    first:'冻结一次隔离的取消压测，按同一时间轴记录请求终态、APIServer CPU/事件处理、EngineCore与device进展、P dispatch与D receive所有权、/health及探针动作。不能从 /health 无响应推断 GPU/NPU 已挂，也不能因进程尚在就宣布服务健康。',
+    evidence:[
+      {name:'业务与探针',look:'同一实例并发断连时间、完整请求终态、HTTP/SSE 与 heartbeat、readiness移出及恢复、liveness触发与SIGTERM；探针恢复不等于终止流程撤销。'},
+      {name:'控制与数据责任',look:'父/子request attempt、proxy是否安装dispatch task、等待/迟到callback、410+marker、实际D connector版本、混合错误与 D receive终态；两端都更新才有新版确认。'},
+      {name:'真正的执行和压力',look:'APIServer事件循环CPU/采样栈/统计输出频率、EngineCore设备进展、所有rank/allocator/ACK、真实业务恢复。区分控制面输出洪峰和数据plane阻塞。'},
+    ],
+    branches:[
+      {condition:'P明确从未dispatch且新proxy和新D识别精确marker，D仍等不存在的DONE',next:'核查未派发取消路径与既有 failed-receive；用未知ID、普通410、已派发或错误歧义负控保证不提前重用旧buffer。'},
+      {condition:'APIServer高CPU输出洪峰或真实engine未推进，缺少取消链关系',next:'分别排查 event-loop饥饿、同步统计/反序列化、引擎进度与探针状态；不能把取消候选当作所有liveness事故的修复，真实故障恢复需单测。'},
+    ],
+    links:[
+      {stage:'原理',title:'P/D 交接：数据与控制面分开',href:'/labs/harnessworld/pd-mooncake/',task:'区分请求身份、KV传输、控制消息完成与Decode可接管，不用HTTP代替RDMA终态。'},
+      {stage:'公开案例',title:'A3 断连风暴探针故障与未派发取消候选',href:'/radar/ascend-mooncake-pd-undispatched-cancellation-marker-contract/#report-evidence',task:'阅读真实A3 issue的event-loop分析和probe规避，不将#29474虚拟stats-only计数当生产修复。'},
+      {stage:'动手验证',title:'Proxy/D 双版本与410 marker负控',href:'/radar/ascend-mooncake-pd-undispatched-cancellation-marker-contract/#report-experiments',task:'切换两端版本、未派发/已派发、tombstone淘汰、错误头与不确定性归并，检查提前结束资格。'},
+      {stage:'补充反例',title:'Mooncake TCP timeout 与迟到写入',href:'/radar/mooncake-classic-tcp-store-timeout-buffer-drain/#report-mechanism',task:'时序里逻辑取消并不等于旧传输完成，资源回收须独立证明。'},
+    ],
+    quiz:{context:'教学：大量客户端断连后，/health 无响应，APIServer CPU忙，EngineCore仍有统计输出。一个迟到 callback 仅返回404，没有可靠未派发证明。',question:'哪项判断最稳妥？',choices:[
+      {label:'404表示P绝未写入，立即释放D全部接收buffer。',feedback:'未知ID或已派发后的迟到同样会404，不能排除旧写。'},
+      {label:'先分开定位APIServer事件循环与引擎进展，继续核对P/D所有权和真实恢复。',feedback:'正确。探针、引擎、取消责任和资源终态是不同证据。'},
+      {label:'进程仍存在，所以永久禁用所有liveness检查。',feedback:'不能从单次自愈推导所有真正故障；需分别验收业务readiness与需要恢复的真实liveness。'},
+    ],correct:1},
+    boundary:'公开 issue #29363 的现场probe规避与 #29474 OPEN 局部取消候选是不同证据；本站48项局部AST/asyncio不证明真实A3/910或生产健康恢复，不能直接变更探针/超时策略。',
+  },
+  {
+    id:'post-verify-graph-fallback',short:'投机图静默降级',symptom:'投机解码仍开启，旧请求形态稳定，但新 batch shape 变慢或 host开销上升',
+    question:'post-verify graph 是否由 reserve 溢出导致新 key admission 降级，而非模型所有CUDA graph关闭？',
+    first:'固定同版本SGLang、模型、draft配置、采样mix、TP rank和请求到达形态。查清实际post-verify graph开关、key构成、capture/warm-up/replay/eager分类和每rank pool allocator记录，不能仅凭batch size或总体GPU利用率归因。',
+    evidence:[
+      {name:'图键与负载形态',look:'记录batch size、sampling mode、draft shape、logits buffer和已捕获key；区分新key、已有key、warmup与真实eager，虚假命中或仅一次输出不算稳定收益。'},
+      {name:'reserve与TP一致性',look:'对齐每rank capture前后 large_pool reserved、local growth、CPU TP MAX、bound变化与已有key数；只有本地增长rank触发warning，其他rank也可能降到64。'},
+      {name:'性能与质量',look:'真实设备、相同负载、匹配冷暖，比较实际replay/eager数量、acceptance length、TTFT/TPOT、完整输出、goodput及实际峰值显存；候选只改日志不改机制。'},
+    ],
+    branches:[
+      {condition:'发生 reserve overflow，所有rank的bound由256降到64，未知key回退eager',next:'核对错误发生的shape和新/旧key，记录已缓存数量并验证真实SLO；不要把64当作 GPU batch上限或旧图全部失效。'},
+      {condition:'没有growth或仅首次warmup、已有key正常replay',next:'保留候选替代假设，包括dispatch/queue、采样/校验时间和kernel；同负载只改变一项条件测试，不因graph告警直接改draft参数。'},
+    ],
+    links:[
+      {stage:'原理',title:'投机解码与请求生成',href:'/labs/harnessworld/four-optimizations/',task:'区分draft proposal、target verify、acceptance和生成链路，不以draft步数等同服务吞吐。'},
+      {stage:'公开案例',title:'EAGLE graph pool reserve 与提前降级',href:'/radar/sglang-eagle-post-verify-graph-reserve-fallback-evidence/#report-evidence',task:'核对已合并#51057的microbench与#63187仅增加的warning，明确不同实验。'},
+      {stage:'动手验证',title:'graph key bound与local/peer增长',href:'/radar/sglang-eagle-post-verify-graph-reserve-fallback-evidence/#report-experiments',task:'操控reserve、peer增长、已缓存197/新key，观察所有rank一致降级和旧key保留。'},
+      {stage:'补充反例',title:'自适应EAGLE：不可达的 graph capture',href:'/radar/sglang-adaptive-eagle-reachable-graph-capture/#report-mechanism',task:'区分哪些shape根本不会运行与哪些运行时未进入capture，验证资源预算。'},
+    ],
+    quiz:{context:'教学：一个TP rank capture扩张，另一个没有本地warning；所有rank bound由256降到64，已有197个keys。新的key被拒绝，但此前的一条请求仍正常。',question:'哪个解释最准确？',choices:[
+      {label:'所有CUDA graph都关闭了，batch只能到64。',feedback:'这里仅限制post-verify新key准入，非模型全部图也非batch上限。'},
+      {label:'哪个rank没warning就没降级，可独立继续增加key。',feedback:'MAX投票要求TP组一致，局部warning不是各rank决策。'},
+      {label:'已有key不被删除；未知key拒绝，所有rank一致，真实服务收益尚需匹配对照。',feedback:'正确。已有197与新上限64可以同时存在，日志只帮助定位。'},
+    ],correct:2},
+    boundary:'#51057已合并、#63187 OPEN；公开GB300/VR200和本站模拟控制流不是用户实际H20/910设备、正式镜像或真实ITL/TPOT收益。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

@@ -35,5 +35,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('Responses 截断','request'),['input-semantic-integrity']);
  assert.deepEqual(ids('invalidated pending','cache'),['kv-pending-pin-pressure']);
  assert.deepEqual(ids('invalidated pending','request'),[]);
+ assert.deepEqual(ids('取消风暴','cache'),['pd-cancellation-health-stall']);
+ assert.deepEqual(ids('graph key bound','performance'),['post-verify-graph-fallback']);
+ assert.deepEqual(ids('graph key bound','request'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
