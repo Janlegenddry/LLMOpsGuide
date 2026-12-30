@@ -195782,5 +195782,1300 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-spec-draft-parent-kv-history-index-gate",
+    "kind": "analysis",
+    "title": "投机解码树｜父分支 KV 串行读错真实存在，为何 4B 模型接受长度几乎没提升？",
+    "summary": "SGLang#62646/#62649：top-k>1/至少3步，选中parent的历史读索引应随分支移动。T4 toy 5.109→5.620；真实A10 4B pair 2.971→2.974。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #62646：draft tree父分支KV错配和真实模型负结果",
+        "url": "https://github.com/sgl-project/sglang/issues/62646",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang community",
+          "status": "attributed",
+          "note": "开放候选源代码、作者控制试验及历史候选"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #62649：Triton packed KV读索引的候选修正",
+        "url": "https://github.com/sgl-project/sglang/pull/62649",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "开放候选源代码、作者控制试验及历史候选"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #62649 公开源码差异",
+        "url": "https://github.com/sgl-project/sglang/pull/62649/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "开放候选源代码、作者控制试验及历史候选"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "历史 #8409：复制父KV的早期候选（已关闭）",
+        "url": "https://github.com/sgl-project/sglang/pull/8409",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "开放候选源代码、作者控制试验及历史候选"
+        },
+        "publishedAt": "2025-07-27",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "独立问题 #61392：STANDALONE 首token布局",
+        "url": "https://github.com/sgl-project/sglang/pull/61392",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "开放候选源代码、作者控制试验及历史候选"
+        },
+        "publishedAt": "2026-12-25",
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "多分支draft执行row与逻辑父分支必须分开；索引归属要与历史一致。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "真实接受长度增益可能小于额外执行开销；不能用toy结果或其他backend替代验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "实际生产模型、H20/NPU及正式版本收益尚未验证。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "为什么top-k1不是这个问题的形态？",
+      "为什么先前所有历史而不是最后一层都要跟随parent？",
+      "为什么真实4B几乎无改善？"
+    ],
+    "related": [
+      {
+        "title": "投机验证预算实验",
+        "path": "/labs/spec-verify-budget/"
+      },
+      {
+        "title": "Goodput",
+        "path": "/labs/goodput/"
+      },
+      {
+        "title": "交付验收证据工作表",
+        "path": "/labs/release-evidence/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放Triton候选和独立FlashInfer试验分开；CPU合成索引/成本算例不运行模型、Triton或真实服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：修正了草稿分支历史，但真实模型可能几乎没有收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "SGLang #62646指出top-k>1且至少3步时，选中child可能重排到其他行，hidden state与分数跟随parent，旧draft KV读索引却指向目标行以前的branch。#62649开放候选只修Triton多步draft backend，重排索引而非跨层复制全部K/V；target verify不变。用户常用EAGLE 3/1/4（top-k1）不是本问题形状，不能因这篇报告直接调整生产参数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者后续在真实Qwen3-4B+EAGLE3、A10、FlashInfer（另加未合并扩展）280 prompts的配对结果中，5/4/16 accepted length 2.971→2.974（+0.08%，98.3%区间−0.30%至+0.45%），其它两形态也基本无改善。toy模型上明显改善不等于真实业务能覆盖额外kernel开销。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：模型生成、树选择、KV写位置是三套不同的数据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "树式投机每个step按top-k保留候选，多个child可能来自同一个旧parent，或在可并行执行的row之间交换。行只是并行执行位置，不是逻辑branch永久标识。每个child在下一轮forward读到的prefix和先前draft token必须匹配其完整因果祖先；当前token仍写入预分配row的下一slot。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "Target验证是正确性约束，错误draft上下文主要降低proposal接受率，不能由这一问题直接断言target输出错误；也不能用“验证仍正确”免除实际输出对照，因为更换backend/采样/graph可能有其他问题。#61392是STANDALONE第一prompt token未被缓存的独立布局问题，不能混入本消融。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：从前一步独立读索引buffer按父节点取历史尾部",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "树的 parent 改变，分数、hidden state 和读索引都要遵循同一分支",
+              "caption": "原创两级示意：并行草稿行重排，写入仍留在目标行的预留位置；历史读引用跟随已选父分支。目标验证路径不变。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "root",
+                  "label": "Draft step i−1",
+                  "detail": "R0历史A；R1历史B",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "choose",
+                  "label": "top-k选择和重排",
+                  "detail": "R1继续A父节点",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "bad",
+                  "label": "旧：R1仍读B",
+                  "detail": "父分支语义与读KV分离",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "miss",
+                  "label": "候选token不合适",
+                  "detail": "可能更多拒绝；非目标错误证明",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "prev",
+                  "label": "前一步独立buffer",
+                  "detail": "历史slot references",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "req",
+                  "label": "按request选择parent",
+                  "detail": "row//topk确保本请求",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "copy",
+                  "label": "只复制历史读索引",
+                  "detail": "prefix与当前write slot不变",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "verify",
+                  "label": "Target Verify",
+                  "detail": "仍逐token验证",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "root",
+                  "to": "choose",
+                  "label": "候选"
+                },
+                {
+                  "from": "choose",
+                  "to": "bad",
+                  "label": "不一致"
+                },
+                {
+                  "from": "bad",
+                  "to": "miss",
+                  "label": "草稿偏差"
+                },
+                {
+                  "from": "prev",
+                  "to": "req",
+                  "label": "历史"
+                },
+                {
+                  "from": "req",
+                  "to": "copy",
+                  "label": "gather"
+                },
+                {
+                  "from": "copy",
+                  "to": "verify",
+                  "label": "提交"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧：分支重排但读历史不动",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "root",
+                      "choose",
+                      "bad",
+                      "miss"
+                    ]
+                  },
+                  {
+                    "title": "候选：读索引随父分支改变",
+                    "tone": "control",
+                    "nodeIds": [
+                      "prev",
+                      "req",
+                      "copy",
+                      "verify"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "候选diff：Triton kernel每个row读取parent编码，candidate = parents[row]−TOPK−(STEP−1)×TOPK²；parent = floor(row/TOPK)×TOPK + floor(candidate/TOPK)。后一个请求行的组偏移不能省略，避免跨request错误。src_end来自上一step的parent indptr，dst_end=当前row指针末尾−1；复制HISTORY个历史slot索引到当前写位前。独立前一步buffer使交换行或多个child共享parent时不会覆盖输入。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "full-history rail按step保留所有前史，sliding-window另处理min(step,window_size−1)，window=1无需历史。调用仅在Triton draft backend、i>0、top-k>1，且不在最后一次tree selection；初始/单分支不增加kernel。FlashInfer仅评论中的额外扩展，尚非此PR支持；基于page table的其它后端需重新设计。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "早期#8409仅覆盖最后历史层且没有每请求offset的风险是issue作者复查结论；其真实模型正收益不能直接移植为当前候选的全路径效果。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实测：从机制确实错，到真实 workload 的收益趋近零",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者公开对照；不同模型、配置、硬件和代码路径分开。",
+              "columns": [
+                "条件",
+                "基线→候选",
+                "证据边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "T4 toy STANDALONE、5/4/16 Triton graph和eager",
+                    "5.109→5.620（each）",
+                    "512请求×41 tokens，接受长度含target token"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "T4 toy、3/4/8 Triton graph",
+                    "3.688→3.790",
+                    "开放候选602502e，独立作者"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "T4 toy、5/4/8与5/1/6；2/4/8",
+                    "4.767/4.301/2.857均不变",
+                    "issue demo对照；top-k1、仅2步是边界"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "A10真实Qwen3-4B+EAGLE3，5/4/16",
+                    "2.971→2.974，+0.08%（−0.30至+0.45）",
+                    "FlashInfer额外改动；greedy，280 prompts"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "相同真实模型3/4/21、5/4/8",
+                    "2.783→2.787，+0.15%；2.695→2.695，−0.01%",
+                    "98.3%区间分别−0.25～+0.54、−0.34～+0.33%"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "历史#8409 Qwen3-235B-22A",
+                    "MT-Bench 2.911→3.019；GSM8K 3.538→3.614",
+                    "不同代码路径，PR关闭未合并，未给树shape"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "真实4B试验约64% row续另一行，故错配场景确实出现，不能因此推断acceptance显著变化。#62649作者Laptop RTX4070：160完整buffer合成比对、100 graph replay匹配、40 CPU tests；32 rows top-k4 history1/2/3的单gather graph event间隔约10.2µs（含replay overhead、cache flush），不是A10整服务或真实吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：比接受长度重要的是收益能否覆盖新增工作",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "相同请求输出量且假设每轮固定时间，粗略rate=接受长度/verify round wall。独立教学例：5ms/round、2.971→2.974给新增时间预算5ms×(2.974/2.971−1)≈5.05µs；若教学额外10µs则吞吐代理反而下降。不能将Laptop单op10.2µs套到A10/H20作测速；真实round耗时也含draft、verify及调度，应按同硬件端到端匹配负载实测。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "同一父节点的多个child共享只读历史可以减少KV复制，但不同step的索引buffer、page大小和sliding-window需要不变式。只移动最后一步历史，对depth≥2且早期父链改变时仍可能错；多请求的每请求base偏移不可省。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产定位：只有对应树配置、backend和验收收益一致才考虑发布",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "先确认实际speculative algo、steps/topk/draft tokens与真实backend；若top-k1，则此分支问题不应是首要根因。若top-k>1，针对受控合成树记录每step的parent、row、prefix read history/current write slots及request ID，核对target verify输出和接受长度的计算口径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "按backend、eager/graph、page、window、相同模型pair、温度/seed、真实负载与并发做对照；用不同request及共享parent/交换行负控。记录draft kernel/event成本、端到端goodput/TTFT/TPOT、P99及输出终态。拒绝只用候选树对齐或toy acceptance提升当收益。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：父链、每请求offset和成本阈值",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "仅独立数组/packed索引公式及算术，不运行Triton或实际模型。",
+              "columns": [
+                "场景",
+                "结果",
+                "界限"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "2请求×top-k4，depth3，fan-out [0,0,2,2]",
+                    "旧4错；只搬最后1级仍4错；完整父历史0错",
+                    "按request分组，跨请求偏移遗漏4错"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "同shape逆序交换",
+                    "8错→0；identity/top-k1无错",
+                    "验证独立读源；不是GPU精度结论"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "packed indptr、3类父映射、1/2/4 top-k、多prefix/window",
+                    "2016行CPU算例均保留prefix/current-write；只更新合法历史区域",
+                    "基于候选公开公式、非Triton执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "5ms轮、2.971→2.974、教学新增10µs",
+                    "预算约5.05µs，代理rate变差",
+                    "不能使用作者Laptop op时间代替服务测量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "独立教学工作表可交互改变父映射、历史深度、top-k、窗口、单轮时长与候选额外成本。真实候选是否有收益要重新测。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：正确历史不等同于可自动放大流量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立评审前冻结版本、实际backend、输入/输出、采样配置。",
+              "columns": [
+                "门",
+                "证据",
+                "拒绝"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "地址与语义",
+                    "跨request偏移、完整递归parent历史、write slot/prefix/padding不改",
+                    "仅最后一级或用in-place读覆盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "路径覆盖",
+                    "top-k1、初始/最后选择、eager/graph、window/pages、限定backend",
+                    "Triton PR当FlashInfer/所有backend已修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "收益",
+                    "真实模型pair同负载，接受长度、draft/verify wall、吞吐/尾时延和完整输出",
+                    "toy gain或历史不同版本数据直接外推"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "版本与回退",
+                    "开放候选状态、真实制品、负控、独立发布与回退",
+                    "未经合并/CI未覆盖即变更生产"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实模型规模、其它后端与生产负载收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "当前#62649仍开放且作者限定Triton，FlashInfer扩展只在评论中独立测试；真实4B平均变化很小，其他模型可能不同。H20/910、实际EAGLE头、PD、长期稳定性及性能尚未测，常见top-k1无需因这个缺陷盲调。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-dp-gather-fp8-graph-buffer-lifetime",
+    "kind": "analysis",
+    "title": "CUDA Graph 回放｜DP FP8 gather 的小形状捕获为何在大请求后爆 CUDA 700？",
+    "summary": "SGLang #62821/#62822：捕获地址冻结，eager 缓冲区增长可撤销旧地址。候选 capture 分配隔离；必须验收形状切换后的输出、地址与显存。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "GPU 通信",
+      "服务调度",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #62821：FP8 DP gather 与 graph 回放非法地址",
+        "url": "https://github.com/sgl-project/sglang/issues/62821",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang community",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang #62822：capture 期间独立分配",
+        "url": "https://github.com/sgl-project/sglang/pull/62822",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "候选 dc54ecf 源码与测试差异",
+        "url": "https://github.com/sgl-project/sglang/pull/62822/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "PyTorch CUDA semantics：graph memory management",
+        "url": "https://docs.pytorch.org/docs/2.16/notes/cuda.html",
+        "review": {
+          "category": "community",
+          "publisher": "PyTorch",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "PyTorch DevLog：TorchTitan 图内存的地址、pool 与 replay",
+        "url": "https://docs.pytorch.org/devlogs/distributed/2026-12-15-cuda-graph-memory-in-torchtitan",
+        "review": {
+          "category": "community",
+          "publisher": "PyTorch",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "publishedAt": "2026-12-15",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "SGLang DP attention 代码：FP8 quant、gather、dequant",
+        "url": "https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/layers/dp_attention.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "公开 issue、候选 diff、官方 CUDA 内存语义"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "捕获图引用的地址必须由合适的生命周期所有者保留，eager dict 增长不应撤销它。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "开放候选没有独立 GPU/H20/910 服务复现与正式发布证明。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "CUDA Graph 为什么不重新读取 Python 字典？",
+      "FP8 gather 缓冲和 KV cache 有什么区别？",
+      "为什么无报错还要做数值对照？"
+    ],
+    "related": [
+      {
+        "title": "交付验收证据工作表",
+        "path": "/labs/release-evidence/"
+      },
+      {
+        "title": "Goodput",
+        "path": "/labs/goodput/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开候选与作者实验；独立 CPU 地址状态机及原始 buffer bytes 算式不运行 CUDA 或实际服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "一条能启动的 Graph，不代表变长负载后还能安全回放",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "SGLang #62821 是 DP Attention 可变长 gather 的 FP8 临时通信缓冲区所有权问题。条件涉及两个环境开关、实际进入 FP8 gather 及 CUDA Graph capture/replay。作者报告先捕获小形状、再有更大 eager 请求触发缓存增长、最后回放原图时出现 CUDA 700。#62822 尚开放，不能当正式版本修复或泛化到所有 CUDA 700。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "关键不是 FP8 数值精度或 NCCL 网络首先异常，而是跨执行模式共享了一份可替换的地址映射；即使图第一次 replay 成功，也需要带真实 shape 切换和 allocator 压力的验收。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "首先分清这里的 FP8 是通信数据，不是模型权重存储",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5
+              ],
+              "text": "可变长度 all-gatherv 按 rank 实际 token 行数拼接。局部 hidden 激活转 FP8 payload，group=128 的 FP32 scale 单独 gather，再反量化写回 BF16 global tokens。源码注明 combine 的 reduce-scatterv 仍 BF16。该临时 buffer 两个张量并非模型权重，也不是 KV Cache block。适用性仍受布局和运行时路径判断约束，不能把开关开启等于路径已经命中。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "CUDA Graph replay 复用固定 kernel 参数与虚拟地址，不重新执行捕获时的 Python cache 查找逻辑。PyTorch 对 capture 内的分配采用 graph-private pool；图外张量若被图引用，需要让所有权覆盖完整 graph 生命周期。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "三阶段错配：capture 借地址、eager 增长、graph replay",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "地址冻结，不是 Python 字典冻结：把 graph 和 eager 的所有权分开",
+              "caption": "原创生命周期轨道；A/B/C 为逻辑地址标记，不是实际显存地址。旧实现若借用 eager A，增长后可回收 A；候选 graph capture 分配 G，eager 仍从 A 增长到 B。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Eager 缓存 A",
+                  "detail": "512×5120 payload + scale",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "g",
+                  "label": "Graph 捕获 A",
+                  "detail": "固定 kernel 参数地址 A",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "Eager 增长 B",
+                  "detail": "旧 A 引用撤销",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad",
+                  "label": "Replay 仍寻址 A",
+                  "detail": "可能非法地址或数据污染",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "aa",
+                  "label": "Eager pool A",
+                  "detail": "仅 eager 借用",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gg",
+                  "label": "Graph private G",
+                  "detail": "捕获期间分配 G",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "bb",
+                  "label": "Eager pool B",
+                  "detail": "扩容不替换 G",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "ok",
+                  "label": "Replay G",
+                  "detail": "同地址，核对输出",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "g",
+                  "label": "借用"
+                },
+                {
+                  "from": "g",
+                  "to": "b",
+                  "label": "时间推进"
+                },
+                {
+                  "from": "b",
+                  "to": "bad",
+                  "label": "冻结地址"
+                },
+                {
+                  "from": "aa",
+                  "to": "gg",
+                  "label": "隔离"
+                },
+                {
+                  "from": "gg",
+                  "to": "bb",
+                  "label": "独立增长"
+                },
+                {
+                  "from": "bb",
+                  "to": "ok",
+                  "label": "G 仍有效"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧：先捕获再增长",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "g",
+                      "b",
+                      "bad"
+                    ]
+                  },
+                  {
+                    "title": "候选：graph 私有池",
+                    "tone": "control",
+                    "nodeIds": [
+                      "aa",
+                      "gg",
+                      "bb",
+                      "ok"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "旧 helper 按 device 字符串缓存 payload/scale，容量不足即覆盖条目。若 capture 从既有 eager 缓存读取，图节点记录旧 GPU 地址；后续 eager 增长撤销旧 buffer 的宿主引用，地址可能被回收、复用或解除映射。回放无法靠重新查字典纠正图中的参数。即便旧地址暂时可读，错误数据也是不合格。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "候选 diff 在 helper 入口判断 CUDA device 且当前 stream 正 capture，直接分配两种 dtype 的匹配形状张量，不读写全局 dict。eager 分配和 grow-only 逻辑原样保留。实际 graph 内分配可由私有 pool 管理；多个 graph 共享 pool 时还需按官方约束确认回放顺序、输出依赖和并发，不可将“私有池”简单理解为所有情况下永不覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者证据与独立教学边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "公开候选与 PyTorch 官方说明分开。",
+              "columns": [
+                "证据",
+                "观察",
+                "未覆盖"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "#62821 原复现",
+                    "capture 512 行，再 eager 到32768，empty_cache 后同步 replay",
+                    "未注明具体 GPU/完整多卡服务"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62822 作者回归",
+                    "512→8192→32768；多次 replay 无 CUDA error 且输出完整",
+                    "未披露轮数、尾时延、多 rank 信号"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选源码 unit tests",
+                    "mock CUDA capture，CPU 张量：空/已有 cache 隔离；eager 小形状复用、大形状增长",
+                    "非真实 CUDA 私有池执行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "PR 状态",
+                    "开放；基础 CI 被跳过，AMD ROCm 10 有警示",
+                    "非正式版本交付凭证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "代码中两个测试分别校验 capture 不污染已有 cache、eager storage 复用/增长。它们证明候选的控制路径，不能替代 GPU graph allocator、collective 和服务负载的真实验证。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "内存代价：同时保留 graph 与 eager 不等于双倍整个模型",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "根据公开 shape 和 group=128 推导的两个临时 buffer 原始字节量，不含对齐/分配器/其他张量。",
+              "columns": [
+                "行数及 hidden",
+                "payload + scale",
+                "理论总量"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "512×5120",
+                    "2,621,440 + 81,920 bytes",
+                    "2.578125 MiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "8192×5120",
+                    "41,943,040 + 1,310,720 bytes",
+                    "41.25 MiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "32768×5120",
+                    "167,772,160 + 5,242,880 bytes",
+                    "165 MiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5
+              ],
+              "text": "若只教学假定一组512行 graph 与32768行 eager 同时存在，两个 buffer 合计167.578125 MiB；这不是整服务实际 Reserved，更不代表修复额外成本恰为2.58 MiB。真实捕获多个形状、pool共享、workspace、分配对齐与 KV 预算都可能改变结果。用 allocated/reserved 与可接纳 KV token 容量同时验收。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "离线诊断顺序：先排 shape/所有权，再排硬件与网络",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                5
+              ],
+              "text": "1. 固定实际镜像、NCCL/PyTorch/CUDA 版本、DP/TP 布局及开关，并通过 trace 证明 FP8 gather 被调用。2. 在隔离测试实例，分别记录 capture shape、eager growth shape、capture/replay 顺序和 payload/scale 地址标记；比较关闭 FP8 gather、关闭 CUDA Graph 及候选各自的结果（一次只变一项）。3. 验证异步错误首次出现位置与完整输出；不要把最后报错的 collective 或 GPU driver 当根因。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "4. 对多个图形状以及无增长、重复增长、重启重建、内存压力做反例。上游复现的 empty_cache 是测试用放大条件，不是线上默认操作建议。若存在已知风险而需要回退，优先已验制品与既有流程，不能在本报告直接改生产。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU 生命周期模型：只验证地址所有权假设",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "抽象地址状态，不模拟 CUDA allocator 或实际 GPU。",
+              "columns": [
+                "变体",
+                "逻辑检查",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "已有 eager 缓冲，capture 小形状，再 grow",
+                    "3 种已有 capacity×2 capture 形状×3 grow 值，18/18 旧地址失效；18/18 归属隔离后通过",
+                    "假设旧 eager 地址无其他引用、增长即逻辑回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧路径但不增长",
+                    "1/1 旧地址仍有效",
+                    "说明只做固定 batch smoke 不能覆盖切换"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选空 eager cache + 两张图 + 后续增长",
+                    "1/1 两图地址有效",
+                    "抽象独立 pool，不涵盖共享池覆盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "这是独立状态机和内存公式校验，未运行 SGLang、CUDA、NCCL、H20、昇腾或真实模型。真实 GPU 应检验增长和重复 replay 后的数值一致性，同时观察显存压力、TTFT/TPOT与流式完整终态。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "准出门槛：错误消失之外，还需内容对照与资源预算",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "冻结测试矩阵；明确候选和正式制品版本。",
+              "columns": [
+                "门",
+                "必须证据",
+                "拒绝"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "触发条件",
+                    "开关、实际 gather path、capture/eager/replay 顺序、形状切换",
+                    "仅 Ready/固定 batch 成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "地址与输出",
+                    "同一图、增长后多次回放；已知输入及参考输出，所有 rank 同步",
+                    "只统计 CUDA700 数量、不查静默错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "容量和性能",
+                    "多图 reserved/allocated、可用 KV、真实同负载 P99/完整 goodput",
+                    "用理论 bytes 替代整体服务测量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "交付与回退",
+                    "CI 覆盖、制品确认、隔离负控、生产灰度及回退证据",
+                    "开放 PR 当已发布修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "未验证：实际硬件、共享池与正式版本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "截至12月30日公开 PR 开放。作者的 GPU 型号/完整服务吞吐和真实 H20/910 条件未核实。该机制只针对报告描述的 CUDA FP8 gather，不可直接外推 Ascend Graph、其他 CUDA 700、RDMA 或 KV Cache。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

@@ -1091,6 +1091,59 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#51057已合并、#63187 OPEN；公开GB300/VR200和本站模拟控制流不是用户实际H20/910设备、正式镜像或真实ITL/TPOT收益。',
   },
 
+  {
+    id:'wide-ep-hot-rank',short:'EP扩宽变慢',symptom:'MoE 扩宽 Expert Parallel 后吞吐停滞或尾延迟升高',
+    question:'是 expert 热rank、每rank工作不足，还是通信/显存压力在延长同步step？',
+    first:'先固定模型、量化、引擎、EP拓扑、精确SLO和请求到达，标明跨节点和本地边。对同一层真实数据按rank采集时间，不直接从平均GPU利用率或平均网络带宽给根因。',
+    evidence:[
+      {name:'专家分配与局部执行',look:'同step每专家/每rank routed tokens、局部GEMM时间、最慢rank；gamma=max/mean只能代理token倾斜，不等于真实计算时长。'},
+      {name:'通信关键路径',look:'dispatch/combine逐层本地/跨节点字节、collective延迟分布、进程与CPU proxy进度、DBO填充/排空；分开传输完成与rank等待。'},
+      {name:'服务与容量',look:'实际额外专家副本、通信buffer和KV峰值余量；同负载完整输出、TTFT/TPOT尾部、goodput及错误/恢复。'},
+    ],
+    branches:[
+      {condition:'热rank与局部expert时间同向、持续存在',next:'优先核对预计负载与合法复制拓扑，隔离比较EPLB；突发变化才评研究型LPLB。记录求解开销和显存，拒绝仅gamma下降即放量。'},
+      {condition:'rank计算均衡但collective尾部长，或每rank slice/容量已不足',next:'检查跨节点关键路径、抖动和DBO是否有计算覆盖；先验证真实通信与资源契约，不因网络名字或专家直方图盲调。'},
+    ],
+    links:[
+      {stage:'原理',title:'GPU并行选型',href:'/labs/parallel/',task:'弄清模型状态切分和实际同步域，避免将全局卡数当作单rank计算量。'},
+      {stage:'公开案例',title:'Wide-EP：作者UCCL EFA对照及负载均衡边界',href:'/radar/wide-ep-hot-rank-topology-balance-gate/#report-evidence',task:'对照H200 EFA工作负载和TPOT/P99 TTFT相反的结果；不能从特定fabric推广到本地。'},
+      {stage:'动手验证',title:'四rank受限复制流与显存门',href:'/radar/wide-ep-hot-rank-topology-balance-gate/#report-mechanism',task:'改变热点方向、合法边容量、每token成本、solver开销与headroom，找出拒绝分配的条件。'},
+      {stage:'补充反例',title:'DEP Equal-Time Prefill 同步等待',href:'/radar/impala-equal-time-prefill-dep-wave-gate/#report-evidence',task:'即使P90 TTFT改善，P50可能恶化；不要把局部或总吞吐单项直接当服务验收。'},
+    ],
+    quiz:{context:'教学：调整冗余后gamma从1.8到1.2，但目标rank单位成本更高，教学关键路径720→1000us，显存也触底。',question:'该如何判定该候选？',choices:[
+      {label:'gamma下降，专家不倾斜，应扩大EP。',feedback:'token均衡不证明真实时间或显存安全；关键路径与资源反例已失败。'},
+      {label:'不能晋级；保持基线并测局部时间和真实资源，再比完整SLO。',feedback:'正确。资源和真实关键路径是独立的门。'},
+      {label:'改成一定更快的网络后端即可。',feedback:'当前证据显示局部计算和容量问题，不能从名称推断传输是根因。'},
+    ],correct:1},
+    boundary:'公开H200/EFA作者结果和四rank独立CPU公式不是本地H20/910或真实生产配置，不自动修改EP、通信backend或专家副本。',
+  },
+  {
+    id:'draft-parent-history',short:'草稿接受率',symptom:'投机树候选很多，但 accepted length 不稳定或修复后服务没有更快',
+    question:'实际算法、tree shape、父分支历史以及新增draft开销是否与目标负载匹配？',
+    first:'固定spec算法、steps/top-k/draft tokens、真实draft与target后端和模型版本、请求到达与采样；先定义accepted length是否含target bonus，再看真实生成质量及完整服务指标。',
+    evidence:[
+      {name:'候选树与归属',look:'每请求parent、row、prefix、之前所有draft读索引与当前写slot，区分top-k1及至少3步形态；用自有合成swap/fanout与多请求检验。'},
+      {name:'实际执行路径',look:'匹配候选所支持的Triton、FlashInfer或其它backend，eager/graph、window/page、初始和最后selection；目标verify及输出终态独立核实。'},
+      {name:'可兑现收益',look:'同真实模型对、负载/并发、输出长度、采样；accepted length、每轮draft/verify wall、端到端尾时延与合格goodput和资源。'},
+    ],
+    branches:[
+      {condition:'top-k>1、有多步父重排，读索引仍旧row历史',next:'先验证全部历史、每请求偏移与写slot不变；只改最后一层或扩展未经确认backend不够。目标输出还需独立校验。'},
+      {condition:'top-k1或真实acceptance小幅改变，新增开销抵消',next:'不将该树缺陷当普遍根因，按实际数据选择是否继续探索；核对其它graph/采样、负载及校验瓶颈，保留对照和回退。'},
+    ],
+    links:[
+      {stage:'原理',title:'投机验证预算交互',href:'/labs/spec-verify-budget/',task:'区分accepted length、验证轮次与真实时间，明确其取舍。'},
+      {stage:'公开案例',title:'SGLang draft父历史：真实4B收益近零',href:'/radar/sglang-spec-draft-parent-kv-history-index-gate/#report-evidence',task:'对比T4 toy明显变化与A10真实Qwen3-4B试验，区分开放Triton候选和额外FlashInfer修改。'},
+      {stage:'动手验证',title:'row父历史及成本阈值',href:'/radar/sglang-spec-draft-parent-kv-history-index-gate/#report-mechanism',task:'切换top-k、swap/fanout、窗口、历史深度，检查旧读索引与真实parent；用教学额外开销测试收支。'},
+      {stage:'补充反例',title:'GPU graph新key准入与EAGER回退',href:'/radar/sglang-eagle-post-verify-graph-reserve-fallback-evidence/#report-mechanism',task:'区分树历史正确性与实际图回放/开销；两条路径不能混为一项修复。'},
+    ],
+    quiz:{context:'教学：同一模型对的每轮输出由2.971→2.974，基线5ms，额外10us；模型输出仍合法。',question:'仅凭接受长度能否认定服务吞吐改善？',choices:[
+      {label:'可以，accepted length提高就应上线。',feedback:'相同轮数定义下额外时间预算约5.05us，教学10us会抵消改善。'},
+      {label:'不可以，须比真实硬件的完整轮次与请求级SLO；top-k1另排。',feedback:'正确。输出与可兑现净收益分开验收。'},
+      {label:'接受长度几乎不变，所以历史错误不存在。',feedback:'真实4B试验曾有大量row换父，但收益小；机制正确性与性能是两道门。'},
+    ],correct:1},
+    boundary:'作者T4 toy、Laptop索引、A10真实FlashInfer额外试验均不同；本站数组及5ms教学不证明实际H20/910或SGLang已合并修复。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

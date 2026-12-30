@@ -12,12 +12,14 @@ const groups: Record<Exclude<FieldCategory,'all'>,string[]> = {
   request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity','certified-admission','literal-think-tool-boundary','input-semantic-integrity'],
   cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback','tiered-kv-shard-read','pd-host-receive-drain','multi-prompt-pd-child-identity','pd-role-switch-drain','kv-pending-pin-pressure','pd-cancellation-health-stall'],
   release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout','weight-update-integrity'],
-  performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration','post-verify-graph-fallback'],
+  performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration','post-verify-graph-fallback','wide-ep-hot-rank','draft-parent-history'],
 };
 // Explicit local labels: do not expand a term to unrelated routes.
 const aliases: Record<string,string[]> = {
   ttft:['首token','首字时延','首包慢','DEP rank 等待','Equal-Time Prefill','collective 等待'],
   'pd-cancellation-health-stall':['取消风暴','A3 /health','not-dispatched','liveness 误重启','410 marker'],
+  'wide-ep-hot-rank':['Wide-EP','专家热rank','EPLB','LPLB','DBO','EP 扩宽'],
+  'draft-parent-history':['draft parent','投机接受率','top-k多分支','草稿KV索引'],
   'post-verify-graph-fallback':['post-verify CUDA graph','reserve overflow','graph key bound','eager fallback','投机图降级'],
   'input-semantic-integrity':['Responses 截断','最新用户消息','truncation','输入语义','disabled','head slice'],
   'kv-pending-pin-pressure':['invalidated pending','mixed plan','CPU KV pin','不可驱逐','promotion inflight'],

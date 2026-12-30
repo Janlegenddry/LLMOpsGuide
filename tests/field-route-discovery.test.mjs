@@ -43,5 +43,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('UUID 内容绑定','cache'),['kv-identity']);
  assert.deepEqual(ids('多模态 UUID 负控','release'),['multimodal-release-gate']);
  assert.deepEqual(ids('Quicksave','release'),[]);
+ assert.deepEqual(ids('Wide-EP','performance'),['wide-ep-hot-rank']);
+ assert.deepEqual(ids('草稿KV索引','performance'),['draft-parent-history']);
+ assert.deepEqual(ids('draft parent','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
