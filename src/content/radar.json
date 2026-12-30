@@ -152094,7 +152094,7 @@
     "id": "sglang-mooncake-pd-role-switch-executor-drain",
     "kind": "analysis",
     "title": "SGLang P/D 动态切换：旧 worker 已退出，为什么 Mooncake 的 KV 还不能注销？",
-    "summary": "#62944与Open #62959区分队列、Python future、MR/socket和真实设备完成。固定旧源/候选AST与真实CPU线程池8种条件对照：旧可在copy未结束前重建；候选超时显式失败并保留资源，正常条件通过。非RDMA实测、非正式合入。",
+    "summary": "#62944与Open #62959区分队列、Python future、MR/socket和真实设备完成。固定旧源/候选AST与真实CPU线程池8种条件对照：旧可在copy未结束前重建；候选超时显式失败并保留资源，显式完成收据正控通过。非RDMA实测、非正式合入。",
     "publishedAt": "2026-12-29",
     "reviewedAt": "2026-12-30",
     "topics": [
@@ -152260,7 +152260,7 @@
     ],
     "report": {
       "version": 1,
-      "scope": "固定公开issue 0bcaed9、PR基线3790cd2和候选593b481。本站实际执行固定AST的teardown、await、worker wrapper、transport write_all/close/deregister及role handler，使用真实Python线程池与合成range、模拟写引擎与socket/consensus/前置准入及重建callback。join请求3s，本地测试封装缩至0.08s。未运行真实模型、GPU/NPU、RDMA、网络socket或生产环境。",
+      "scope": "固定公开issue 0bcaed9、PR基线3790cd2和候选593b481。本站实际执行固定AST的teardown、await、worker wrapper、transport write_all/close/deregister及role handler，使用真实Python线程池与合成range、模拟写引擎与socket/consensus/前置准入及重建callback。join请求3s，本地测试封装缩至0.08s；正控在释放信号后显式等待模拟write_complete收据。未运行真实模型、GPU/NPU、RDMA、网络socket或生产环境。",
       "sections": [
         {
           "id": "conclusion",
@@ -152590,7 +152590,7 @@
                 },
                 {
                   "cells": [
-                    "本站固定AST 重跑",
+                    "本站固定AST与确定性控制重跑",
                     "8种案例，旧提前注销/重建，候选保留并失败；正常对照通过",
                     "只有线程生命周期与模拟engine"
                   ],
@@ -152698,7 +152698,7 @@
                 },
                 {
                   "cells": [
-                    "写入在join期间结束",
+                    "受控正例：join期间显式等待write_complete收据",
                     "write_complete先于MR注销再重建",
                     "同样正确顺序"
                   ],
@@ -152729,7 +152729,7 @@
               "type": "paragraph",
               "basis": "inference",
               "sourceIndices": [],
-              "text": "实际执行原方法重现了顺序，transfer worker主体以受控短函数替代，copy engine、socket/consensus以及scheduler准入/重建回调为stub。测试缩短join请求3秒至0.08秒；未测实际3秒或5秒边界。"
+              "text": "实际执行原方法重现了顺序，transfer worker主体以受控短函数替代，copy engine、socket/consensus以及scheduler准入/重建回调为stub。测试缩短join请求3秒至0.08秒；未测实际3秒或5秒边界。独立复验发现，最初正控仅发release信号可能让旧worker先结束而write_complete尚未记录，因此本轮正控显式等待模拟完成收据后才让join返回。该正控是人为保证顺序，不说明旧路径自动安全；信号不等于完成。"
             }
           ]
         },
@@ -152827,6 +152827,728 @@
                 8
               ],
               "text": "真实Mooncake timeout/error下的设备完成、跨rank目标归属、重启后无旧写，以及更长的端到端故障演练仍需作为独立证据。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-dspark-tp-layout-consensus-release-gap",
+    "kind": "analysis",
+    "title": "H20 TP8 的 DSpark 停顿：为什么 Adaptive Verification 需要两道跨Rank布局共识？",
+    "summary": "#78839作者H20 TP8现象与v0.34.0缺口分开。固定release、merge、rc源码24组NumPy AST对照：总token可能3/2，或者都3却offset不同；两次rank0广播均必要。v0.36.0和main静态存在；不能证明真实停顿根因。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "投机解码",
+      "GPU 通信",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "#78839：H20 TP8部署、v0.34.0 release branch缺口",
+        "url": "https://github.com/vllm-project/vllm/issues/78839",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM issue author",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "#62769：DSpark TP adaptive layout共识，已merge",
+        "url": "https://github.com/vllm-project/vllm/pull/62769",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM PR authors",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-10-20"
+      },
+      {
+        "title": "v0.34.0固定62d4bc3：没有两处共识广播",
+        "url": "https://github.com/vllm-project/vllm/blob/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "main合并80ac42b：host预算和device容量两处共识",
+        "url": "https://github.com/vllm-project/vllm/blob/80ac42b811ffea9dd8f2d2b1ea67beab5e20f7cf/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "合并测试：真实CPU/Gloo TP2与TP4",
+        "url": "https://github.com/vllm-project/vllm/blob/80ac42b811ffea9dd8f2d2b1ea67beab5e20f7cf/tests/v1/spec_decode/test_adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v0.34.1rc0固定f2f9edc：两处广播",
+        "url": "https://github.com/vllm-project/vllm/blob/f2f9edcac30d128bc090a3c032e4ba125716a641/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "v0.36.0固定770a0d5：两处广播及cost table同步",
+        "url": "https://github.com/vllm-project/vllm/blob/770a0d5eab903ce8c34f7fd24334cb190dabae94/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "最新main固定9945a04：host预算与early exit threshold合并广播",
+        "url": "https://github.com/vllm-project/vllm/blob/9945a0422530e2d39281fe10577bedd662341d39/vllm/v1/worker/gpu/spec_decode/adaptive_verification.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定release model runner：host预算与后续reallocation",
+        "url": "https://github.com/vllm-project/vllm/blob/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm/v1/worker/gpu/model_runner.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "相关#54011：原较大batch drain停顿",
+        "url": "https://github.com/vllm-project/vllm/issues/54011",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM public source",
+          "status": "attributed",
+          "note": "固定公开源码与作者证据；本站CPU局部教学与真实服务分别。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "release v0.34.0固定源缺失两处共识，merge、rc和后续版本源存在；总token一致仍可能请求offset不一致。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者H20 TP8部署停顿时4请求、无排队、KV约3%、health200，约300s RPC超时；未抓到自然漂移与per-rank现场。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实停顿是否由本缺口产生、目标部署是否应升级/backport、具体TP8 NCCL/服务回归需独立证据。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      }
+    ],
+    "questions": [
+      "为什么各TP rank都跑相同请求，却可能选择不同的draft预算？",
+      "为什么总tokens一致仍不足以保护通信？",
+      "如何证明线上停顿来自实际rank布局差异，而非其他引擎卡住路径？"
+    ],
+    "related": [
+      {
+        "title": "DSpark验证预算与成本模型",
+        "path": "/radar/dspark-verify-budget/"
+      },
+      {
+        "title": "P/D角色切换的资源生命周期",
+        "path": "/radar/sglang-mooncake-pd-role-switch-executor-drain/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开#78839、#62769及固定vLLM release/merge/rc/v0.36.0/main。本站执行前三个版本的固定AST get_num_tokens/reallocate_drafts；用NumPy adapter、CPU全局top-k和顺序rank0广播stub替代Torch、Triton、Gloo及NCCL。24组确定性条件；实际GPU与H20服务只引用作者报告，不推断因果。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：同一批请求在TP各Rank必须有相同执行布局",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "vLLM DSpark adaptive verification先根据相对旧的confidence与成本曲线决定全批draft预算，再用当前confidence挑选逐请求保留的draft长度。TP rank上的细微差异若未同步，可先造成总token差异，也可在总token相等时产生不同请求边界。#62769把两处决策统一给rank0。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "12月29日#78839作者报告 v0.34.0 release仍缺该修复，并披露8×H20 TP8停顿。但线上没有per-rank现场，首次匹配回放完成，故不能把缺口直接认定为该事故根因。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Adaptive Verification的两个决策阶段",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "按阶段区分信号与输出",
+              "columns": [
+                "阶段",
+                "输入",
+                "结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "host预算选择",
+                    "上步stale confidence、请求draft counts、cost curve",
+                    "全批draft_budget与执行token总数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "device draft重分配",
+                    "本步local live confidence、可选槽位、统一budget",
+                    "每请求capacity；保留的draft数量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "下游累积offset",
+                    "capacity、bonus token和non-draft tokens",
+                    "cu_num_logits、query_start_loc；确定每请求区间"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "TP后续运算",
+                    "相同逻辑批次布局",
+                    "collective与张量计算必须满足相同契约"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "一组简化教学：两个请求各需1个确定token并各有1个draft，总draft budget如果为1则总执行3 token；但可以是A占2、B占1，也可以A占1、B占2。两个执行形状长度相同，序列边界却不同。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：两次共识，而不是只同步总token数",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两道TP共识：总数相同还不够，每请求边界也必须相同",
+              "caption": "原创两阶段对比，根据固定源码与本地NumPy教学复验；并非实际TP8/NCCL时间线。",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Rank0：stale confidence",
+                  "detail": "受1 ULP扰动，局部计算预算1。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "Rank1：stale confidence",
+                  "detail": "局部预算0，合并前总tokens可3 vs 2。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "host预算共识",
+                  "detail": "rank0广播draft_budget；统一执行形状与分支。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "d",
+                  "label": "相同total",
+                  "detail": "两rank均3 tokens。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "e",
+                  "label": "Rank0：live confidence",
+                  "detail": "在总draft budget=1时选请求A，边界0,2,3。",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "Rank1：live confidence",
+                  "detail": "同样总3 tokens却选请求B，边界0,1,3。",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "g",
+                  "label": "device容量共识",
+                  "detail": "rank0广播capacities，在构造累积offset前统一。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "h",
+                  "label": "相同边界",
+                  "detail": "两rank容量[1,0]、cu_num_logits和query_start_loc同为[0,2,3]。",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "c",
+                  "label": "rank0 leader"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "同预算"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "total=3"
+                },
+                {
+                  "from": "e",
+                  "to": "g",
+                  "label": "leader[1,0]"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "覆盖局部差异"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "offset一致"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "阶段1：host draft预算",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "阶段2：device逐请求容量",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "固定release在host选择最大 estimated accepted/cost 的draft_budget后不做rank共识；候选在缓存_batch_budget之前通过broadcast_object同步rank0预算。第二次仅在0<budget<scheduled drafts的trim分支里广播逐请求capacities，确保offset生成基于同一数组。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "如果budget=0，则全部capacities清零；如果全部scheduled draft都保留，则无需trim容量广播。由于host budget与scheduler提供的counts一致，各rank进入相同分支。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7
+              ],
+              "text": "main后续代码把host预算与draft early-exit阈值一起广播，之后仍同步trim容量；这是当前静态源码，不等同于本地已运行main的完整测试。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：发布分支、修复合并与H20事故不是同一件事",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定版本核验",
+              "columns": [
+                "版本/事件",
+                "核验",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "releases/v0.34.0 62d4bc3",
+                    "host与device两处广播均缺；本站AST负控",
+                    "不能推定所有0.34.0请求都挂"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "#62769 merge 80ac42b",
+                    "2026-11-11合并；测试用真实CPU/Gloo TP2、4",
+                    "源码/作者测试不是实际H20"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "v0.34.1rc0 f2f9edc",
+                    "两处广播均存在，本站AST匹配",
+                    "RC非全链路准出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "v0.36.0 770a0d5",
+                    "两处广播静态存在；另有cost curve同步",
+                    "未实际运行该tag"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "main 9945a04",
+                    "host预算+early exit threshold，设备容量广播存在",
+                    "静态而非本站运行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者现场：DeepSeek-V4.1-Flash、五draft、概率draft sampling与block rejection、adaptive verification、TP8单机H20及自定义tiered KV connector。4请求在途、无scheduler waiters、KV约3%，4次shm广播警告后约300秒sample_tokens RPC timeout/EngineDeadError；health仍200。未发现Xid或host OOM，首次4请求匹配回放完成。作者明确未确认真实故障与TP布局漂移的关联。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：增加共识开销还是接受跨rank隐式假设",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "两次同步目的不同：CPU端确定一致的执行budget，device端只在trim时统一容量。不能把它简化为每step盲目同步全部数据；候选代码的collective是有条件的，且host共识必须先确保分支一致。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1
+              ],
+              "text": "PR作者指出设备capacities使用普通TP GroupCoordinator.broadcast，通信路径进一步优化是另一个任务。相关DCP在PCP=1范围内；PCP>1的各slice leader与更复杂配置需另验，不能外推到所有并行组合。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "用户实际工作接近推理SRE：如果模型启用自适应投机解码，镜像准出表应把准确引擎revision、TP×PCP×DCP、draft算法和采样路径纳入。不要从发布文字或版本号直接推断定制镜像包含修复。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "排查：小吞吐、低KV占用、health200不代表没有执行停顿",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先确定最早卡住环节：入口、scheduler step、rank响应、sampling RPC、collective与KV connector。低显存/KV占用只能排除部分容量假设；/health200可能只说明探针路径仍响应。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "隔离回放用自有样例记录每step rank集合、全批num_tokens、预算、逐请求capacity与两个offset的hash/摘要；验证所有rank布局一致。必须先验证现场存在差异，再决定该修复是否与事故直接相关。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "若定制旧release确有缺口，可评估有明确来源的升级/受控backport路径；独立做真实TP8稳定性、原采样行为、TPOT/TTFT与新旧配置对照再灰度。本文不建议未经授权修改生产。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "实验：24组固定源码AST和NumPy局部教学",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "每行TP2和TP4，三版本各4条件",
+              "columns": [
+                "条件",
+                "release",
+                "merge与rc"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "stale 1ULP budget tie",
+                    "TP2总3/2，边界[0,2,3]/[0,1,2]；TP4同样不一致",
+                    "leader预算后所有rank 3 / [0,2,3]"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "live 1ULP capacity split",
+                    "总数均3，但offset[0,2,3]/[0,1,3]；TP4同样分歧",
+                    "所有rank3且offset[0,2,3]"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "budget=0",
+                    "所有rank 2 / [0,1,2]",
+                    "所有rank一致，仅host broadcast"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "budget=全部",
+                    "所有rank4 / [0,2,4]",
+                    "所有rank一致，仅host broadcast"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本站使用实际固定源函数主体和NumPy计算；Tensor接口、分配kernel和顺序rank0 broadcast是CPU模拟adapter，不是实际PyTorch/Gloo运行。作者公开CPU/Gloo回归才是真实分布式测试；本地24组是机制教学独立对照。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：版本、布局、终态、收益分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "镜像与服务准出建议",
+              "columns": [
+                "合同",
+                "证据",
+                "不放行"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本",
+                    "实际发布镜像源码/包内两处同步逻辑，与官方pin比对",
+                    "只看main合并记录"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "布局",
+                    "TP各rank count、capacity和两个offset相等；trim、zero、full控制",
+                    "只比总tokens"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "协议与活性",
+                    "同一输入完整输出及终态、每rank/step采样与通信进展",
+                    "只看health200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "性能",
+                    "稳定时接受率、TPOT、TTFT、goodput及通信额外开销",
+                    "单次CPU通过就推断H20吞吐收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "事故因果",
+                    "现场差异及精确版本复现；无差异则再查其他路径",
+                    "以source gap直接宣布已定位线上根因"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实TP8、release backport和场景边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "当前#78839是公开release分支backport请求，无关联修复PR；merge修复早已main合并，后续tag静态存在。旧release可能仍缺；是否采用定制cherry-pick或升级须在真实镜像独立评估。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者事故未采集自然漂移或每rank布局，不能排除sampling RPC、不同parallel group、连接器或其他执行路径；实际目标环境是否受影响暂无本站实测。"
             }
           ]
         }
