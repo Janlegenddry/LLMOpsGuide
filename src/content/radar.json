@@ -164378,5 +164378,645 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "evolving-infra-agent-branch-kv-refcount-phase-contract",
+    "kind": "analysis",
+    "title": "Evolving Infra：为什么 Agent 工具等待期间的 KV 仍值得保留？P/D对称引擎与分支引用账",
+    "summary": "11月论文v2+12月30日公开固定源码：P/D角色运行时排空切换，跨节点L2共享与Agent branch/version计数；零引用优先、候选稳定gain>2SE；论文驱逐顺序与最新代码R/mτ区别。局部真实AST与引用反例。",
+    "publishedAt": "2026-11-12",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "PD 分离",
+      "SGLang",
+      "服务调度",
+      "推理 RSI",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Evolving Infra v2 · Agent-adaptive serving",
+        "url": "https://arxiv.org/html/2611.12304v2",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "原文§3–6、附录C/D/E；作者实验配置与定义。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-11-12"
+      },
+      {
+        "title": "版本记录",
+        "url": "https://arxiv.org/abs/2611.12304",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "11月9日首版，11月12日v2；预印本。",
+          "peerReview": "preprint"
+        }
+      },
+      {
+        "title": "EvolvingInfra官方开放仓库",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "固定main 5312a6809652c7562b36ffdcb36546f6ddf030c1，与论文11月版本分开核查。"
+        }
+      },
+      {
+        "title": "固定Planner split policy",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/blob/5312a6809652c7562b36ffdcb36546f6ddf030c1/evolving_infra/planner/policy/split_policy.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "实际decide及_preference AST配stub能力估算。"
+        }
+      },
+      {
+        "title": "固定Router block_refcount",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/blob/5312a6809652c7562b36ffdcb36546f6ddf030c1/evolving_infra/router/core/src/backend/block_refcount.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "PerHolder与SharedPool、branch/version、migration/eviction排序；未运行Rust。"
+        }
+      },
+      {
+        "title": "固定Role drain",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/blob/5312a6809652c7562b36ffdcb36546f6ddf030c1/evolving_infra/router/core/src/scheduler/role_drain.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "公开同提交角色切换源码，源读取非GPU验证。"
+        }
+      },
+      {
+        "title": "固定Placement cost",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/blob/5312a6809652c7562b36ffdcb36546f6ddf030c1/evolving_infra/router/core/src/scheduler/placement_cost.rs",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "同步核对路由代价模型路径；不声称复现完整实现。"
+        }
+      },
+      {
+        "title": "固定Planner policy tests",
+        "url": "https://github.com/mit-han-lab/EvolvingInfra/blob/5312a6809652c7562b36ffdcb36546f6ddf030c1/tests/planner/test_split_policy.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "Evolving Infra authors / MIT Han Lab",
+          "status": "attributed",
+          "note": "固定测试源已读；本地独立局部AST，不冒称运行整套上游测试。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "角色切换与缓存存储生命周期解耦；分支活性不是LRU最近访问。",
+        "sourceIndices": [
+          0,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定代码逐窗口paired gain门槛；论文与当前commit正引用排序存在实现演进，须分开解释。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标H20/910、用户现有global KV/Link实现与真实业务收益未验证。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "同一前缀有两个活跃branch，为什么结束其中一个不应驱逐？",
+      "P/D切换为什么要区分运行中排空、角色Ready和L2可访问？",
+      "为什么Planner用稳定增益而不是瞬时queue depth？"
+    ],
+    "related": [
+      {
+        "title": "KV事件副本计数：与逻辑分支计数的区别",
+        "path": "/radar/sglang-kv-event-copy-identity-router-accuracy/"
+      },
+      {
+        "title": "Beam统一池与流量取舍",
+        "path": "/radar/beam-traffic-shape-serving-decision-contract/"
+      },
+      {
+        "title": "Perry恢复队列",
+        "path": "/radar/perry-kv-restore-copy-count-dma-scatter/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "11月12日Evolving Infra论文v2全文§3–6、附录C/D；12月30日固定公开main 5312a680。实际Python planner decide/_preference AST+stub模型；独立branch计数/eviction toy。未执行实际Rust router、RDMA、GPU或生产；论文与后续代码分离。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：Agent流量要求KV理解上下文是否仍活着，而不只是最近访问",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Evolving Infra针对Agent的工具调用、fork、子任务、compaction造成的不同工作负载。核心是对称引擎让P/D角色随任务切换，L2共享让KV仍可跨节点读取，Agent branch/version标签使缓存驱逐能理解某段上下文是否仍活跃。对推理运维来说，角色ready、引用、物理缓存及真实服务效果不是一个指标。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "当前公开代码还包含PerHolder与SharedPool不同计数范围及正引用R/mτ打分；论文11月规则是零引用优先后按最近时间排序，必须单列12月代码变化而非声称这就是论文原始实现。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：普通LRU看不到Agent等工具期间的下一次复用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "长任务常在LLM生成后等工具/用户，某分支KV很久没被读不等于不再需要。反过来，compaction替换了旧上下文，即使旧prefix刚访问过，也可能不再被该branch引用。有多个子Agent共享prefix时还需计数而不是bool。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "角色切换原本重启engine或使某些KV不可读。论文提出扩展SGLang到同一调度循环，Mooncake RDMA双向传输，对称P/D节点运行时由Router选择角色。L2是聚合各节点host内存，P节点可直接拉peer L2，D节点不从host启动慢fetch而走P→D GPU传输并写回L2。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：引用、复制、角色和完成证据四份账",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "计算角色可变，但 Agent 分支需要的 KV 不能被误回收",
+              "caption": "原创双泳道。上：P/D切换与共享 L2；下：分支append/fork/compaction/release，逻辑引用不是物理副本计数。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Router选P/D",
+                  "detail": "按真实uncached work预测RPS",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "移走待处理请求",
+                  "detail": "停止把旧阶段任务路由到切换节点",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "c",
+                  "label": "运行中请求排空",
+                  "detail": "sym engine无需整引擎relaunch",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "新角色 + 保留L2",
+                  "detail": "共享池仍可读；验证ready",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "e",
+                  "label": "Agent A/B fork",
+                  "detail": "prefix blocks 共享，R=2而非bool",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "append或换上下文",
+                  "detail": "append仅加新块；rewrite增version且drop旧引用",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "同phase迁移",
+                  "detail": "目标current version ready才释放源",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "h",
+                  "label": "R=0优先驱逐",
+                  "detail": "仍活跃branch不等于不可驱逐；按压力排序",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "判定"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "排空"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "新角色"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "delta R"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "version"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "最后引用"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "计算池：角色与KV存储解耦",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "KV池：从请求频率到Agent逻辑liveness",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "论文Harness携带branch ID及branch end，router维护context version。fork共享块+1；同branch append只计新块；rewrite/compaction释放不再包含的块并提高version；same-phase P2P/D2D仅当目标current version ready后释放源；跨phase保留两份引用。角色切换P→D保留已有P引用，D→P清旧D引用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "论文host L2共享池与当前代码可选SharedPool scope不同。PerHolder按holder/rank计数；SharedPool canonical shared_l2对直接GPU pull避免按多个holder重复增减。不能把branch的R、router物理copy refcount和GPU block是否真的Ready混成一个计数。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者阶段切换、固定split与KV命中分别对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "论文作者实验（具体配置不能混算）",
+              "columns": [
+                "指标",
+                "作者结果",
+                "口径"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Fig3切换",
+                    "Evolving排空后0.7s；Dynamo 681s relaunch",
+                    "不同起点；Evolving不含running drain"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Appendix C真实切换",
+                    "Evolving平均6.2s vs Dynamo754s",
+                    "自planner决定至新phase服务，包含drain"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "CC 126 agents同4P5D，不开在线adapt",
+                    "1.37× best static split吞吐",
+                    "仍含infra、KV router/eviction等联合方案"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "async fetch单独",
+                    "1.12× upstream SGLang；P idle23.6→14.4%",
+                    "SGLang routing对照，作者CC构型"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "相同split vs cache-aware route",
+                    "lost reuse0.7% vs2.4%；uncached prompt少31%",
+                    "lost reuse=1−h/h*；不是1−hit"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文整体GLM-5.2/Kimi K2.6，coding/math/computer-use最高256 GB300，最大均值E2E和P95 TTFT比Dynamo降低到对应4.1×、14×。各结果独立条件，不能相乘，也不可外推H20。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：稳定吞吐预测与缓存价值仍要经过实际完成",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "Planner估计总P能力及总D能力的较小者；用平均未缓存work/Decode population，窗口按minute划分，比较同一workload片内候选差值g。固定代码要求mean gain>required_standard_errors×stdev/√m，默认2。模型共同偏差和未来负载变化不在这项统计自信中；当前assignment始终候选，不探索同数量permutation。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "R>0只能说明预计有活跃branch需求，容量紧张时仍可能驱逐。论文零引用优先后LRU；固定12月源码零引用优先且按idle age从旧到新，正引用用R/max(expected_next_reuse,1e-6)低分先清。后者多依赖reuse预测，不能许诺绝对命中。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：把Agent上下文复用和P/D切换正确性做成实测边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对现有AIGW/推理服务，首先验证是否可拿到跨会话可信branch/version、结束/compaction事件以及同phase迁移的current version确认。没有这些信号时不能推测branch已结束或引用为0；缓存驱逐和实际物理copy仍需独立账本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "如果全球L2池共享或Link直连到远端存储，先确认路径实际在host-to-host还是GPU direct、L2是否必要、旧holder释放时机。测试P→D/D→P的角色排空、queued redirect、ready、KV读取、异常断连和回滚。弹性规划由相应团队负责，运维可以提供业务成功证据与迁移实际完整性，不需重复造planner。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：短burst不触发换相位；结束一个branch不删共享KV",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定split_policy AST，能力估算与role Maps为stub",
+              "columns": [
+                "同片base vs候选增益",
+                "决策",
+                "解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "+5,+5,+5,+5",
+                    "switch",
+                    "均值5，SE=0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "0,0,0,+20",
+                    "hold",
+                    "均值5、SE5，未超过10"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "−1每片",
+                    "hold",
+                    "负增益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "baseline波动，候选每片+3",
+                    "switch",
+                    "相同切片做差抵消共同变化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "零增益/单切片",
+                    "hold/拒绝",
+                    "不足统计证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立逻辑branch例：A[1,2,3]→append[4]，B fork共享[1,2,3]并新增[5]，共享R=2。结束A仅block4变0，共享仍R=1；结束B才全部归零。独立victim顺序zero oldest→zero recent→live low score→live high score，依据固定Rust comparator阅读，未执行真实Rust tracker。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：迁移、活性、实际缓存和业务同时可回查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议真实测试矩阵",
+              "columns": [
+                "关键关口",
+                "通过依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "branch identity",
+                    "append无重复计数；fork共有块R递增；结束仅减少相应branch"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "迁移生命周期",
+                    "同phase目标版本ready才释放源；跨phase各自保存；角色切换验证真实物理缓存"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "共享池",
+                    "PerHolder与SharedPool配置、实际peer访问、引用与copy双账匹配"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "planner",
+                    "匹配work每段增益、噪声负控、drain/SLO与回退"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "同请求mix/cache及真实硬件，完整成功、TTFT/TPOT/goodput/card-hours分别"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：代码版本前后差异、真实部署路径与跨节点性能",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "当前公开固定提交与11月论文不同，尚未做全量merge lineage和实验重跑；作者高端GB300不代表目标H20/910。完整branch metadata接入方式、现有Global KV Pool或Link配置、线上隔离环境下迁移和实际角色恢复均待验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
