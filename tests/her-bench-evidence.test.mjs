@@ -1,0 +1,3 @@
+import test from'node:test';import assert from'node:assert/strict';import {scoreEvidence}from'../src/lib/her-bench-evidence.mjs';
+test('missing deliverable reporting zero without hiding raw feedback',()=>{const r=scoreEvidence(true,true);assert.deepEqual([r.feedback,r.report,r.scored,r.total,r.excluded,r.zeroed],[1.875,1.625,7,9,2,1]);assert.equal(r.lit,1.5);assert.equal(r.reportLit,.5);assert.equal(r.rawMean,2)});
+test('complete deliverable restores equality, exclusion reporting separate',()=>{const r=scoreEvidence(false,true);assert.equal(r.feedback,r.report);assert.equal(r.excluded,2);assert.equal(r.zeroed,0);const n=scoreEvidence(false,false);assert.equal(n.report,r.report);assert.equal(n.total,7);assert.equal(n.excluded,0)});
