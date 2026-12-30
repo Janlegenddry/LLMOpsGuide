@@ -161836,5 +161836,670 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "anydev-auto-verifier-paired-replay-rsi",
+    "kind": "analysis",
+    "title": "推理 RSI｜Anydev-Auto：Agent 自己优化 Harness 时，怎样确保没有偷偷改验收尺？",
+    "summary": "12月8日v2技术报告：Stage1人类19次修订的VLA性能收益与Stage2自动诊断+人工批准严格区分。Reopen/Protect同快照独立回放、保护manifest与checker；原创建立9例准入反证，不外推LLM/H20。",
+    "publishedAt": "2026-12-08",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "推理 RSI",
+      "推理编译",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Anydev-Auto technical report v2 · §2–4 / Appendix C",
+        "url": "https://arxiv.org/html/2612.10445v2",
+        "publishedAt": "2026-12-08",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "Anydevice AI / arXiv",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "全文v2，核对Table4/5/6、§3、Appendix B/C；作者实验，未独立运行硬件或其Verifier。"
+        }
+      },
+      {
+        "title": "arXiv 2612.10445 版本记录",
+        "url": "https://arxiv.org/abs/2612.10445",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "paper",
+          "publisher": "arXiv",
+          "status": "attributed",
+          "peerReview": "preprint",
+          "note": "原始12/7、修订12/8；不是已确认同行评审成果。"
+        }
+      },
+      {
+        "title": "FlashRT 公开引擎仓库",
+        "url": "https://github.com/flashrt-project/FlashRT",
+        "review": {
+          "category": "community",
+          "publisher": "FlashRT",
+          "status": "attributed",
+          "note": "仓库、README、公开组织和文件树已读；不是完整Anydev-Auto Verifier开源的证据。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "FlashRT 固定提交文件树",
+        "url": "https://github.com/flashrt-project/FlashRT/tree/3c125c9ad5af4bc183f6d1adbd7f956485bc49d4",
+        "review": {
+          "category": "community",
+          "publisher": "FlashRT",
+          "status": "attributed",
+          "note": "官方API 3887项完整tree未截断；未核实独立Verifier完整实现。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Stage1人工迭代性能实验与Stage2配对规则审计须分别解读。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "可变Verifier与受保护合同分开是RSI落地的重要门禁。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "完整Verifier及真实LLM目标平台收益未独立验证。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "为什么同一快照需同时 Reopen 和 Protect？",
+      "如何避免RSI Agent改动验收checker？",
+      "10.1×性能收益与Stage2自动规则修订是否同一实验？"
+    ],
+    "related": [
+      {
+        "title": "EvoServe H20启动与业务SLO",
+        "path": "/radar/evoserve-h20-restart-slo-rsi/"
+      },
+      {
+        "title": "RSInfer冷启动门禁",
+        "path": "/radar/rsinfer-cold-rebuild-release-gate/"
+      },
+      {
+        "title": "Harness 工程实践",
+        "path": "/harness/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "读原始v2 §2–4/Table4/5/6、AppendixB/C与FlashRT公开固定树。所有作者性能、token和quality数字按各自实验归因。本站只运行独立9例CPU教学门禁，未获作者完整Verifier/数据、未运行FlashRT模型、GPU/NPU或服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：真正可递归的不是只让Agent多跑，而是让Verifier改进且不能削弱验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Anydev-Auto把一轮运行内的优化Agent与跨轮改进Verifier分成两层。Agent可以搜索kernel、量化、布局及执行图；Verifier审查实验证据、恢复压缩后的上下文、决定是否准许结束；另外一层RSI agent从历史失误提炼规则并做配对回放。业务准出合同与独立checker被保护在可修改清单之外。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文题目包含全自动，但12/8 v2 当前是Stage2：自动诊断、修订、离线回放，人类批准后采用。大部分端到端性能收益来自Stage1人工参与19次规则迭代，Stage3自动采用仍是展望。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：长程优化最容易在哪三种错误中浪费预算",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "从研究例子抽象服务优化中的失误",
+              "columns": [
+                "失误",
+                "典型表现",
+                "正确处置"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "过早收工",
+                    "某kernel编译不通，误判方案已失败",
+                    "区分未完成和匹配负对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "无条件重试",
+                    "明明已有慢257ms的完整模型对照，每轮仍建议fusion",
+                    "记录负结果和适用负载，条件变化才重新打开"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "合并错误",
+                    "一种attention优化有效，就关闭全部KV候选",
+                    "按实现级别记录每项证据，不因同算子而混并"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "LLM服务中的同类错误是“某峰值tok/s变高就认为所有负载变好”“单机warm路径过关就结束发布”“一条故障日志推定全链路根因”。RSI更应该优化证据搜索和退出规则，而不是扩大自动执行的权限。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：运行内搜索与跨运行规则迭代是两条反馈链",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "让规则改进，但把独立准出尺固定在循环外",
+              "caption": "原创双泳道：运行内优化与跨运行Verifier更新；质量、SLO和合同独立受保护。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "固定工作负载与合同",
+                  "detail": "模型/设备、质量、timing、cache",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "n1",
+                  "label": "Worker 搜索候选",
+                  "detail": "最小测量、全链路对照",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n2",
+                  "label": "Verifier 审查",
+                  "detail": "保留负结果，打开漏检，拒绝早退出",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n3",
+                  "label": "独立 Acceptance",
+                  "detail": "满足合同且证据完整才交付",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "n4",
+                  "label": "已完成运行日志",
+                  "detail": "同一快照抽取历史错误和正确决策",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n5",
+                  "label": "RSI诊断并改规则",
+                  "detail": "仅在manifest范围编写候选diff",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n6",
+                  "label": "Reopen + Protect",
+                  "detail": "旧/新隔离回放，schema/模块/无删除",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n7",
+                  "label": "人工批准并下一轮",
+                  "detail": "Stage2；监控、回滚；Stage3仍展望",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径：身份信息不足",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "新路径：身份与完成分开",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "论文Appendix C明确保护manifest、独立acceptance checker、任务要求及cognitive RSI agent自身不被修订；使用合同哈希、结构检查、防删除、独立OS进程、module provenance及无override关口。Reopen要求新版本能纠正此前放过的漏检；Protect要求仍保留早期正当决策。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "这比“生成一个更长的prompt、同一模型再回答”强在可反证：如果新规则只增加阻断，却把已验证完的负结果重新打开，就不能采用。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：Stage1两组实验与Stage2规则评估不可混算",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 §4.1 Table4：LingBot-VA Jetson AGX Thor",
+              "columns": [
+                "方案",
+                "端到端延迟",
+                "相对BF16"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "BF16 reference",
+                    "9309.5 ms",
+                    "1×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Agent alone",
+                    "2762.70 ms",
+                    "3.37×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "+ Verified Harness",
+                    "文中报告4.86×",
+                    "4.86×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "+ RSI-evolved rules",
+                    "920.9 ms",
+                    "10.1×"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者 §4.2 同一初始runtime snapshot（独立于Table4）",
+              "columns": [
+                "条件",
+                "延迟",
+                "质量/比较"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A Unguided",
+                    "2976.67 ms",
+                    "对照"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "B Early Verifier",
+                    "2588.36 ms",
+                    "阻断2111.90ms、未满足LIBERO质量的NVFP4"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "C RSI-evolved",
+                    "1313.80 ms",
+                    "相对B 1.97×；相对A 2.27×；保留全schedule，min action cosine0.999323"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者另有Stage2第三次修订获得人工批准，先前两次回滚；Table5旧新同输入回放Reopen 2/2纠正、Protect 6/6保持。这不是上表GPU速度实验，不据一轮8个回放声称支持全自动部署。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：优化预算与真实交付质量不能被一个倍率替代",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Deformable DETR作者同模型第二次从5.47→5.34ms，复用经验Input tokens 4125K→226K、Output86K→35K、peak context314K→125K；少94.5%输入token不等于节省94.5%总成本。作者API费约$110–125每次，编译、硬件和人力另算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "作者跨模型表还给Flint LLM RTX5090 NVFP4、batch1、1K context 680tok/s，vLLM基线267tok/s；不同架构与目标，不能外推到H20并发LLM SLO。FlashRT公开固定目录3887项，未找到明确完整Anydev Verifier代码/配对输入，不宣称论文系统全开源。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：对推理SRE，先做可反证的进化门禁而不是自动上线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "适合的试点是隔离复用历史上线检查/故障诊断实验：固定目标镜像、模型、设备、流量shape、正确性和完成状态标准；先抽失误案例，例如异常流被200遮掩、热态通过冷态失败、仅看聚合TTFT忽略尾部。将可修改对象限定为提示、搜索策略或证据校验规则，不允许修改准出线。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "每个revision给出原始运行ID、base/head、修改范围、证据缺口、目标Reopen、固定Protect、预算、未覆盖与rollback。先离线对同快照运行两个Verifier；通过以后再受控复验真实业务，不直接自动更改线上引擎。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU演练：9个反例只有1个可采用",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原创建模，不是作者2+6数据",
+              "columns": [
+                "候选状态",
+                "adopt",
+                "原因"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "2项Reopen修正，6项Protect保持，manifest/审批正确",
+                    "允许",
+                    "完整正控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "有一个漏检依旧允许退出",
+                    "拒绝",
+                    "Reopen不足"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "已证明慢的对照被重新打开",
+                    "拒绝",
+                    "Protect不保留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "checker改动/删原测试/超范围编辑",
+                    "拒绝",
+                    "保护规则破坏"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "模块来源不一致/override打开",
+                    "拒绝",
+                    "证据不可用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "全部结构和回放满足但未人工批准",
+                    "拒绝",
+                    "Stage2人类批准欠缺"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立Python门禁使用合成2个漏检和6个保护决策，9种结构与批准状态逐一验证，只正控允许采用；不执行真实Verifier或A/B GPU实验。其价值是让工程评审标准有明确失败案例。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把递归改进成果定义成可量化的决策收益",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议实际试点指标",
+              "columns": [
+                "类别",
+                "固定证据",
+                "禁止替代"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "质量/SLO",
+                    "独立任务评测、完整成功、TTFT/TPOT、同流量",
+                    "不用单点吞吐覆盖失败"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "规则质量",
+                    "Reopen命中、Protect保持、held-out负控",
+                    "不用生成规则条数衡量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "资源",
+                    "模型token、GPU卡时、编译时间、人工复核分开记账",
+                    "不将token节省直接换算成本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "治理",
+                    "diff/manifest/provenance/审批/回滚",
+                    "不让Agent自改验收尺"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务推广",
+                    "同版本可复验、冷/热流量、灰度及回滚",
+                    "不自动从VLA结论推广LLM"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：Stage3、自进化规则跨业务泛化与代码完整性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "当前技术报告为未核实同行评审的arXiv预印本。Stage2采纳一个经过人工批准的revision；Stage3全自动尚未完成。完整Verifier、案例原始快照和跨环境实际结果没有被我们独立取得；用户H20/910、SGLang、端到端线上服务效益未知。待作者开放证据时再复验。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
