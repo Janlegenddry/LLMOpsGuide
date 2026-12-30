@@ -29,6 +29,7 @@ const entries={
  'inferrsi-v031-frozen-p1-evidence-validity':['project','verify','冻结 P1 资格不等于候选加速'],
  'inferrsi-v030-evidence-gated-optimization':['project','propose','先诊断瓶颈，再对照验证知识开关'],
  'sglang-overlap-weight-version-token-attribution':['related','verify','在线权重切换的 Token 归属和版本证据'],
+  'sglang-responses-truncation-request-input-output-contract':['related','verify','输入语义完整性与输出预算独立验收'],
  'sglang-simulator-native-intent-dp-calibration':['related','experiment','CPU 筛候选与真实 H20 标定的边界'],
  'drex-decision-model-serving-contract':['related','diagnose','决策模型的服务质量与计量标准'],
  'vllm-sleep-drain-wake-control-race':['related','promote','排空、唤醒与完整服务准入的状态一致性'],
