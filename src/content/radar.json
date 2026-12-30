@@ -178148,5 +178148,704 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-adaptive-eagle-reachable-graph-capture",
+    "kind": "analysis",
+    "title": "SGLang 自适应投机解码｜7-step 根本不会跑在128 batch，为什么还捕获CUDA Graph？",
+    "summary": "开放#63146：按raw batch到capture bucket可达集合裁掉额外draft graph；H100作者五次配对捕获33.83→21.52s、TP0余量+11.43GB，吞吐未证实。本站10240路由/40000更新/12恢复复验。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "推理编译",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放PR #63146",
+        "url": "https://github.com/sgl-project/sglang/pull/63146",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "H100作者配对、质量限制、吞吐正负对照；候选未合并。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 controller",
+        "url": "https://github.com/sgl-project/sglang/blob/60a088a3603a48600f3e48961ab4182fe9b5d9c7/python/sglang/srt/speculative/adaptive_spec_params.py#L25-L47",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "默认各批size阈值与candidate step集合。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 cuda_graph_bs_for_step",
+        "url": "https://github.com/sgl-project/sglang/blob/60a088a3603a48600f3e48961ab4182fe9b5d9c7/python/sglang/srt/speculative/adaptive_spec_params.py#L320-L352",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "未设策略padding list时返回None；已设只按bucket路由。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选控制器",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/python/sglang/srt/speculative/adaptive_spec_params.py#L270-L359",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "单独capture_bs与旧路由 list；对raw区间做任一可达判断。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选默认策略",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/python/sglang/srt/speculative/adaptive_spec_params.py#L25-L84",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "EAGLE/EAGLE3限制和默认各步。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选构建controller",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/python/sglang/srt/speculative/eagle_worker_v2.py#L292-L308",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "从resolved decode phase取得capture_bs。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 override恢复",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/python/sglang/srt/speculative/eagle_worker_v2.py#L1555-L1628",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "额外runner以resolved decode override；alignment≠1保留全量，finally恢复。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选控制器测试",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/test/registered/unit/spec/test_adaptive_spec_params.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "auto与explicit、bucket可达集合与路由对照。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选worker回归",
+        "url": "https://github.com/yixiaodapeng/sglang/blob/aae10330bdd13cf6664e4d4a5536daf0a44165f6/test/registered/unit/spec/test_eagle_worker_v2_topk1_fastpath.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "空列表、错例、alignment以及finally恢复。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "raw batch的步数策略与resolved capture bucket不同；在自动捕获模式下raw63仍可选1-step并pad到64，按bucket自身策略裁剪会误漏。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选只对额外runner配置可达子集，initial runner保留；额外对齐约束时保持全量，finally恢复原resolved config。",
+        "sourceIndices": [
+          0,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者8×H100捕获时间与TP0余量变化不代表总启动、KV容量或真实服务吞吐提高；输出并非1024 token全部一致，H20/910未核验。",
+        "sourceIndices": [
+          0,
+          3,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "投机步数自适应为何需要多个CUDA Graph runner？",
+      "raw batch63能用1-step，为什么不能只看图bucket64本身？",
+      "捕获更少、余量增加与真实TTFT、TPOT、吞吐收益如何分别验收？"
+    ],
+    "related": [
+      {
+        "title": "昇腾预热后新形状编译",
+        "path": "/radar/ascend-triton-request-shape-specialization-first-use-stall/"
+      },
+      {
+        "title": "Ready与预热覆盖",
+        "path": "/radar/inference-ready-first-request-warmup-coverage/"
+      },
+      {
+        "title": "H20 MTP负载权衡",
+        "path": "/radar/qwen4-h20-bf16-mtp-load-shape-tradeoff/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放#63146 base60a088a3603a48600f3e48961ab4182fe9b5d9c7/headaae10330bdd13cf6664e4d4a5536daf0a44165f6；作者H100对照基线6d17120e、测试6044c080应用补丁。本站固定controller模块和override真实AST+stub，未执行CUDA graph、模型或硬件。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：只捕获可能到达的“步数 × 图形”组合",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "自适应投机解码按batch条件及历史接受情况选择draft steps。每一种步数通常对应需要准备的额外draft/extend runner。如果自动图形列表仍抓全批次，即使默认策略根本不会把七步用于batch128也可能捕获，增加启动成本和显存常驻。候选#63146不是改变接受算法，而是缩小额外runner的可达图形集合。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                5,
+                6
+              ],
+              "text": "最重要的边界：raw batch和最终图bucket不同。raw63在默认自动路由可用1-step，执行图可能pad到64；若直接以64的候选集合判定会误删。裁剪规则必须保留任何raw能到达的bucket；有额外alignment约束时回到全量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：steps由raw策略决定，graph按捕获集合选择",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "text": "默认batch槽按下界1/8/32/64分四档，候选分别为1,3,5,7；0,1,3；0,1；0。0步代表无draft，正数是候选step数，不等同实际每轮接受量。initial_steps若不在该槽候选里，会选择该槽中间候选值；后续按EMA更新。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                5
+              ],
+              "text": "先区分两组配置：策略padding list是 _cuda_graph_bs（显式设置时先pad再路由）；capture_bs来自已解析的decode phase，自动计算时策略list可能为None，raw直接进入阈值槽。不能把图捕获的尺寸列表回填给选择算法，否则功能发生变化。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：在每个capture的raw区间取candidate集合并集",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "自动图捕获列表和策略路由列表，不应混为一谈",
+              "caption": "原创因果链。教学grid[7,8,30,32,60,64,128]；raw63选择1-step。在显式padding模式下raw63可能路由到64，策略不同。非真实GPU计时。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Raw batch 63",
+                  "detail": "默认策略slot32→{0,1}",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "自动捕获bucket64",
+                  "detail": "raw会pad到64图形",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "c",
+                  "label": "旧全捕获/旧裁剪",
+                  "detail": "只看bucket策略或无列表则全捕获",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "风险",
+                  "detail": "无用图占显存；错误裁剪会漏1-step",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "枚举raw区间61–64",
+                  "detail": "按现有路由，不改step选择",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "取任何可达step",
+                  "detail": "63允许step1，保留64图",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "覆盖resolved配置",
+                  "detail": "额外runner捕获；alignment≠1不裁",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "finally恢复",
+                  "detail": "初始配置、后台状态在异常时仍恢复",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "实际图padding"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "误用列表"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "可达性缺失"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "存在任一raw"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "按step"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "回滚配置"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 自适应步数和图形捕获混淆",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 枚举raw可达集合",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "旧 cuda_graph_bs_for_step 没有策略padding list时返回None（调用方没有裁剪依据），有list则依据各bucket本身对应槽。新代码优先读独立capture_bs，枚举上一个bucket+1至当前bucket每个raw；任一个raw按原 _route 可选择当前step即保留。这是候选集合的静态可达证明，不是猜测当前EMA的瞬时步数。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                7
+              ],
+              "text": "示例capture list [7,8,30,32,60,64,128]：auto下step3保留7/8/30/32，step1保留7/8/30/32/60/64，step7只保留7。显式策略padding同list时raw31路由32选择1，raw63路由64选择0，因此step3不需32、step1不需64。这是保持原策略差别，不是新旧优化器改变质量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                6,
+                8
+              ],
+              "text": "worker以resolved decode config临时覆盖额外runner的大小及max_bs，空子集可禁用graph；alignment!=1时保留全列表以防对齐后丢失。finally还原resolved对象和CLI字段、worker backend等状态，以便下一step构建。初始runner由原路径管理，不把所有图全局裁掉。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者启动改进明确，但吞吐与长输出一致性并未确立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者Qwen3.8-Flash-Next/8×H100、TP8、NEXTN adaptive top-k1、initial step3/max decode128、memory fraction0.63；五次配对启动。",
+              "columns": [
+                "量",
+                "原→候选",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "draft decode+extend capture entries",
+                    "280→153",
+                    "计数不是运行时raw requests"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "TP0 draft capture计时器之和中位",
+                    "33.83→21.52s（−36.4%）",
+                    "仅draft捕获，不是Pod Ready总耗时"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "TP0启动后可用GPU内存中位",
+                    "9.13→20.56GB（+11.43GB）",
+                    "KV容量约1.90M仍未扩大，其他rank另验"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "吞吐负例 c8/1K",
+                    "两个顺序分别+3.69%与−2.58%",
+                    "整体+0.53%；顺序波动提示不稳定"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "吞吐负例 c16/1K",
+                    "2149.1→2128.6 tok/s (−0.95%)",
+                    "3轮均低，不能宣称吞吐提升"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "192 prompt匹配",
+                    "128 token全部相同，1024 token时162/192相同",
+                    "baseline重复请求也分歧；非全长bitwise或通用质量证明"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者其余并发输入组合变化较小且正负都有，测的是固定1024输出token波次，非生产分布。相关 CPU 964 pass/11 skip，作者GPU56 pass；开放PR Base与Extra均跳过，AMD CI warning。H20和昇腾未独立核验，不能照搬11.43GB到其他内存架构。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：少捕获无用图 vs 错删可达图形",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                6,
+                7,
+                8
+              ],
+              "text": "减少不可能运行的组合可以让启动更轻、占用更少；如果路由策略或padding配置修改，原可达集合就可能失效。必须对所有策略step和raw区间重新计算。配置override隔离恢复也与正确路由同等重要：上一个runner的残留列表可能污染后续。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "真实收益可能用于更大的KV池、额外实例或更短发布窗口，但这些都是下一阶段假设。固定KV容量的原实验不能推算更高并发SLO，尤其离线显存余量只是TP0。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：同时记录启动、图形覆盖、模型质量与稳态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "针对实际SGLang镜像，先固定EAGLE/NEXTN支撑与top-k、step候选配置、raw batch与policy padding、resolved decode capture list、alignment以及设备拓扑。记录每个step关联哪些raw和graph、额外capture时间以及每个rank真实显存。检查自动与显式模式差异，不凭CLI显示的max bs判断可达性。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "独立重启冷态，以匹配输入、输出长度、采样条件和并发顺序对比总ready、首token与完整输出，核验实际接受长度、退化eager或graph命中、OOM与恢复、合格goodput。不能仅看到可用显存涨了就增加mem_fraction或扩大最大并发；先做隔离验收。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU：固定控制器和真实override，非CUDA捕获",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站导入实际控制器模块（隔离sglang imports）及提取worker override函数；独立阈值oracle/轻量context。",
+              "columns": [
+                "实验",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "20 grid×2模式×256 raw",
+                    "10240条映射/200个step可达到集合全部一致",
+                    "固定默认策略，独立阈值和pad区间对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "成对控制器更新",
+                    "40000次相同accept序列，旧新选择一致",
+                    "没有模型实际draft、也不验证准确率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "auto与explicit 7组bucket",
+                    "auto raw31 step3、raw63 step1；explicit分别1/0",
+                    "实际固定函数，策略list独立"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实_override_worker_state",
+                    "alignment1/4 × 子集/空/None × 正常/异常，共12通过",
+                    "stub resolved config与worker；恢复旧decode list/config，不执行CUDA"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                6
+              ],
+              "text": "这里的40,000更新与作者报告类似规模，但本站用独立随机固定seed和20套grid；只核验相同接受序列下算法选择，不声称实际输入模型输出相同。额外runner的真实编译、捕获耗时和显存需要实际设备。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：启动效率独立于服务性能和稳定性门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议授权离线试验矩阵。",
+              "columns": [
+                "场景",
+                "独立判据",
+                "拒绝/待验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "automatic vs explicit",
+                    "每个raw及step可达bucket全覆盖；对齐条件另验",
+                    "只用bucket阈值代替raw策略"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "空子集/异常/额外对齐",
+                    "resolved config与worker attrs完整恢复；alignment≠1全量",
+                    "让上一轮捕获尺寸污染下一轮"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "重复冷启",
+                    "全rank capture count/time/HBM、总Ready、首个有效token",
+                    "仅量TP0局部capture time"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "匹配真实负载与长输出",
+                    "接受长度、完整语义、TTFT/TPOT/合格goodput，保留负例及反序",
+                    "只拿c8最好顺序或短输出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：合并版本、其他设备、真实容量和长输出",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                6
+              ],
+              "text": "开放PR尚未完成正式合并。作者H100数据不替代H20/910，尤其adaptive支持限制、alignment、特殊部署组合要重新核验；扩大KV池之后若要宣称吞吐改善，需另做匹配实际容量对照。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
