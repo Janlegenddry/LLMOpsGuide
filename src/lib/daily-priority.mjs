@@ -1,6 +1,7 @@
 // Editorial shortcuts, not importance/risk rankings. Only candidates already
 // present in the day's canonical update ledger are eligible. Metadata reflects
 // the current public detail page, not a reconstructed historic edition.
+import {classifyRsi} from './rsi-taxonomy.mjs';
 const preferenceTopics=['NPU/昇腾','SGLang','vLLM','KV Cache','PD 分离','GPU 通信','服务调度','投机解码','推理编译'];
 const strongTopics=new Set(['SGLang','vLLM','NPU/昇腾','KV Cache','PD 分离','GPU 通信','故障分析','服务调度']);
 const publicSummary=(r)=>typeof r.summary==='string'&&r.summary.trim()?r.summary.trim():null;
@@ -12,11 +13,12 @@ export function priorityMetadata({sota,radar,labs}){
  }
  for(const r of radar){
   const topics=r.topics||[],sections=new Map((r.report?.sections||[]).map(s=>[s.id,s]));
-  if(!r.report||!r.sources?.length||!topics.some(t=>strongTopics.has(t))||!hasRows(sections.get('evidence'))||!hasRows(sections.get('acceptance'))||!sections.has('experiments')||!sections.has('mechanism'))continue;
-  const focus=preferenceTopics.filter(t=>topics.includes(t)),fault=topics.includes('故障分析');
+  const rsi=classifyRsi(r),rsiFocused=rsi?.group==='core'||rsi?.group==='project';
+  if(!r.report||!r.sources?.length||!rsiFocused&&!topics.some(t=>strongTopics.has(t))||!hasRows(sections.get('evidence'))||!hasRows(sections.get('acceptance'))||!sections.has('experiments')||!sections.has('mechanism'))continue;
+  const focus=[...(rsiFocused?['推理 RSI']:[]),...preferenceTopics.filter(t=>topics.includes(t))],fault=topics.includes('故障分析');
   // Reusable stability report first: engine + fault analysis, then
   // hardware/platform and P/D/KV. No source-count or title-word heuristics.
-  const score=20+(fault?12:0)+(topics.includes('SGLang')||topics.includes('vLLM')?6:0)+(topics.includes('NPU/昇腾')?4:0)+(topics.includes('KV Cache')||topics.includes('PD 分离')?2:0);
+  const score=20+(rsiFocused?5:0)+(fault?12:0)+(topics.includes('SGLang')||topics.includes('vLLM')?6:0)+(topics.includes('NPU/昇腾')?4:0)+(topics.includes('KV Cache')||topics.includes('PD 分离')?2:0);
   result.set('radar:'+r.id,{kind:'report',score,reason:`${[...(fault?['故障分析']:[]),...focus].slice(0,3).join(' · ')}｜含证据与验收表`,summary:publicSummary(r)});
  }
  for(const l of labs){
