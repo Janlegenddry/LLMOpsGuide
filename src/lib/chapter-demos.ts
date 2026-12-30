@@ -1,5 +1,5 @@
 import type {WhitepaperDiagram} from '../whitepapers';
-type Demo={diagram?:WhitepaperDiagram;format?:'deepinfer-kv';budget?:'ling'|'hy';gate?:'omni-end'|'sglang-omni-end'|'pd-commit'};
+type Demo={diagram?:WhitepaperDiagram;format?:'deepinfer-kv'|'deepinfer-rank';budget?:'ling'|'hy';gate?:'omni-end'|'sglang-omni-end'|'pd-commit'};
 type N=[string,string,string,number,number];
 type E=[string,string,string];
 const graph=(title:string,n:N[],e:E[]):WhitepaperDiagram=>({title,nodes:n.map(([id,label,detail,column,row])=>({id,label,detail,column,row})),edges:e.map(([from,to,label])=>({from,to,label}))});
@@ -54,7 +54,7 @@ Object.assign(demos,{
  'sglang/chapter-9':{diagram:graph('GPU 采样结束，HTTP 终态和 KV 回收为何不同？',[
  ['gpu','GPU 产生 token','一轮 speculative 可确认多个 token。',0,0],['cpu','CPU 提交 output_ids','追加确认结果；GPU 产生与 CPU 提交不等同。',1,0],['stop','update_finish_state','核对非法 token、stop string、EOS、长度与 grammar；finished_len 裁切。',2,0],['http','输出终态','finished_output 防止重复终态；HTTP 发出为独立时点。',3,0],['kv','release_kv_cache','转交可复用前缀，释放超额尾部、请求行及适用状态。',3,1]
  ],[['gpu','cpu','本轮结果处理'],['cpu','stop','确认结束位置'],['stop','http','按终态输出'],['stop','kv','释放使用权；缓存页可能驻留']])},
- 'deepinfer/chapter-16':{diagram:graph('显存预算为什么不能只有模型权重和空闲显存？',[
+ 'deepinfer/chapter-16':{format:'deepinfer-rank',diagram:graph('显存预算为什么不能只有模型权重和空闲显存？',[
  ['total','总显存 × utilization','预算上界不等于实际可用容量。',0,0],['profile','profile_run','PyTorch 峰值 + max(非 PyTorch 占用,0)。',1,0],['state','两份固定 state','扣除固定状态储存，与分页 KV 非同一个池。',2,0],['block','候选分页 KV block 数','剩余空间 / block_bytes，向下取整不小于0。',3,0],['ranks','跨 Rank 候选聚合','当前固定源码采用 SUM/world size 并向下取偶数，不是 MIN；不等于异构可用性已证明。',4,0]
  ],[['total','profile','从预算扣除峰值'],['profile','state','再扣固定状态'],['state','block','算候选分页块'],['block','ranks','按当前实现聚合']])}
 });
