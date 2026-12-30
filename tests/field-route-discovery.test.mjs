@@ -20,6 +20,7 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('过载准入 承诺','request'),['certified-admission']);
  assert.deepEqual(ids('TPU 三层KV','cache'),['tiered-kv-shard-read']);
  assert.deepEqual(ids('Mooncake host drain','cache'),['pd-host-receive-drain']);
+ assert.deepEqual(ids('字面think tool','request'),['literal-think-tool-boundary']);
  assert.deepEqual(ids('warmup','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

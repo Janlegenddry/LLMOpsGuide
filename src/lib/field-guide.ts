@@ -858,6 +858,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#62634固定8f8bde3仍Open，不是正式v1.0.1已支持；本地CPU gate/ACK mock只验证集合条件，未执行Mooncake真实网络、H20/910或生产故障。',
   },
 
+  {
+    id:'literal-think-tool-boundary',short:'工具参数被吞',symptom:'工具参数包含字面 <think> 时，正文或参数被错归到 reasoning，流式与完整响应可能不同。',
+    question:'模型是否真的生成了错误，还是 reasoning detector 在首个工具边界后误把业务字符串当作控制标记？',
+    first:'冻结模型版本、模板、thinking 开关、reasoning/tool parser、接口及同一脱敏的模型原始文本。用自有合成参数做隔离的整段与分块回放，不在生产注入异常。',
+    evidence:[
+      {name:'原始文本与位置',look:'定位首个工具边界、真正的 think opener 与工具参数内部字面标记的相对顺序；后者不是推理阶段再次开始的证据。'},
+      {name:'解析前后分配',look:'同时保留 non-stream 与逐 chunk 的 reasoning、content，按单字符/跨 marker/同 chunk 切分对照；追踪是否原文从工具参数移走，而非仅对比最终文字。'},
+      {name:'完整服务语义',look:'继续检查工具 ID、名称、重组参数与 schema，以及适用协议的终态、错误和客户端收到的完整结果。detector 局部通过不等于 API 工具调用成功。'},
+    ],
+    branches:[
+      {condition:'原始工具文本完整，但解析后字面标记或前缀错归或丢失',next:'在固定相同输入、模板与 parser 下对照旧版/候选与分块边界；以真实工具前 opener 作为正控；先归因解析环节，禁止仅凭 HTTP 200 宣称成功。'},
+      {condition:'原始生成已错误，或 detector 输出正确而 tool parser/SSE 客户端仍失败',next:'沿相同请求继续查模型、grammar、工具解析与转发，不把 #62371 当作所有工具故障根因；独立问题需独立证据。'},
+    ],
+    links:[
+      {stage:'原理',title:'首个工具边界与字面 Think 标记',href:'/radar/sglang-literal-think-tool-boundary-contract/#report-mechanism',task:'比较真实 opener 与工具内部字面字符串的所有权；关注流式跨 chunk 的有限 lookbehind。'},
+      {stage:'公开案例',title:'固定旧版与 main 的 parser 对照',href:'/radar/sglang-literal-think-tool-boundary-contract/#report-evidence',task:'核对四 detector 的旧0/40、新40/40以及真实 opener 4/4 正控；作者数据和本地验证分开。'},
+      {stage:'动手验证',title:'流式输出完整性实验',href:'/labs/stream-gate/',task:'在协议终态之外核对重组字段；这里是独立交付检查，不是该修复的真实模型回归。'},
+      {stage:'补充反例',title:'DeepSeek Thinking 默认值与 JSON 正文契约',href:'/radar/sglang-deepseek-default-thinking-json-contract/#report-evidence',task:'区分模板/grammar耦合与本例字面 marker 的 parser 所有权问题，不能混作同一根因。'},
+    ],
+    quiz:{context:'教学回放：原始模型文本里先出现合法工具边界，后出现业务参数字符串 <think>；收到 HTTP 200 与正常流终态，但该字符串被移入 reasoning。',question:'哪一条是当前能成立的判断？',choices:[
+      {label:'正常流终态已经证明工具调用成功。',feedback:'终态不是工具参数保真或 schema 正确的证据。'},
+      {label:'该字面标记属于工具参数。先定位 detector 字段分配，再单独核对工具解析和完整交付。',feedback:'正确。需要保留工具边界后的业务文本；局部修订仍必须做单独的服务契约验收。'},
+      {label:'直接关闭所有模型的 thinking，即可解决。',feedback:'会改变正常推理契约，且无法证明文字、工具 parser 和完整交付均正确。'},
+    ],correct:1},
+    boundary:'#62371 已合并 main 固定2c06b7e，并非正式v1.0.1；本站40个合成 detector 条件、4个正控不包含完整工具 parser、真实模型、HTTP/网关、H20或910实测。#60569 为独立未解决案例。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
