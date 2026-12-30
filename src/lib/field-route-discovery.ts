@@ -10,7 +10,7 @@ export const fieldCategories = [
 export type FieldCategory = typeof fieldCategories[number]['id'];
 const groups: Record<Exclude<FieldCategory,'all'>,string[]> = {
   request:['ttft','503-endpoint-ejection','stream-final-contract','agent-replay-fidelity','certified-admission','literal-think-tool-boundary'],
-  cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback','tiered-kv-shard-read','pd-host-receive-drain'],
+  cache:['pd-handoff','kv-identity','running-kv-reclaim','pd-topology-coverage','cache-failure-domain','ascend-decode-writeback','tiered-kv-shard-read','pd-host-receive-drain','multi-prompt-pd-child-identity'],
   release:['ready-first-request','version-fence','startup-fault-domain','shutdown-host-reclaim','capacity-isolation-gate','multimodal-release-gate','request-migration-contract','weight-token-attribution','pd-revision-rollout'],
   performance:['rsi-gate','step-wall-regression','rsi-trial-cost','simulator-calibration'],
 };
@@ -27,6 +27,7 @@ const aliases: Record<string,string[]> = {
   'running-kv-reclaim':['显存OOM','Decode OOM','运行中回收'],
   'pd-topology-coverage':['PD拓扑','PP层覆盖','NIXL'],
   'cache-failure-domain':['L3缓存故障','单段丢失','连续前缀'],
+  'multi-prompt-pd-child-identity':['多prompt 串请求','多prompt P/D','batch_kv_transfer_params','子请求身份','Mooncake V2多prompt'],
   'pd-host-receive-drain':['Host Receive','Mooncake host','drain ACK','接收池结算'],
   'tiered-kv-shard-read':['TPU三层KV','多层缓存读回','POSIX分片','连续读回'],
   'ascend-decode-writeback':['910B','昇腾共享KV','D写回','PUT GET','hybrid group'],

@@ -20,3 +20,12 @@ test('saved item outside seven day feed persists and parser prevents invalid sto
  const clean=parseReadingState(JSON.stringify(corrupted),base);assert.equal(clean.read.length,1);assert.equal(clean.saved.length,1);
  assert.throws(()=>parseReadingState('not json',base));assert.throws(()=>parseReadingState('{"version":2}',base));
 });
+
+test('saved drawer return receipts are history-only bounded view data',async()=>{
+ const {safeSavedView}=await import('../src/lib/reading-desk.ts');
+ assert.deepEqual(safeSavedView(undefined),{open:false,query:'',returnKey:null});
+ assert.deepEqual(safeSavedView({open:true,query:'Agent-Venus',returnKey:'sota:agent-venus-open-weights'}),{open:true,query:'Agent-Venus',returnKey:'sota:agent-venus-open-weights'});
+ assert.deepEqual(safeSavedView({open:false,query:'x',returnKey:'sota:agent-venus-open-weights'}),{open:false,query:'x',returnKey:null});
+ assert.equal(safeSavedView({open:true,query:'x'.repeat(400),returnKey:'\x00bad'}).query.length,160);
+ assert.equal(safeSavedView({open:true,returnKey:'x'.repeat(501)}).returnKey,null);
+});

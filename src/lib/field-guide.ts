@@ -885,6 +885,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#62371 已合并 main 固定2c06b7e，并非正式v1.0.1；本站40个合成 detector 条件、4个正控不包含完整工具 parser、真实模型、HTTP/网关、H20或910实测。#60569 为独立未解决案例。',
   },
 
+  {
+    id:'multi-prompt-pd-child-identity',short:'多Prompt身份错配',symptom:'P/D多prompt输入时，疑似多个子请求读取或发送到同一D目标；出现错答、缺失completion或超时。',
+    question:'一次父请求拆成哪些实际子请求；每个子项的P/D全ID、engine与KV块是否一一匹配？',
+    first:'冻结版本pin、proxy、connector push/pull、layerwise与接口输入形态。从自有隔离合成样例按父ID、外部子ID、P/D内部ID分别收集元数据与完整输出，不触碰其他用户KV。',
+    evidence:[
+      {name:'入口能力',look:'区分单prompt、多prompt、chat batch、n>1与多个独立请求；检查实际模型版本是否在P/D请求校验阶段拒绝不支持的形态。'},
+      {name:'子请求归属',look:'核对每个子ID的remote_request_id、engine、地址、各组目标块和completion；不能用外层第一项缺省覆盖其他子项，缺identity拒绝。'},
+      {name:'终态与结算',look:'分别验证每子的完整有效语义与取消/拒绝/lease/实际资源释放；D拒绝不等于旧P立即回收，具体connector和物理写入必须独立证实。'},
+    ],
+    branches:[
+      {condition:'固定证据显示不同P子ID映射同一不合法D目标',next:'在隔离环境保留冲突收据，检查batch metadata是否按子ID消费；暂停扩大该输入形态，不凭此宣称线上真实泄露。'},
+      {condition:'P/D多输入由前置400拒绝，或单项映射已独立',next:'确认接口能力变化、单prompt和非PD/offload控制未受影响；仍分别核对旧P资源结算与完整服务结果，不能混同拒绝和完整支持。'},
+    ],
+    links:[
+      {stage:'原理',title:'多Prompt的父子请求与KV元数据',href:'/radar/ascend-mooncake-multiprompt-kv-child-identity/#report-mechanism',task:'区分外部子ID与P/D内部全ID，跟着两条block映射与独立目标。'},
+      {stage:'公开案例',title:'Ascend作者CPU与上游NIXL作者服务证据',href:'/radar/ascend-mooncake-multiprompt-kv-child-identity/#report-evidence',task:'不要把不同后端实验归成同一个已修复真实NPU事故。'},
+      {stage:'动手验证',title:'固定AST子请求身份与前置校验',href:'/radar/ascend-mooncake-multiprompt-kv-child-identity/#report-experiments',task:'比对两P元数据、已存在SFA选择器及上游多输入validator的边界。'},
+      {stage:'补充反例',title:'P/D两个Ready的配对契约',href:'/radar/sglang-pd-pair-contract-isolation/#report-acceptance',task:'分辨健康实例、元数据配对、真实客户端完整成功，不能相互替代。'},
+    ],
+    quiz:{context:'教学：P A本地块1/11、P B本地块2/12，两个active子请求却都携带D A目标10/20；P/D均Ready，HTTP尚未结束。',question:'现在应该如何判断？',choices:[
+      {label:'两个P均已分配，接收方Ready即可继续。',feedback:'不同本地请求获得资源不证明远端目标独立。'},
+      {label:'元数据目标存在冲突，先拒绝扩大这次输入形态并核对逐子身份；仍未证明真实设备串用户。',feedback:'正确。先验证身份并保留边界，独立检查真实transfer、完整结果及资源结算。'},
+      {label:'升级上游validator拒绝多prompt，就证明Mooncake V2已完整支持批量。',feedback:'拒绝不支持形态是保护，并非实现逐子push和完整资源收据。'},
+    ],correct:1},
+    boundary:'#29221固定e7792e8作者CPU与本站AST仅metadata；#65063独立上游main合并的拒绝规则和作者NIXL CPU TCP服务，不证明Ascend现有pin、NPU真实写入或全量批处理兼容。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

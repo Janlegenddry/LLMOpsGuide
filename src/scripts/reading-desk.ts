@@ -1,10 +1,12 @@
-import {emptyReadingState,parseReadingState,readingStorageKey,isRead,isSaved,toggleRead,toggleSaved,refreshSaved,matchesRead,validReadingItem,type ReadingItem,type ReadingState} from '../lib/reading-desk';
-export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilter:'all'|'unread'|'read'='all',onFilterChange:()=>void=()=>{}){
+import {emptyReadingState,parseReadingState,readingStorageKey,isRead,isSaved,toggleRead,toggleSaved,refreshSaved,matchesRead,validReadingItem,safeSavedView,type SavedView,type ReadingItem,type ReadingState} from '../lib/reading-desk';
+export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilter:'all'|'unread'|'read'='all',onFilterChange:()=>void=()=>{},initialSavedView?:SavedView){
  const base=desk.dataset.siteBase||'/',allRows=[...desk.querySelectorAll<HTMLElement>('[data-update-row]')];
  const toolbar=desk.querySelector<HTMLElement>('[data-reading-toolbar]')!,note=desk.querySelector<HTMLElement>('[data-reading-note]')!;
  const savedSearch=desk.querySelector<HTMLInputElement>('[data-saved-search]')!;
  const savedToggle=desk.querySelector<HTMLButtonElement>('[data-saved-toggle]')!,savedPanel=desk.querySelector<HTMLElement>('[data-saved-panel]')!,savedList=desk.querySelector<HTMLOListElement>('[data-saved-list]')!,savedEmpty=desk.querySelector<HTMLElement>('[data-saved-empty]')!,filters=[...desk.querySelectorAll<HTMLButtonElement>('[data-read-filter]')];
  const template=desk.querySelector<HTMLTemplateElement>('[data-reading-action-template]')!;
+ const restored=safeSavedView(initialSavedView);let savedReturnKey=restored.returnKey;
+ savedPanel.hidden=!restored.open;savedSearch.value=restored.query;savedToggle.setAttribute('aria-expanded',String(restored.open));
  const items=new Map<HTMLElement,ReadingItem>();const mountedRows=new Set<HTMLElement>();
  for(const row of allRows){
   const link=row.querySelector<HTMLAnchorElement>('.daily-row-main a');
@@ -47,7 +49,9 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   for(const item of [...visible].sort((a,b)=>Date.parse(b.savedAt)-Date.parse(a.savedAt))){
    const row=document.createElement('li');row.dataset.savedKey=item.key;row.className='daily-saved-row';
    const main=document.createElement('div');const meta=document.createElement('small');meta.textContent=item.category+' · '+item.day;
-   const link=document.createElement('a');link.href=item.href;link.textContent=item.title+' ↗';main.append(meta,link);
+   const link=document.createElement('a');link.href=item.href;link.textContent=item.title+' ↗';
+   link.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;savedReturnKey=item.key;onFilterChange();});
+   main.append(meta,link);
    const actions=document.createElement('div');actions.className='daily-saved-actions';actions.append(makeBtn(item,'read'),makeBtn(item,'save'));row.append(main,actions);savedList.append(row);
   }
  }
@@ -95,8 +99,8 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   for(const button of row.querySelectorAll<HTMLButtonElement>('[data-read-action]'))setButton(button,item,button.dataset.readAction as 'save'|'read');
  }
  for(const button of filters)button.addEventListener('click',()=>{filter=button.dataset.readFilter as typeof filter;rerender();onFilterChange()});
- savedSearch.addEventListener('input',renderSaved);
- savedToggle.addEventListener('click',()=>{savedPanel.hidden=!savedPanel.hidden;savedToggle.setAttribute('aria-expanded',String(!savedPanel.hidden));renderSaved()});
+ savedSearch.addEventListener('input',()=>{savedReturnKey=null;renderSaved();onFilterChange()});
+ savedToggle.addEventListener('click',()=>{savedReturnKey=null;savedPanel.hidden=!savedPanel.hidden;savedToggle.setAttribute('aria-expanded',String(!savedPanel.hidden));renderSaved();onFilterChange()});
  window.addEventListener('storage',event=>{
   if(!persistent||event.key!==readingStorageKey)return;
   try{state=parseReadingState(event.newValue,base);refresh();rerender()}catch{degrade();}
@@ -107,6 +111,12 @@ export function mountReadingDesk(desk:HTMLElement,rerender:()=>void,initialFilte
   isAlreadyRead:(row:HTMLElement)=>{const item=items.get(row);return item?isRead(state,item):false},
   isFiltered:()=>filter!=='all',
   getFilter:()=>filter,
+  getSavedView:()=>({open:!savedPanel.hidden,query:savedSearch.value.slice(0,160),returnKey:savedReturnKey}),
+  restoreSavedFocus:()=>{
+   if(!savedReturnKey)return;const key=savedReturnKey;savedReturnKey=null;
+   const link=!savedPanel.hidden?[...savedList.querySelectorAll<HTMLElement>('[data-saved-key]')].find(r=>r.dataset.savedKey===key)?.querySelector<HTMLAnchorElement>('a'):null;
+   focusVisible(link||(!savedPanel.hidden?savedSearch:savedToggle));onFilterChange();
+  },
   setFilter:(next:'all'|'unread'|'read')=>{filter=next;},
   render:(categoryRows:HTMLElement[])=>{
    const visibleRows=new Set(categoryRows.filter(row=>{const item=items.get(row);return item&&matchesRead(state,item,filter);}));

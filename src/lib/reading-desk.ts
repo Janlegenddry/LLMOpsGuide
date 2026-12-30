@@ -41,3 +41,12 @@ export function refreshSaved(s:ReadingState,items:ReadingItem[]):ReadingState{
 export function matchesRead(s:ReadingState,item:ReadingItem,filter:'all'|'unread'|'read'){
  return filter==='all'||(filter==='read')===isRead(s,item);
 }
+
+// A navigation return receipt belongs to one homepage history entry, never to
+// persistent reading state. Invalid data or a closed list cannot request focus.
+export type SavedView={open:boolean;query:string;returnKey:string|null};
+export function safeSavedView(raw:unknown):SavedView{
+ const v=raw&&typeof raw==='object'?raw as Partial<SavedView>:{};
+ const open=v.open===true,query=typeof v.query==='string'?v.query.slice(0,160):'';
+ return {open,query,returnKey:open&&safeText(v.returnKey,500)?v.returnKey:null};
+}
