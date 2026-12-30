@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/ascend-writeback-walkthrough.BtRBEvBx.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-aw-widget]`);t&&e(()=>import(`./ascend-writeback-walkthrough.BtRBEvBx.js`).then(e=>e.mountAscendWriteback(t)),__vite__mapDeps([0,1]));

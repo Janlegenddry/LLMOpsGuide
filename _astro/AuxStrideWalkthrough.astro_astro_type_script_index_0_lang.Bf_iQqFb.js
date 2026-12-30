@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/aux-stride-walkthrough.CtDQJ5Sl.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-aux-stride]`);t&&e(()=>import(`./aux-stride-walkthrough.CtDQJ5Sl.js`).then(e=>e.mountAuxStride(t)),__vite__mapDeps([0,1]));

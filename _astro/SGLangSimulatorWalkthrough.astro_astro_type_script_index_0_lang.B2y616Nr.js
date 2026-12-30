@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/sglang-simulator-walkthrough.CNti2Sjy.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-si-widget]`);t&&e(()=>import(`./sglang-simulator-walkthrough.CNti2Sjy.js`).then(e=>e.mountSimulator(t)),__vite__mapDeps([0,1]));

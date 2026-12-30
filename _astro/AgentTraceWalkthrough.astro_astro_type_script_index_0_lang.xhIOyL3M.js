@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/agent-trace-walkthrough.7l2Z8vPY.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-agent-trace-widget]`);t&&e(()=>import(`./agent-trace-walkthrough.7l2Z8vPY.js`).then(e=>e.mountAgentTrace(t)),__vite__mapDeps([0,1]));

@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/mooncake-role-drain-walkthrough.w_7Ia1Kt.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-md-widget]`);t&&e(()=>import(`./mooncake-role-drain-walkthrough.w_7Ia1Kt.js`).then(e=>e.mountDrain(t)),__vite__mapDeps([0,1]));

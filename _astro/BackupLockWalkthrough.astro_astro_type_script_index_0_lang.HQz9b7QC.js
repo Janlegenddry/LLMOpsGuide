@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/backup-lock-walkthrough.Dv0tKn2v.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-backup-lock]`);t&&e(()=>import(`./backup-lock-walkthrough.Dv0tKn2v.js`).then(e=>e.mountBackupLock(t)),__vite__mapDeps([0,1]));

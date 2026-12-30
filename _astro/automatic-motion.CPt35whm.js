@@ -1,0 +1,1 @@
+function e(e){return!e.reduced&&e.visible&&e.pageActive&&!e.documentHidden}export{e as t};
