@@ -170278,5 +170278,629 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-bench-warmup-success-accounting",
+    "kind": "analysis",
+    "title": "vLLM Bench｜两次 Warmup 全失败，为什么基准仍然输出吞吐？",
+    "summary": "12/30开放#78925：预热成功计数包含无salt重试，失败仍继续主测量；625组实际源码异步块CPU对照证明警告边界，不等于服务Ready或真实GPU热身。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "服务调度",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 PR #78925",
+        "url": "https://github.com/vllm-project/vllm/pull/78925",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "作者CPU/真实CLI stub报告；开放未合并。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "原始问题 #78924",
+        "url": "https://github.com/vllm-project/vllm/issues/78924",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "原诉求是warmup全失败却正常继续。"
+        }
+      },
+      {
+        "title": "固定原始 serve.py",
+        "url": "https://github.com/vllm-project/vllm/blob/54084da6dad96c4fc657ea13b4327ca511cd5d7a/vllm/benchmarks/serve.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "base 54084da，warmup输出未计成功数。"
+        }
+      },
+      {
+        "title": "固定候选 serve.py",
+        "url": "https://github.com/Anurag-5ingh/vllm/blob/54873f53b3045a6138272d4e8e556da24857d39b/vllm/benchmarks/serve.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "head 54873f5，retry返回及success计数。"
+        }
+      },
+      {
+        "title": "固定 stub aiohttp 单测",
+        "url": "https://github.com/Anurag-5ingh/vllm/blob/54873f53b3045a6138272d4e8e556da24857d39b/tests/benchmarks/test_serve_cache_salt.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributor",
+          "status": "attributed",
+          "note": "候选增加503部分失败和fallback计数反例。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "候选按最后一次warmup批次output.success计数而非HTTP帧；部分/全部失败警告但不阻断benchmark。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "400/422且零成功才重发整批unsalted；502/503单独不会触发此fallback。",
+        "sourceIndices": [
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者真实CLI是CPU HTTP stub；生产模型热身覆盖、首字和SLO不可由此推出。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "Warmup run completed为何可能意味着0成功？",
+      "什么时候无salt重试才发生，为什么会影响cache条件？",
+      "为什么满成功也不意味着所有业务形态热身？"
+    ],
+    "related": [
+      {
+        "title": "Ready与业务预热覆盖",
+        "path": "/radar/inference-ready-first-request-warmup-coverage/"
+      },
+      {
+        "title": "昇腾长上下文准入",
+        "path": "/radar/qwen4-ascend-long-context-admission/"
+      },
+      {
+        "title": "扩容Ready到goodput",
+        "path": "/radar/llmd-prefix-affinity-ready-to-goodput/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "vLLM #78925开放候选，固定base/head与作者CPU stub实测。本站实际源码AST异步块625组fake request_func对照；无HTTP、vLLM全CLI或GPU运行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：计量口径必须先证明确实预热成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "原代码warmup完成只是gather结束；返回失败不会进入主测量失败统计，因而压测结果可能带着冷启动影响，却仍显示完成。候选保留最后一次warmup结果并计算output.success，数目不足即警告，但不拦截主测量。",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "这是一项诊断信号，不是性能加速或准出。若对比两次测量，预热请求成功数、salt状态与真实业务形态必须独立核对；任何一项缺失都不应假设公平。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Ready、预热、主测量三套账",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "ready check可跳过；启用时先发唯一cache_salt，400/422拒绝再尝试unsalted，最终失败抛ValueError。与此不同，warmup失败只影响覆盖可信度，原先仍继续benchmark。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "cache_salt设计防止warmup与正式测量的prefix复用，不等于清空所有运行时编译、图捕获、设备和内存状态。若回退无salt，可能预热前缀，也不应声称冷/热已隔离。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：先看为什么重试，再看计数",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "benchmark预热：完成提示不是成功，而成功也不是覆盖",
+              "caption": "原创双泳道 · 控制面顺序、请求结果和验收分别记录，不是模型实测。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Ready check",
+                  "detail": "salted，必要时unsalted",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "预热队列",
+                  "detail": "唯一salt，结果独立",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "错误分类",
+                  "detail": "400/422且0成功才fallback",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "旧统计",
+                  "detail": "完成提示，无成功数量",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "预热结果",
+                  "detail": "最后一次有效attempt",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "成功账本",
+                  "detail": "sum(output.success)",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "不足发警告",
+                  "detail": "仍继续测量，不阻断",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "h",
+                  "label": "准入独立",
+                  "detail": "冷/热、覆盖、完整SLO",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "先后条件"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "先后条件"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "先后条件"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "先后条件"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "先后条件"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "先后条件"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧预热执行与日志",
+                    "tone": "control",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选增加成功账；服务准出另做",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "warmup_limited_request_func以max_concurrency信号量或nullcontext并发控制，每次salted请求复制test_input并加唯一UUID。第一批全部 gather。若至少一项HTTP400或422且无output.success才整批重试无salt；有一项成功时即使另一项400也不会重试。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "候选将无salt gather结果赋回warmup_outputs，因此success计数以最终一批为准，不把两批相加；若最终成功数小于num_warmups额外打印计数警告。原有fallback警告仍在，不能称为完全无警告。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "零预热时整个分支不进入；两版均进入主测量。新代码不添加CLI参数、结果字段或阻断语义，所以外层工程需独立保存预热证据。",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者HTTP stub，而非真实模型",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者公开报告",
+              "columns": [
+                "条件",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "基础版本54084da + 新测试",
+                    "1 failed / 5 passed，6 warnings",
+                    "作者CPU macOS arm64"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "候选54873f5",
+                    "6 passed，6 warnings",
+                    "同作者stub测试"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "真实CLI + stub 502 salted，200普通",
+                    "旧0/2无计数；候选0/2警告后继续主测量",
+                    "无GPU，无真实模型"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "一项503、一项200",
+                    "候选报告1/2；400拒绝后2/2成功不额外发计数警告",
+                    "原fallback警告仍存在"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    4
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "当前PR",
+                    "open，无正式release承诺",
+                    "用户生产未验证"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "pending"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：错误可见性改善，却未强制实验公平",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "失败仍继续测量有利于诊断或刻意测冷路径，但不能把相同吞吐报告当作相同预热条件。若任务定义为热态SLO评测，外层可要求完整预热且覆盖代表业务形态；若刻意测冷态，则明确标注。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "一条成功说明该请求按客户端output.success判定成功，不自动证明生成语义、每个实例及所有长度/schema/多模态路径都已热。盐值会改变prefix命中，须将cache策略作为独立变量。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产实验：把成功、热态覆盖与SLO分别保留",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "建议按实例、artifact和sequence记录准备请求：是否实际进入引擎、输出完整状态、请求shape/schema、并发和salt；记录每次warmup原始结果及fallback批次。正式压测保持同条件，不能拿冷样本混进热态组后解释成引擎回退。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "生产准出不应直接使用bench serve警告作自动开关。预热失败、ready skip、fallback会导致实验待查，外部gate需要明确是热态目标还是冷态目标、覆盖要求和回滚边界；不修改生产。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立验证：625组真实源码异步块对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "CPU实际AST提取warmup分支与两个真实helper；fake request_func",
+              "columns": [
+                "输入",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "5种状态200/400/422/502/503；两个salted×两个unsalted",
+                    "625组 old/new 配对全部通过",
+                    "状态→success为fixture映射；不是全CLI"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "0成功且含400/422",
+                    "两版整批重试2个unsalted；候选按新批计数",
+                    "首次失败不累加"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "0成功且全502/503",
+                    "两版仅执行2次salted；候选0/2警告",
+                    "不会自动unsalted"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "部分成功且另一项400或503",
+                    "不fallback；候选1/2警告",
+                    "不把HTTP错误统一处理"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "零warmup",
+                    "两个版本都不进入分支，进入主测量",
+                    "非真实设备"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "每批唯一salt及主测量继续",
+                    "所有625组保持调用数量和salt条件",
+                    "本地fake异步请求；非网络实测"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "实际源码AST运行old/new的num_warmups分支和随后主测量日志，以及_with_unique_cache_salt、_rejects_cache_salt；不执行全benchmark。测试固定max_concurrency=1以获得确定顺序。",
+              "sourceIndices": [
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：四组证据都满足才可宣称热态基准可信",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议准出检查（未在生产执行）",
+              "columns": [
+                "门",
+                "必要证据",
+                "负例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Ready",
+                    "准确的probe结果，是否skip、服务实例身份",
+                    "只有Pod Ready"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "预热完成",
+                    "每次output.success、最终批次计数、失败及fallback原始记录",
+                    "只看Warmup run completed"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "热态覆盖",
+                    "业务shape/schema、冷热prefix及每个实例覆盖",
+                    "2/2小请求，真实长请求未覆盖"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "正式测量",
+                    "完整终态和TTFT/TPOT、goodput，同版本同负载",
+                    "早退或冷样本混入热态分布"
+                  ],
+                  "sourceIndices": [
+                    3
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：合并、真实模型与自动验收接口",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "12/30开放候选，没有新增机器可读结果字段；需关注是否合并、是否补结构化warmup结果、对真实H20/910引擎热身和不同schema的覆盖。作者和本站CPU验证都不能代替真实设备验收。",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

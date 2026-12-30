@@ -118,7 +118,7 @@ export const fieldPaths: FieldPath[] = [
     "evidence": [
       {
         "name": "启动与探针",
-        "look": "区分 HTTP Ready/health、实际执行设备探针、启动 warmup 使用的请求及 graph capture 形态；记录是否跳过或降级。"
+        "look": "区分 HTTP Ready/health、实际执行设备探针、启动 warmup 使用的请求及 graph capture 形态；记录是否跳过或降级、最后一次预热成功数、salt与回退条件。"
       },
       {
         "name": "首慢的阶段",
@@ -148,9 +148,9 @@ export const fieldPaths: FieldPath[] = [
       },
       {
         "stage": "公开案例",
-        "title": "Qwen4-35B-A3B Ascend 长上下文准入",
-        "href": "/radar/qwen4-ascend-long-context-admission/#report-evidence",
-        "task": "区分初始化未完成与真正Ready后的请求；一条长请求完成也不证明并发SLO。"
+        "title": "vLLM Bench：预热全失败仍继续主测量",
+        "href": "/radar/vllm-bench-warmup-success-accounting/#report-mechanism",
+        "task": "核对最终warmup成功数、salt与无盐回退；不要把完成日志或2/2小请求等同真实热态覆盖。"
       },
       {
         "stage": "动手验证",
