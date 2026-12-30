@@ -161195,5 +161195,646 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-sleep-drain-wake-control-race",
+    "kind": "analysis",
+    "title": "vLLM Sleep/Wake 竞态：为什么显示已唤醒，下一请求却把 EngineCore 打挂？",
+    "summary": "作者新Issue #78845：Sleep(wait) 未排空时 Wake 成功，旧Future回调稍后释放内存却未重暂停Scheduler。固定3版本实际函数AST重建竞态，区分生命周期、管理API返回与完整服务准入。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "服务调度",
+      "KV Cache",
+      "推理 RSI"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Issue #78845：sleep(wait) 与 wake 并发造成迟到休眠",
+        "url": "https://github.com/vllm-project/vllm/issues/78845",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "作者A10G与Qwen3-0.6B实测日志，v0.35.0、main5e2296e；非本站实机。"
+        },
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "v0.36.0正式版 EngineCore 固定源码",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "直接读原始源码并执行局部AST：EngineCore / EngineCoreProc / DPEngineCoreProc。"
+        }
+      },
+      {
+        "title": "v0.35.0 EngineCore 固定源码",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/v1/engine/core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "同期正式版源函数。"
+        }
+      },
+      {
+        "title": "作者 main 5e2296e44 EngineCore固定源码",
+        "url": "https://github.com/vllm-project/vllm/blob/5e2296e44/vllm/v1/engine/core.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "作者复现源码版本核心方法。"
+        }
+      },
+      {
+        "title": "相关不同问题 #68595",
+        "url": "https://github.com/vllm-project/vllm/issues/68595",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "作者指出已休眠的resume是另一场景；本篇不将二者合并。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Wake成功时没有取消既存sleep callback；memory与调度状态可以分叉。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "DP已有pending pause guard，不代表所有普通EngineCoreProc也继承该保护。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "用户目标H20/910镜像和最新修复状态需独立验证；本站不复现真实GPU故障。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么 is_sleeping=false 不表示后续不会休眠？",
+      "sleep(wait) 的完成Future和Scheduler状态是什么关系？",
+      "如何设计带epoch、互斥和真正服务就绪的发布门禁？"
+    ],
+    "related": [
+      {
+        "title": "KV缓存索引状态一致性",
+        "path": "/radar/sglang-kv-event-copy-identity-router-accuracy/"
+      },
+      {
+        "title": "FlashInfer升级跨Rank身份",
+        "path": "/radar/flashinfer-post1-cross-rank-tactic-identity/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者v0.35.0及main5e2296e44 A10G Qwen3-0.6B复现；固定v0.35.0/v0.36.0/5e2296e44实际Python方法AST，stub scheduler/executor/idle；真实标准Future和callback。未运行HTTP server、GPU/NPU、NCCL或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：不能用 Wake 200 + is_sleeping=false 作为结束证明",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "管理面的 Sleep(wait) 是可能悬挂的长操作。旧Future等待请求排空，Wake检查的是当前memory是否休眠而不是此前申请是否还挂着；提前恢复调度后，既存Sleep完成回调仍可能执行，释放内存时Scheduler已经UNPAUSED。下一请求碰到未驻留指针。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "这是状态一致性问题，不是首次请求warmup、模型质量或简单GPU OOM。作者报告的是特定v0.35.0和main dev；v0.36.0固定源可见相同回调结构，本地仅验证方法语义。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：睡眠、排空与服务准入的三个状态机",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "三个状态分开",
+              "columns": [
+                "维度",
+                "状态",
+                "不能用什么代替"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Scheduler",
+                    "PAUSED_NEW/PAUSED_ALL/UNPAUSED",
+                    "进程在线不等于允许运行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Executor memory",
+                    "驻留/休眠/部分wake",
+                    "is_sleeping=false仅某时刻状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Management operation",
+                    "待排空Future、完成、失败/取消",
+                    "新指令返回不证明旧回调失效"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Level0只暂停调度不改GPU内存，Level1卸载权重到CPU并丢弃KV，Level2丢弃参数及KV；wait允许存量request drain并将新请求留待恢复。正常EngineCoreProc与inproc不同，inproc wait显式拒绝。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：一个迟到的 pause_complete 足以破坏安全关系",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一个请求的排空和两个管理动作：谁最后拥有调度权？",
+              "caption": "原创状态时间轴。上方早wake并未取消旧idle callback；下方正常串行等待。作者实测详见证据表。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "0.5s Sleep(wait)",
+                  "detail": "PAUSED_NEW，等待请求1；Future未完成",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "b",
+                  "label": "1.0s Wake返回",
+                  "detail": "此时未sleep，状态UNPAUSED",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "c",
+                  "label": "9.06s 旧回调运行",
+                  "detail": "释放Level 1权重/KV，Scheduler仍UNPAUSED",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "9.07s 请求2进入",
+                  "detail": "作者HTTP500，随后core退出",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "Sleep请求",
+                  "detail": "停止新调度、排空旧请求",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "f",
+                  "label": "等待Future完成",
+                  "detail": "旧idle callback已执行，明确sleeping",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "g",
+                  "label": "再调用Wake",
+                  "detail": "恢复所有必要内存，再恢复Scheduler",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "h",
+                  "label": "有效请求探针",
+                  "detail": "完成输出+readiness证据",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "未完成"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "旧任务仍存"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "状态冲突"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "排空完成"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "串行"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "语义检查"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "危险：早返回不等于旧管理动作终止",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "控制组：排空、休眠、恢复顺序完成",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "EngineCore.sleep先pause_scheduler；普通EngineCoreProc把engine_idle_callback加入列表，返回Future。sleep在这个Future注册pause_complete，成功后调用executor.sleep。wake_up执行executor.wake_up、检查fully_awake并调用resume_scheduler；标准resume没有识别当前pending pause。若回调之后完成，不会在调用executor.sleep前重新暂停Scheduler。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "DPEngineCoreProc.resume_scheduler已有pending_pause或wave在途的guard。不能把子类的保护假设覆盖普通EngineCoreProc。实际DP guard拒绝则保留暂停状态；本地只执行guard拒绝支路，未做DP collective。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：真实A10G作者日志与本地事件顺序",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者主线实验（相对时间）",
+              "columns": [
+                "动作",
+                "作者返回/状态",
+                "意义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0.5s sleep(wait)",
+                    "尚在等待",
+                    "请求1仍运行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1.00s wake",
+                    "HTTP200 status awake",
+                    "此刻尚未sleep"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "1.01s is_sleeping",
+                    "false",
+                    "单次观测真实、却非终态"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "7.86s 请求1",
+                    "HTTP200 2000 tokens",
+                    "旧请求已完成"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "9.06s sleep返回",
+                    "HTTP200 sleeping",
+                    "迟到旧操作仍执行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "9.07s 请求2",
+                    "HTTP500；10.07s health连接拒绝",
+                    "作者core退出、需重启"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "作者v0.35.0和main5e2296e44都观察到失败；main控制组等待sleep已返回再wake成功。v0.36.0及当日main只比对源、未运行真实GPU。当地CPU AST并不是作者的服务压测复刻。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：拒绝冲突、串行化或取消，哪个更安全？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "短期候选：普通EngineCoreProc在有pending pause时拒绝resume，建议客户端错误语义明确并等待原Future返回；不能只加入sleeping查询，因为pending时正好false。若系统允许取消旧sleep，需要确保所有已注册callback和释放路径受同一operation ID/epoch控制；仅取消上层HTTP Future不保证底层memory副作用消失。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "重入控制需要考虑错误、重启、超时、请求重复、部分wake、并发管理调用及多rank一致性。序列化管理操作会延长唤醒等待但不应靠放宽正确性换取响应速度。上述是建议，不宣称上游已实现。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：从 API 操作成功进阶到服务状态成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "隔离环境固定镜像、驱动、卡型和请求，发一个长running请求，记录sleep请求与终态、wake请求与终态、实际调度与memory residency、首个新请求完整生成。对照同路径串行管理、提前wake、重复sleep、超时后重试和仅Level0，不直接在生产注入故障。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "控制面采用单worker/单服务时序锁或generation管理；禁止旧generation提交release。在管理操作完成并确认memory residency、Scheduler允许、无未决旧任务后，执行完整输出探针，而不是只看健康检查HTTP200。失败回滚先停新流量，保留事件序列和镜像信息。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立AST：三版一致的状态分叉、正控与负控",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定源函数执行，真实Future、stub executor与scheduler",
+              "columns": [
+                "场景",
+                "观察",
+                "证据范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v0.35.0 / v0.36.0 / main5e2296e44，早wake",
+                    "返回True、UNPAUSED、待执行idle=1；drain后sleeping=True且UNPAUSED",
+                    "三版同样冲突"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "同三版 串行wait完成再wake",
+                    "sleeping=True/PAUSED_NEW → sleeping=False/UNPAUSED",
+                    "对照恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Level0 wait早wake",
+                    "drain后不释放内存",
+                    "与level1区分，非宣称所有状态安全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "DP resume pending_pause=True",
+                    "实际guard抛RuntimeError",
+                    "仅guard拒绝，不跑多rank"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "Inproc pause(wait)",
+                    "实际ValueError明确拒绝",
+                    "不混用进程架构"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "执行固定Python中sleep、wake_up、resume_scheduler、EngineCoreProc.pause/resume、DP resume的方法AST；保留Future.add_done_callback由真实Python执行。_finish_pause、executor、scheduler及drain触发是stub；证明事件逻辑，不证明Triton真实故障或CPU/GPU切换时长。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：明确旧任务失效，不只看一时状态",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离矩阵",
+              "columns": [
+                "门禁",
+                "必须出现的证据",
+                "阻断条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "互斥",
+                    "任意Sleep/Wake请求有唯一operation ID，旧操作终态/取消确认",
+                    "旧pending仍可释放内存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "调度-内存",
+                    "UNPAUSED需完整memory residency且无旧release",
+                    "只靠is_sleeping查询成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "恢复",
+                    "目标模型有效完整生成、worker/core健康、回滚路径",
+                    "恢复后首请求崩溃或空流"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "异常",
+                    "重复、超时、异常、重启、partial wake、DP各支路",
+                    "错误被吞、过期callback或rank不一致"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：上游修复、目标部署与真实服务影响",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "Issue为公开新报告；12月30日公开评论表达计划复现并比对DP guard，尚未公布结果；Issue页面无关联PR，未核实正式合并修复。v0.36.0局部逻辑复现不等于所有实际worker版本都必然复现，H20、Ascend910、用户网关和Runtime没有执行。需要按目标版本查已合并修复及真实隔离流量对照；勿将A10G时间外推至生产。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
