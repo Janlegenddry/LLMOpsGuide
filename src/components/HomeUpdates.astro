@@ -7,6 +7,7 @@ import {aihot} from '../aihot';
 import {dailyEventPairs} from '../lib/daily-event-pairs.mjs';
 import labRegistry from '../content/interactive-labs.json';
 import {priorityMetadata,candidatesForDay,chooseDailyPriority} from '../lib/daily-priority.mjs';
+import {dailyRadarTopics,radarTopicMap} from '../lib/daily-topic.mjs';
 const feed=getBuildHomeUpdates();
 const dates=Array.from({length:7},(_,i)=>beijingDay(new Date(Date.parse(feed.today+'T12:00:00+08:00')-i*86400000)));
 const categoryMap=new Map(updateCategories.map(([id,label])=>[id,label]));
@@ -14,6 +15,7 @@ const time=(at:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai
 const stamp=feed.today+' '+time(feed.generatedAt);
 const todayRows=feed.records.filter(r=>r.day===feed.today);
 const metadata=priorityMetadata({sota:sotaRecords,radar,labs:labRegistry.records});
+const radarTags=radarTopicMap(radar);
 // Provider disambiguates distinct hosted API events without rewriting their ledger titles.
 const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'+r.id,r.publisher]));
 ---
@@ -42,6 +44,11 @@ const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'
     <label>栏目<select data-mobile-cat aria-label="按栏目筛选"><option value="all" data-label="全部">全部 · {todayRows.length}</option>{updateCategories.map(([id,label])=><option value={id} data-label={label}>{label} · {todayRows.filter(r=>r.category===id).length}</option>)}</select></label>
   </div>
   <div class="daily-query" data-query-toolbar hidden><label for="daily-query">标题 / 渠道查找</label><input type="search" id="daily-query" data-daily-query maxlength="160" placeholder="SGLang、KV、OpenRouter…" autocomplete="off"/><button type="button" data-query-clear hidden>清除</button></div>
+  <div class="daily-topic" data-daily-topic hidden>
+    <div class="daily-topic-copy"><strong>当日技术专题</strong><span>根据本馆文章现有主题标签；同文可属于多个专题。与标题和阅读状态筛选叠加。</span></div>
+    <label for="daily-topic-select" class="daily-topic-select">专题 <select id="daily-topic-select" data-topic-select><option value="all">全部技术主题</option>{dailyRadarTopics.map(t=><option value={t}>{t}</option>)}</select></label>
+    <div class="daily-topic-chips" data-topic-chips role="group" aria-label="按AI Infra解读主题筛选">{dailyRadarTopics.map(t=><button type="button" data-topic={t} aria-pressed="false"><span>{t}</span><b data-topic-count>0</b></button>)}<button type="button" data-topic="all" aria-pressed="true" data-topic-reset hidden>清除专题</button></div>
+  </div>
   <div class="daily-reading-toolbar" data-reading-toolbar hidden>
     <div class="daily-read-filters" role="group" aria-label="按阅读状态筛选">
       <button type="button" data-read-filter="all" aria-pressed="true">全部阅读 <b data-read-count></b></button>
@@ -74,7 +81,7 @@ const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'
       </aside>
       <div class="daily-result-nav" data-result-nav hidden><span data-result-summary></span><a href="#daily-filter-controls" data-back-filters>返回筛选 ↑</a></div>
       <ol class="daily-list" id={'daily-all-'+day}>
-        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-api-provider={apiProviders.get(r.key)} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
+        {records.map(r=><li class="daily-row" data-update-row data-key={r.key} data-category={r.category} data-change={r.change} data-alias-of={aliasMap.get(r.key)} data-api-provider={apiProviders.get(r.key)} data-radar-topics={r.category==='radar'?(radarTags.get(r.id)||[]).join('|'):undefined} data-priority-kind={byKey.get(r.key)?.kind} data-priority-score={byKey.get(r.key)?.score} data-priority-reason={byKey.get(r.key)?.reason}>
           <div class="daily-row-meta"><time datetime={r.at}>{time(r.at)}</time><span class="daily-badge" data-tone={r.category}>{categoryMap.get(r.category)}</span><span class="daily-change" data-kind={r.change}>{r.change==='updated'?'更新':r.sourceDate&&r.sourceDate<r.day?'补录':'新增'}</span></div>
           <div class="daily-row-main"><a href={withBase(r.href)} aria-label={apiProviders.has(r.key)?r.title+' · '+apiProviders.get(r.key):undefined}>{r.title} <span aria-hidden="true">↗</span></a>{apiProviders.has(r.key)&&<small class="daily-api-provider">渠道：{apiProviders.get(r.key)}</small>}{r.sourceDate&&r.sourceDate!==r.day&&<small>{r.category==='events'?'活动日期':r.category==='aihot'?'最早原帖日期':'原始日期'} {r.sourceDate}</small>}{pairs.filter(pair=>pair.primaryKey===r.key).map(pair=>{const alias=records.find(x=>x.key===pair.aliasKey)!;return <small data-related-event={pair.aliasKey} hidden><a href={withBase(alias.href)}>{pair.kind==='aihot'?'亦见 AIHOT 原帖观察':'关联状态同步（'+alias.title+(apiProviders.has(alias.key)?' · '+apiProviders.get(alias.key):'')+'）'} ↗</a></small>})}</div>
 
@@ -97,6 +104,7 @@ const apiProviders=new Map(sotaRecords.filter(r=>r.kind==='api').map(r=>['sota:'
 import {mountReadingDesk} from '../scripts/reading-desk';
 import {chooseDailyPriority} from '../lib/daily-priority.mjs';
 import {normalizeDailyQuery,matchesDailyTitle,dailyAnchorDay} from '../lib/daily-query.mjs';
+import {topicMatches,topicCounts,safeTopic} from '../lib/daily-topic.mjs';
 const desk=document.querySelector<HTMLElement>('[data-daily-desk]');
 if(desk){
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -133,7 +141,8 @@ if(desk){
 
  const mobileDay=desk.querySelector<HTMLSelectElement>('[data-mobile-day]')!,mobileCat=desk.querySelector<HTMLSelectElement>('[data-mobile-cat]')!,queryInput=desk.querySelector<HTMLInputElement>('[data-daily-query]')!,queryClear=desk.querySelector<HTMLButtonElement>('[data-query-clear]')!;
  const anchorDay=()=>dailyAnchorDay(location.hash,panels.map(p=>p.dataset.panel!));
- const initialAnchor=anchorDay();let day=initialAnchor||today,cat='all',query='';
+ const initialAnchor=anchorDay();let day=initialAnchor||today,cat='all',query='',topic='all';
+ const topicPanel=desk.querySelector<HTMLElement>('[data-daily-topic]')!,topicSelect=desk.querySelector<HTMLSelectElement>('[data-topic-select]')!,topicButtons=[...desk.querySelectorAll<HTMLButtonElement>('[data-topic]')];
  // Store only this history entry's explicit view, not a site-wide preference.
  // A new homepage navigation or a new Beijing day starts at today's feed.
  const stored=history.state?.guanzhiDailyDesk;
@@ -141,13 +150,13 @@ if(desk){
  const initialRead=validView&&['all','read','unread'].includes(stored.read)?stored.read:'all';
  const reading=mountReadingDesk(desk,()=>render(),initialRead,()=>saveView(),validView?stored.saved:undefined);
  function saveView(){
-  try{history.replaceState({...history.state,guanzhiDailyDesk:{viewDay:today,day,cat,query,read:reading.getFilter(),saved:reading.getSavedView()}},'');}catch{/* no persistence; filters still work */}
+  try{history.replaceState({...history.state,guanzhiDailyDesk:{viewDay:today,day,cat,query,topic,read:reading.getFilter(),saved:reading.getSavedView()}},'');}catch{/* no persistence; filters still work */}
  }
  if(today>buildDay){
   const b=document.createElement('button');b.type='button';b.dataset.day=today;b.setAttribute('aria-pressed','true');b.innerHTML='<span data-day-text>今天</span><b>0</b>';
   desk.querySelector('.daily-days')!.prepend(b);buttons.unshift(b);const option=document.createElement('option');option.value=today;mobileDay.prepend(option);
  }else if(!initialAnchor&&!panels.some(p=>p.dataset.panel===today)){day=buildDay;}
- if(validView&&typeof stored.day==='string'&&stored.day<=today&&buttons.some(b=>b.dataset.day===stored.day)){day=stored.day;if(filters.some(b=>b.dataset.cat===stored.cat))cat=stored.cat;if(typeof stored.query==='string')query=stored.query.slice(0,160);}
+ if(validView&&typeof stored.day==='string'&&stored.day<=today&&buttons.some(b=>b.dataset.day===stored.day)){day=stored.day;if(filters.some(b=>b.dataset.cat===stored.cat))cat=stored.cat;if(typeof stored.query==='string')query=stored.query.slice(0,160);topic=safeTopic(cat,stored.topic);}
  queryInput.value=query;
  for (const b of buttons){
   const d=b.dataset.day!; const yesterday=new Date(Date.parse(today+'T12:00:00+08:00')-86400000).toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'});
@@ -157,12 +166,15 @@ if(desk){
   b.addEventListener('click',()=>selectDay(d));
  }
  function selectDay(next:string){
-  day=next;cat='all';query='';queryInput.value='';
+  day=next;cat='all';query='';topic='all';queryInput.value='';
   // An explicit day change must not leave an unrelated dated fragment behind.
   const linked=anchorDay();if(linked&&linked!==day)try{history.replaceState(history.state,'',location.pathname+location.search+'#today')}catch{}
   render();saveView();
  }
- function selectCat(next:string){cat=next;render();saveView()}
+ function selectCat(next:string){cat=next;topic=safeTopic(cat,topic);render();saveView()}
+ function selectTopic(next:string){if(next!=='all')cat='radar';topic=safeTopic(cat,next);render();saveView()}
+ topicSelect.addEventListener('change',()=>selectTopic(topicSelect.value));
+ for(const b of topicButtons)b.addEventListener('click',()=>selectTopic(b.dataset.topic!));
  for(const b of filters)b.addEventListener('click',()=>selectCat(b.dataset.cat!));
  mobileDay.addEventListener('change',()=>selectDay(mobileDay.value));mobileCat.addEventListener('change',()=>selectCat(mobileCat.value));
  queryInput.addEventListener('input',()=>{query=queryInput.value.slice(0,160);render();saveView()});
@@ -170,7 +182,7 @@ if(desk){
  const title=(r:HTMLElement)=>[r.querySelector('.daily-row-main a')?.textContent||'',r.dataset.apiProvider||''].join(' ');
  function exposeAnchor(){
   const linked=anchorDay();if(!linked)return;
-  if(day!==linked){day=linked;cat='all';query='';queryInput.value='';reading.setFilter('all');render();saveView()}
+  if(day!==linked){day=linked;cat='all';query='';topic='all';queryInput.value='';reading.setFilter('all');render();saveView()}
   requestAnimationFrame(()=>{if(anchorDay()===linked)document.getElementById('daily-all-'+linked)?.scrollIntoView({block:'start',behavior:'instant'})});
  }
  window.addEventListener('hashchange',exposeAnchor);
@@ -186,7 +198,12 @@ if(desk){
   filters.forEach(b=>{const key=b.dataset.cat;b.setAttribute('aria-pressed',String(key===cat));const count=String(queryRows.filter(r=>key==='all'||r.dataset.category===key).length);b.querySelector('[data-cat-count]')!.textContent=count;const option=[...mobileCat.options].find(o=>o.value===key);if(option)option.textContent=option.dataset.label+' · '+count});
   panels.forEach(p=>{p.hidden=p!==panel});
   let count=0;
-  const categoryRows=queryRows.filter(r=>cat==='all'||r.dataset.category===cat);
+  const topicStats=topicCounts(queryRows.map(r=>({category:r.dataset.category,tags:r.dataset.radarTopics})));
+  topicPanel.hidden=!(cat==='all'||cat==='radar')||(!topicStats.total&&topic==='all');
+  topicSelect.value=topic;
+  for(const option of topicSelect.options){const n=option.value==='all'?topicStats.total:topicStats.counts.get(option.value)||0;option.textContent=option.value==='all'?'全部技术主题 · '+n:option.value+' · '+n;option.disabled=option.value!=='all'&&n===0&&option.value!==topic;}
+  for(const b of topicButtons){const key=b.dataset.topic!;b.setAttribute('aria-pressed',String(key===topic));if(key==='all'){b.hidden=topic==='all';continue}const n=topicStats.counts.get(key)||0;b.hidden=n===0&&key!==topic;b.querySelector('[data-topic-count]')!.textContent=String(n);}
+  const categoryRows=queryRows.filter(r=>(cat==='all'||r.dataset.category===cat)&&topicMatches(r.dataset.category,r.dataset.radarTopics,topic));
   reading.render(categoryRows);
   const matches=new Set(categoryRows);rows.forEach(r=>{r.hidden=!matches.has(r)||!reading.matches(r);if(!r.hidden)count++;r.querySelectorAll<HTMLElement>('[data-related-event]').forEach(link=>link.hidden=true)});
   let merged=0;
@@ -216,8 +233,8 @@ if(desk){
     }
    }
    if(picks.some(p=>p.kind!=='lab'&&!priorityExcerpts.has(p.key)))loadPriorityExcerpts();
-   const nav=panel.querySelector<HTMLElement>('[data-result-nav]')!;nav.hidden=count<=6;nav.querySelector('[data-result-summary]')!.textContent=(mobileCat.selectedOptions[0]?.dataset.label||'全部')+' · '+count+' 条';
-   const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?(categoryRows.length?'此阅读状态暂无内容。':terms?'当前标题或渠道关键词与栏目没有匹配。':'该栏目当天暂无更新。'):'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
+   const nav=panel.querySelector<HTMLElement>('[data-result-nav]')!;nav.hidden=count<=6;nav.querySelector('[data-result-summary]')!.textContent=(mobileCat.selectedOptions[0]?.dataset.label||'全部')+(topic==='all'?'':' / '+topic)+' · '+count+' 条';
+   const empty=panel.querySelector<HTMLElement>('[data-empty]')!;empty.hidden=count>0;empty.textContent=rows.length?(categoryRows.length?'此阅读状态暂无内容。':topic!=='all'?'当前专题与标题关键词没有匹配。':terms?'当前标题或渠道关键词与栏目没有匹配。':'该栏目当天暂无更新。'):'截至本次构建，这一天没有收录或实质更新的记录。可切换日期查阅。';
   }
   desk.querySelector<HTMLElement>('[data-stale-day]')!.hidden=Boolean(panel);
   desk.querySelector('[data-day-label]')!.textContent=day;
@@ -286,6 +303,9 @@ if(desk){
 .daily-mobile-filters{display:none}.daily-query{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.45rem 0}
 .daily-query label{font-size:.75rem;color:var(--hub-quiet);white-space:nowrap}.daily-query input{flex:1;min-width:5rem;max-width:26rem;font:inherit;font-size:.8rem;padding:.35rem .5rem;min-height:2.35rem;border:1px solid var(--hub-line);border-radius:6px;background:var(--color-surface);color:var(--hub-text)}
 .daily-query button{font:inherit;font-size:.74rem;color:var(--hub-brand);background:var(--color-surface);border:1px solid var(--hub-line);border-radius:4px;padding:.25rem .45rem;min-height:2.35rem;cursor:pointer}
+.daily-topic{margin:.45rem 0;padding:.6rem .65rem;background:var(--hub-light);border:1px solid var(--hub-line);border-radius:8px;display:grid;gap:.45rem}
+.daily-topic-copy{display:flex;gap:.3rem .7rem;align-items:baseline;flex-wrap:wrap;font-size:.76rem;color:var(--hub-text)}.daily-topic-copy span{font-size:.68rem;color:var(--hub-quiet);line-height:1.4}.daily-topic-select{display:none;align-items:center;gap:.3rem;font-size:.75rem;color:var(--hub-quiet)}.daily-topic-select select{flex:1;min-width:0;background:var(--color-surface);border:1px solid var(--hub-line);border-radius:6px;padding:.35rem;color:var(--hub-text);font:inherit;min-height:2.55rem}.daily-topic-chips{display:flex;flex-wrap:wrap;gap:.3rem}.daily-topic-chips button{display:flex;gap:.35rem;align-items:center;border:1px solid var(--hub-line);border-radius:6px;background:var(--color-surface);color:var(--hub-text);font:inherit;font-size:.72rem;min-height:2rem;padding:.3rem .5rem;cursor:pointer}.daily-topic-chips button[aria-pressed=true]{background:var(--hub-brand);color:var(--color-surface);border-color:var(--hub-brand)}.daily-topic-chips b{font:600 .72rem var(--font-mono)}.daily-topic-chips button:focus-visible,.daily-topic-select select:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+@media(max-width:700px){.daily-topic{padding:.45rem}.daily-topic-chips{display:none}.daily-topic-select{display:flex}.daily-topic-select select{font-size:1rem}}
 .daily-result-nav{position:sticky;top:.4rem;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding:.3rem .55rem;border:1px solid var(--hub-line);border-radius:5px;background:var(--color-surface);color:var(--hub-quiet);font-size:.72rem;box-shadow:0 3px 8px rgba(25,55,61,.06)}
 .daily-result-nav a{color:var(--hub-brand);font-weight:650;font-size:.72rem;padding:.3rem .35rem;text-decoration:none;white-space:nowrap}.daily-result-nav a:focus-visible{outline:2px solid var(--hub-brand);outline-offset:2px}
 @media(max-width:700px){
