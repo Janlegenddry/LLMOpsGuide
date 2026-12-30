@@ -186927,5 +186927,734 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-nixl-pd-mtp-depth-prefix-block-offset-contract",
+    "kind": "analysis",
+    "title": "vLLM NIXL P/D｜不同 MTP depth 为什么会把 KV block 整体错移一格？",
+    "summary": "开放 #78998：pull跟随P remote_num_tokens减轻非Mamba末端错位；作者真实NIXL dummy 322/642/warm 0/32→32/32，但P1D3 n321、push仍失败。24项固定源码映射复验。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "投机解码",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放 PR #78998：pull模式跟随 P token count",
+        "url": "https://github.com/vllm-project/vllm/pull/78998",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始 Issue #78561：MTP depth与prefix trim偏移",
+        "url": "https://github.com/vllm-project/vllm/issues/78561",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定旧 scheduler backoff/count",
+        "url": "https://github.com/vllm-project/vllm/blob/4fe34243e1a58d74dfa06100300859996dff04f1/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py#L464-L557",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 scheduler backoff/count",
+        "url": "https://github.com/vllm-project/vllm/blob/460fdc0166d2956572db07114a1c3aa351d3a7dc/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_scheduler.py#L464-L559",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 worker prefix trim（未更改）",
+        "url": "https://github.com/vllm-project/vllm/blob/460fdc0166d2956572db07114a1c3aa351d3a7dc/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py#L3003-L3046",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "pull worker 使用 prefix trim",
+        "url": "https://github.com/vllm-project/vllm/blob/460fdc0166d2956572db07114a1c3aa351d3a7dc/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py#L275-L298",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "push worker 使用 prefix trim",
+        "url": "https://github.com/vllm-project/vllm/blob/460fdc0166d2956572db07114a1c3aa351d3a7dc/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_worker.py#L741-L763",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "公开作者 CPU test",
+        "url": "https://github.com/vllm-project/vllm/blob/460fdc0166d2956572db07114a1c3aa351d3a7dc/tests/v1/kv_connector/unit/test_nixl_connector_hma.py#L1707-L1730",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM contributors",
+          "status": "attributed",
+          "note": "公开故障、候选或固定源码"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "不同尾部backoff跨block边界时，少块不等于prefix hit；旧worker取尾会偏移KV位置。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "candidate只缓解部分pull，P1D3 n321、push未修，Mooncake未改。",
+        "sourceIndices": [
+          0,
+          3,
+          4,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实权重、acceptance、H20/910及真实多种布局与服务稳定性未验证。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么 P/D MTP depth 不同会造成尾部缺块？",
+      "为什么块数差不能直接认为前缀命中？",
+      "候选为何仍不能解决 P1/D3 n321 或 push？"
+    ],
+    "related": [
+      {
+        "title": "NIXL PP 层覆盖",
+        "path": "/radar/vllm-nixl-push-pp-layer-coverage-contract/"
+      },
+      {
+        "title": "P/D 配对契约隔离",
+        "path": "/radar/sglang-pd-pair-contract-isolation/"
+      },
+      {
+        "title": "Mooncake DCP rank身份",
+        "path": "/radar/vllm-ascend-mooncake-dcp-rank-identity/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "开放 #78998 / #78561，固定 base 4fe34243 / candidate 460fdc01。作者真实单GPU NIXL dummy实验与本站24项AST简化分配位置oracle分开；无真实权重/设备/生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：KV 传输成功，却可能把每个 block 都错放一个位置",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4,
+                5
+              ],
+              "text": "开放 #78998 针对 NIXL pull 场景：非Mamba多模块 MTP 的 P/D depth 不同，D 自己的 backoff 比 P 深时，旧 scheduler 将 remote_num_tokens clamp 到 D 的 cut。worker 看到 D 块更少，错误推断是 D prefix-cache hit，从 P 列表前面裁掉块，导致主 attention KV 和 sliding-window group 整体错位。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                6
+              ],
+              "text": "候选仅把分歧路径的 cap 改为 min(P remote_num_tokens,prompt-1)，令 D 跟随 P 到达位置但至少重算最后 token。只解决部分 pull 情况；P1/D3 在 n321（一过block边界）仍失败，push 无 P 完成报告仍错，Mooncake 同类 clamp 未改，不能宣称异构 MTP 全面安全。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：MTP backoff 是尾部留给 D 重算的窗口，不是 prefix cache hit",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "多模块 MTP `num_reprefillable_tokens` 按 author issue 为 max(0,lookahead_tokens-1)，通常 depth2→1、depth3→2。P 主动不计算尾部若干token以便 D 重建 draft 窗口；Mamba recurrent state 与 bounded replay 有不同 checkpoint/backoff约束。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                4,
+                5,
+                6
+              ],
+              "text": "D 可能已有一段可复用 prefix，未计算后缀才传输；worker `_apply_prefix_caching` 对展开后的物理 block ID 列表取 tail，此逻辑假定 D 块少全来自已缓存前缀，不意味着所有请求皆正确。尾部 backoff 与前缀已缓存恰好都减少 D 块数，但位置语义相反。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：P/D cut 跨越 block 边界时，尾缺被误判为头缺",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "P2/D3、322个token、block64：源块[1]错误落到D[0]",
+              "caption": "原创冷态同block size教学；P321对应6 blocks。旧D320对应5 blocks，worker误认为D有一个prefix hit；候选D321对应6 blocks。实际 physical block IDs 非这些教学索引。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "旧 P depth2",
+                  "detail": "321 token，P0..P5",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "b",
+                  "label": "旧 D depth3",
+                  "detail": "count被自身cut限制320，D0..D4",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "c",
+                  "label": "Worker tail trim",
+                  "detail": "误认少1块是前缀命中，取P1..P5",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "d",
+                  "label": "D 对齐错误",
+                  "detail": "D0←P1，整体偏一块",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "候选 P depth2",
+                  "detail": "仍321 tokens，P0..P5",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "f",
+                  "label": "候选 D depth3",
+                  "detail": "pull跟随 remote count=321",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "Worker tail trim",
+                  "detail": "相同6块，无前缀命中不裁剪",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "h",
+                  "label": "D 对齐正确",
+                  "detail": "D0←P0，最后token仍重算",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "remote_num_tokens"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "P6 / D5"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "错误 suffix"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "remote_num_tokens"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "P6 / D6"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "源目标位置相同"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧：误裁前缀",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选：对齐末端",
+                    "tone": "control",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "作者PR例：n322、block64、P depth2 计算321 token即6 blocks；D depth3 原只load320即5 blocks。非Mamba worker 比较长度后执行 P[-5:]→P1…P5，D0却应接P0，其他同理。候选 pull 按P321 count配置 D6 blocks，旧tail trim不再产生多裁。原issue采用block32，P11/D10逻辑完全类似。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "如果 P 没有 cut（depth1）、n321，P321仍6块，而候选D cap=320仍5块；映射未解决。若 n330，P329/D328始终同6块，虽然 count不同，本例不发生跨块错位。真实 D prefix hit 暖态也不能排除尾部少块；如果 D 缓存前128 tokens，旧从P3起配D2，仍偏一块，候选按正确数量传P2起。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                6
+              ],
+              "text": "Mamba if remote > max 回退本地重算的边界不变；push 在 P 完成前登记 D blocks，依赖 mirrored cut，所以该改动不触及。还需注意候选可能使 P 的 drafter KV 跨越 D期望cut，作者推断可能影响 draft acceptance，但 dummy weights 实验未测接受率。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者真实 NIXL 两端，但仅 dummy 缩小模型",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者同一张 Quadro RTX6000 上，真实 NIXL greedy /v1/completions，32 tokens，相对单服务器D深度。",
+              "columns": [
+                "条件",
+                "Main 匹配",
+                "候选匹配"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "322/P2D3 冷态",
+                    "0/32，最大logprob差0.9579",
+                    "32/32，0.001958"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "642/P2D3",
+                    "0/32，0.6075",
+                    "32/32，0.0009804"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "322 warm，D有128token prefix hit，P2D3",
+                    "0/32，0.5051",
+                    "32/32，0.001949"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "330/P2D3",
+                    "32/32",
+                    "32/32"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "321/P1D3",
+                    "2/32",
+                    "仍2/32"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Push P2D3",
+                    "322/642/322 warm 错位",
+                    "候选未改变"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0
+              ],
+              "text": "模型为缩小的 Step-3.5-Flash 配置、dummy 权重、4层结构与多MTP模块；两版本为使KV对输出有效扩大 dummy weight range。作者没有发布真实权重实验、接受率/性能，也没有 server regression。CPU新增4 cases候选全过，旧版2失败；更广CPU 187 pass但1 fail/1error也发生在main的同环境。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：跟随 P 计数缓解部分错位，不等于显式验证所有位置身份",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "text": "候选改 scheduler 的 count，而没有修 worker 将“数量差”当“prefix hit”的根本假设。长期应明确传入真实缓存前缀块数量，分别裁前部已缓存和尾部未请求，验证逻辑/物理块布局，尤其不同 block sizes、异构TP、DCP和SWA窗口。这里是原issue作者提出的可能修复方向，非本站改动。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "MTP depth 异构在签约时需要真实受控模型输出对照、acceptance length、传输读范围和SLO；即使 P/D 都 Ready 或 transfer 报成功，错误位置仍可能让输出不正确。保持已知同配置与受控回退是验收基线，而非要求现在修改生产。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产启示：P/D 两边 MTP 参数与 KV 复用必须联合验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "隔离环境固定模型/权重、P/D各自 speculative config/backoff、block size、KV dtype、TP/PP/DCP、push/pull。用 block boundary−1、boundary、boundary+1、boundary+2、较远长度，以及真实 prefix hit warm/cold、P1D3/P2D3/P2D2 组合，对照真实P computed count、D load count、源目标物理块与逻辑 token offset。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "验收同一模型D深度的单服务基线与PD逐token匹配、logprob误差、完整终止和真实 acceptance/goodput；跨版本/卡型不能外推。若发现未知 NIXL/Mooncake 参数组合或错位，保留故障证据，按已有准出流程送引擎团队，不直接修改线上配置。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU：24 次固定源码映射与负控",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际 AST _prefill_backoff/_num_prefill_backoff_tokens/_get_remote_prefill_token_count 及未改 worker _apply_prefix_caching，简化同block64与物理比例1。",
+              "columns": [
+                "输入",
+                "旧对齐",
+                "候选对齐"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "322 P2D3 cold",
+                    "D0←P1",
+                    "D0←P0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "642 P2D3 cold",
+                    "D0←P1",
+                    "D0←P0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "322 P2D3 warm128",
+                    "D2←P3",
+                    "D2←P2"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "330 P2D3 / 322 P2D2",
+                    "对齐",
+                    "对齐"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "321 P1D3 / 322 P2D3 push",
+                    "仍偏移",
+                    "仍偏移（候选不修）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "remote319/320/321/322显式count；recurrent beyond max",
+                    "旧320cap；recurrent回0重算",
+                    "新321cap；recurrent仍回0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "7 mappings×2版本=14；4显式 count×2=8；recurrent×2=2，共24项。ceil block计数与warm前缀为教学分配，未运行真实 allocator、NIXL、GPU、模型、准确率。作者真实NIXL dummy实验与本站位置oracle分开。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：映射、模型正确性、投机质量与服务性能要有独立判据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "真实独立设备验收矩阵。",
+              "columns": [
+                "场景",
+                "必须证明",
+                "拒绝依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P2D3 pull 各block边界/Warm",
+                    "源目标对应同逻辑token位置、target output/logprobs匹配",
+                    "只看transfer完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "P1D3 n321与push",
+                    "保留已知未修复负控，不准直接宣布兼容",
+                    "只测322"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "异构TP/DCP/不同block size、chunked prefill",
+                    "实际物理分片身份及全组读范围正确，Mamba/replay单验",
+                    "同块教学替代真实布局"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实权重与服务",
+                    "greedy/任务效果、acceptance length、TTFT、TPOT、完成率、资源回收",
+                    "用dummy权重32token匹配宣布收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：pull局部修正，push与Mooncake仍是独立问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "截至12月30日17:08北京 #78998 仍OPEN；没有真实多模块drafter权重、H20/910、DCP、不同block、preemption、chunked prefill、Mamba、bounded replay或Mooncake验证。应继续跟踪完整位置契约而不是把候选写作“不同MTP深度均可兼容”。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
