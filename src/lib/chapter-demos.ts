@@ -1,9 +1,10 @@
 import type {WhitepaperDiagram} from '../whitepapers';
-type Demo={diagram?:WhitepaperDiagram;budget?:'ling'|'hy';gate?:'omni-end'|'sglang-omni-end'|'pd-commit'};
+type Demo={diagram?:WhitepaperDiagram;format?:'deepinfer-kv';budget?:'ling'|'hy';gate?:'omni-end'|'sglang-omni-end'|'pd-commit'};
 type N=[string,string,string,number,number];
 type E=[string,string,string];
 const graph=(title:string,n:N[],e:E[]):WhitepaperDiagram=>({title,nodes:n.map(([id,label,detail,column,row])=>({id,label,detail,column,row})),edges:e.map(([from,to,label])=>({from,to,label}))});
 const demos:Record<string,Demo>={
+ 'deepinfer/chapter-15':{format:'deepinfer-kv'},
  'study-ling-33-flash/chapter-03':{budget:'ling'},
  'study-hy-41-flash/chapter-05':{budget:'hy'},
  'nano-vllm/chapter-5':{diagram:graph('已采样 token 与已计算 KV 相差一步',[
