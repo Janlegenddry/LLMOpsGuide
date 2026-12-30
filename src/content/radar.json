@@ -159221,5 +159221,1257 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "flashinfer-post1-cross-rank-tactic-identity",
+    "kind": "analysis",
+    "title": "FlashInfer v0.7.8.post1：两个 TP Rank 选中同一算法，为什么调优仍失败？",
+    "summary": "12月30日正式补丁：从进程私有八字描述符改用跨Rank算法身份，区分cache一致性、局部解析、原生正确性。固定源AST对照4种选择及5种cache状态，未跑GPU。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "GPU 通信",
+      "SGLang",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "FlashInfer v0.7.8.post1 正式发布",
+        "url": "https://github.com/flashinfer-ai/flashinfer/releases/tag/v0.7.8.post1",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "正式tag，对应固定提交 2f04430e4ae313d62ce60d6853f505cb353ad049"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "Backport PR #11014",
+        "url": "https://github.com/flashinfer-ai/flashinfer/pull/11014",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "作者测试、版本范围、开销及未覆盖项。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-17"
+      },
+      {
+        "title": "原始修复 PR #10408",
+        "url": "https://github.com/flashinfer-ai/flashinfer/pull/10408",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "SM120真实NCCL tune/reload及Graph对照，非本地复现。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-15"
+      },
+      {
+        "title": "原始问题 #10337",
+        "url": "https://github.com/flashinfer-ai/flashinfer/issues/10337",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "原始TP2 SM120错误及形状。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 autotuner.py",
+        "url": "https://github.com/flashinfer-ai/flashinfer/blob/2f04430e4ae313d62ce60d6853f505cb353ad049/flashinfer/autotuner/autotuner.py",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "读取固定源码并抽取实际选择、cache协议。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 gemm_base.py",
+        "url": "https://github.com/flashinfer-ai/flashinfer/blob/2f04430e4ae313d62ce60d6853f505cb353ad049/flashinfer/gemm/gemm_base.py",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "局部描述符与shape bucket映射。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 bmm_fp8.cuh",
+        "url": "https://github.com/flashinfer-ai/flashinfer/blob/2f04430e4ae313d62ce60d6853f505cb353ad049/include/flashinfer/gemm/bmm_fp8.cuh",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "核对原生descriptor canonical信息。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 bmm_fp8.cu",
+        "url": "https://github.com/flashinfer-ai/flashinfer/blob/2f04430e4ae313d62ce60d6853f505cb353ad049/csrc/bmm_fp8.cu",
+        "review": {
+          "category": "community",
+          "publisher": "FlashInfer",
+          "status": "attributed",
+          "note": "原生执行、检查与fallback边界。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "正式post1是原先调优身份修复的backport。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "公共算法身份等价与本地原生执行正确性是两种证据。",
+        "sourceIndices": [
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "用户目标环境未验证。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为什么 raw descriptor 不能作为跨Rank缓存身份？",
+      "M500实际运行时为什么仍按M512解析？",
+      "哪些证据才足以升级生产镜像？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "正式post1固定提交与原始PR；直接执行固定Python AST，合成descriptor/collective stub；作者硬件实验独立归因。未运行GPU、cuBLASLt、NCCL、SGLang或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：跨 Rank 需要算法身份一致，不是私有句柄字节一致",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "此补丁修的是集体自动调优时的身份协议。两个进程可以选择等价的cuBLASLt算法，却持有不同的opaque descriptor；直接比较序列化原始字节会造成错误的跨Rank不一致。这不等同于显存不足、NCCL链路坏或算法计算真的不同。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "正式版本只有相关backport；原问题已在更早0.7.5.post1观察到，不是0.7.8引入的新故障。升级也不能自动证明目标SGLang镜像、H20和所有GEMM路径已验证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：调优以后，执行端究竟缓存什么",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                3,
+                2
+              ],
+              "text": "每个Rank针对shape和runner产生候选算法，群体需要就候选/选中/排序达成一致。算法的原始descriptor用于本地执行，跨进程可比较的标识是另外一个契约。在原issue的SM120 RTX5060Ti TP2 CUDA12.9、B1 N6144 K2048条件下，raw descriptor的8个uint64有进程相关位差异；作者定位word4的16–31位。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "当cache命中也需要跨rank一致时，不能用一个rank先命中就提前退出，否则其它rank的collective阶段可能不一致。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：原始8字描述符 vs 公共算法身份",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两个Rank：选择阶段一致与局部执行分离",
+              "caption": "原创示意：D0≠D1，但规范身份 C(D0)=C(D1)；不是GPU trace。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "Rank 0: D0",
+                  "detail": "8×uint64 本地描述符",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n1",
+                  "label": "Rank 1: D1",
+                  "detail": "等价算法但私有位不同",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n2",
+                  "label": "旧：hash(D0) ≠ hash(D1)",
+                  "detail": "集体调优判不一致",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n3",
+                  "label": "调优失败",
+                  "detail": "未到真实数值计算",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n4",
+                  "label": "各自提取 C(D)",
+                  "detail": "公共属性、workspace约束",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n5",
+                  "label": "同步选择身份",
+                  "detail": "rank间比较C而非句柄",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n6",
+                  "label": "按 M bucket 局部解析",
+                  "detail": "M512 tune、M500运行仍找调优bucket",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n7",
+                  "label": "本地执行与数值门禁",
+                  "detail": "AlgoCheck/结果/Graph replay",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径：身份信息不足",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "新路径：身份与完成分开",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                6
+              ],
+              "text": "canonical 字段包括算法ID、tile、stages、splitK、reduction、CTA swizzle、custom、inner shape、cluster shape与workspace bound。shape属性按16位读取，原生未支持的属性含明确sentinel；不能拿任意用户态hash替代规范字段。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                7
+              ],
+              "text": "选择身份分别区分winner/candidates/ranking/tactic，不能递归猜测未知composite tuple。原始描述符仍在本进程执行；跨rank比较身份，不复制另一Rank私有描述符。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者测试边界与独立回放",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者公开结果",
+              "columns": [
+                "范围",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Backport：Rubin SM107 CUDA13.4 Gloo，2 Rank、5种shape、3重复",
+                    "3/3失败→3/3通过（各shape）",
+                    "非真实NCCL多卡；作者测试"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "Scoped H100 cu129/cu130、B100 cu130、Rubin cu134",
+                    "157通过；bias 34两侧",
+                    "不是完整GEMM/服务矩阵"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "原始修复：SM120 2×RTX PRO5000 CUDA13.0 NCCL",
+                    "M512调优→新进程M500 reload；Graph换输入通过",
+                    "与backport验证分开归因"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者eager host overhead",
+                    "H100 35.2→47.5μs；Rubin约20.5–21.2→26.2–26.4μs",
+                    "不等于端到端TPOT；untuned和Graph replay未变是作者观察"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "本地固定AST验证的是语义路径，而非这些作者硬件数字。四种选择形式在合成raw不等时canonical均相等；真正的属性差异判不一致，未知复合结构不能假装可规范化。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：公共身份和执行合法性是不同关口",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                7
+              ],
+              "text": "公共属性一致只解决“大家是不是在谈同一算法”；不证明设备实际支持、数值正确或workspace可用。原生检查和fallback必须保留，不应为了绕过调优报错而静默固定一个跨设备句柄。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "额外host开销可能在小batch/eager显著，在Graph replay路径影响不同；开销必须与正确性一并测。切换FlashInfer版本时还要核对镜像包版本、CUDA/cuBLASLt ABI以及engine是否实际调用该路径。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：用镜像矩阵而不是包名判断是否受益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "先在目标镜像锁定版本、GPU型号、CUDA、Torch、实际GEMM入口；复用同一个小shape集合和新旧cache目录，分别覆盖冷调优、调优后新进程、cache miss、cache hit以及不同M但同bucket。只在隔离环境运行，不直接改生产。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "对照服务首请求、首次加载、Graph replay的单请求输出正确性，记录启动失败分类、rank一致性日志、p95 TTFT/TPOT与完整输出。失败时按原镜像及cache目录回滚，避免混用不兼容cache。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立实验：4种选择身份、M bucket、5种cache状态",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "固定源AST＋CPU stub",
+              "columns": [
+                "场景",
+                "预期/结果",
+                "证明范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "candidates / winner / ranking / tactic",
+                    "raw不一致、canonical一致",
+                    "跨rank身份抽象"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "M512调优，M500运行",
+                    "从512映射局部D1；错误地用500找不到",
+                    "tuning bucket而非动态M"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "ok",
+                    "True；本地提交status0",
+                    "同意命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "local miss / identity error",
+                    "False；status1",
+                    "本地失败仍参加集体"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "group miss / group mismatch",
+                    "False；本地status0",
+                    "局部成功不等于群体同意"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "上述在固定 post1 Python AST 函数中运行；descriptor和peer collective是stub。真实原生算法身份、workspace、NCCL、GPU均未执行。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：从同一算法到完整服务的四道门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议目标环境最小对照",
+              "columns": [
+                "门禁",
+                "通过依据",
+                "失败处理"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "选择",
+                    "同phase、runner、canonical；所有Rank参与",
+                    "禁止把cache miss当成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "解析",
+                    "各Rank局部D可解析、正确tuned bucket",
+                    "删隔离cache并重新调优"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "执行",
+                    "原生检查通过且输出与独立reference一致",
+                    "阻断升级并保留原版本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "首请求成功、Graph/stream完整、SLO对照有证据",
+                    "不据作者μs直接宣称增益"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：正式服务镜像是否已经包含这项修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "H20/昇腾910、实际运行的SGLang镜像依赖以及真实业务shape未验证。Backport没有完整SM120真实NCCL、Blackwell cu129和端到端服务实测。原始修复作者曾做NCCL不等于本次包在所有环境已覆盖。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "mooncake-0315-rc1-qp-generation-npu-wheel-admission",
+    "kind": "analysis",
+    "title": "Mooncake 0.3.15-rc1：RDMA 重启后同号 QP 与 NPU 交付的两道门禁",
+    "summary": "RC新增候选修复：QP编号重复不代表同一生命周期，作者旧106/819200错误→候选0；NPU KV Events显式编译，实际9/10 wheel资产。独立8条C++谓词，非RDMA/NPU实测。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "KV Cache",
+      "PD 分离",
+      "GPU 通信",
+      "NPU/昇腾",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Mooncake v0.3.15-rc1 预发布",
+        "url": "https://github.com/kvcache-ai/Mooncake/releases/tag/v0.3.15-rc1",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "RC，核对发布状态与实际wheel资产；无完整release notes。"
+        },
+        "accessedAt": "2026-12-30",
+        "publishedAt": "2026-12-29"
+      },
+      {
+        "title": "RDMA 重启数据错误 Issue #6974",
+        "url": "https://github.com/kvcache-ai/Mooncake/issues/6974",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "作者日志/压测，成功返回而内容可能错误。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RDMA peer QP generation PR #6975",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/6975",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "作者复现统计、协议源码和负控。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "NPU wheel KV event PR #7057",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7057",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "最终workflow与描述差异、KV publisher build。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RC RDMA endpoint",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.15-rc1/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "对应RC路径；核对PR中的active/passive重连判断。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RC transfer metadata",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.15-rc1/mooncake-transfer-engine/src/transfer_metadata.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "generation JSON兼容。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RC RDMA endpoint tests",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.15-rc1/mooncake-transfer-engine/tests/rdma_endpoint_state_test.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "peer restart及ACK负控。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "RC NPU wheel workflow",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/v0.3.15-rc1/.github/workflows/release-npu.yaml",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake",
+          "status": "attributed",
+          "note": "构建矩阵、ENABLE_KV_EVENTS与fail-fast。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "RC含QP世代身份修复与NPU wheel KV事件构建变更。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "旧旧无generation时仍有相同原始风险；需混部对照。",
+        "sourceIndices": [
+          2,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "实际wheel文件覆盖9/10，不是功能实测。",
+        "sourceIndices": [
+          0,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为何RDMA成功回执不一定代表数据正确？",
+      "单端升级是否消除旧QP复用问题？",
+      "NPU wheel发布后还要验收哪些事件？"
+    ],
+    "related": [],
+    "report": {
+      "version": 1,
+      "scope": "RC资产与公开PR差异，作者真实RDMA测试独立归因；本地C++合成8种谓词及wheel资产名字矩阵。未下载wheel、执行verbs、NPU或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：传输成功与内容正确、构建完成与功能存在，要分别证明",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "Mooncake 0.3.15-rc1是预发布，而非正式版。两项值得推理运维关注：RDMA对端进程重启后可能复用QP号，导致错误地沿用旧连接；NPU交付包曾未编入KV事件发布器。前者是内容正确性，后者是构建与运行能力契约。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "RC没有完整release notes，本文仅核查两项实际包含的候选，不冒称完整变更列表。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么两个维度都可能出现假成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "RDMA endpoint可把peer NIC路径与QP编号作为连接身份。若重启后新QP复用编号，旧连接仍保留历史PSN，新进程从PSN0开始，作者报告旧端可能视为重传、ACK却丢弃真实写入。结果是传输层成功而读取旧或错误数据。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3
+              ],
+              "text": "另一个问题在NPU wheel构建：编译条件关闭时，master运行参数并不能唤醒不存在的事件发布器。启用编译宏只是前提，运行时还需对应开关、绑定endpoint和backend ID。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：身份必须绑定到连接世代和实际完成",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同号 QP 重启：编号/通知相同，也可能不是同一次连接",
+              "caption": "原创协议教学示意；PSN为作者故障解释，非本站记录的网络包。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "n0",
+                  "label": "旧进程：QP42 / G1",
+                  "detail": "peer仍缓存旧连接",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n1",
+                  "label": "新进程：QP42 / G2",
+                  "detail": "编号相同，PSN重新开始",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n2",
+                  "label": "旧比较：QP42相同",
+                  "detail": "错误沿用旧连接",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n3",
+                  "label": "ACK不证明内容写入",
+                  "detail": "put成功/get内容错误风险",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "n4",
+                  "label": "连接描述：QP42 + G2",
+                  "detail": "creation+重建递增",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "n5",
+                  "label": "比较 peer generation",
+                  "detail": "与G1不同，重新握手",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "n6",
+                  "label": "Ready ACK 校验",
+                  "detail": "拒绝旧世代ACK/通知错配",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "n7",
+                  "label": "新连接 + 独立内容检查",
+                  "detail": "完成、校验与恢复都要过",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "n0",
+                  "to": "n1",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n1",
+                  "to": "n2",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n2",
+                  "to": "n3",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n4",
+                  "to": "n5",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n5",
+                  "to": "n6",
+                  "label": "下一步"
+                },
+                {
+                  "from": "n6",
+                  "to": "n7",
+                  "label": "下一步"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧路径：身份信息不足",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "n0",
+                      "n1",
+                      "n2",
+                      "n3"
+                    ]
+                  },
+                  {
+                    "title": "新路径：身份与完成分开",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "n4",
+                      "n5",
+                      "n6",
+                      "n7"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4,
+                5
+              ],
+              "text": "候选在创建时初始化qp_generation，重建QP递增；active/passive路径、reply/ready ACK核对generation。旧消息缺字段按0处理以兼容，但两个旧端仍可能只按旧规则；单端升级并不证明滚动升级全部安全。世代不是全球唯一ID。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者实测、候选单元测试与实际发布资产",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者RDMA对照与资产观察",
+              "columns": [
+                "对象",
+                "结果",
+                "解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "两主机 ConnectX5Ex 100GbE，16存储节点、8客户端，100轮重启",
+                    "旧106/819200→候选0/819200内容错误",
+                    "作者P2PHANDSHAKE实验；非本站生产数据"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "单元测试",
+                    "3个PeerRestart负控旧失败；37生命周期、51 metadata通过；1条已知RpcMetaEntryTest新旧均失败",
+                    "作者单测，不泛化所有RDMA后端"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "RC NPU wheel资产",
+                    "9/10；cp310–313两架构，cp314仅aarch64",
+                    "实际release文件名，不是下载或二进制验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                7
+              ],
+              "text": "最终workflow含cp3.10到3.14与aarch64/x86_64，fail-fast false。PR文本早期写3.14遗漏而最终diff包含；实际发布缺cp314 x86_64。作者fork曾出现该架构smoke crash，但未取得本次RC的对应run，不确定缺失原因。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：混部、旧协议、可观测能力与真实硬件分开决策",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                5
+              ],
+              "text": "generation兼容fallback避免直接把旧消息全拒绝，但也意味着旧的旧版peer重启时仍有风险；滚动升级必须把协议版本和允许fallback的peer组合纳入准出，而不是仅看新端版本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                7
+              ],
+              "text": "wheel资产存在不证明是正确ABI、实际包内有符号或能成功发布事件。KV事件能力与数据面传输/显存正确性是不同验证目标。RC不应仅因为修复描述就替换正式生产镜像。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：恢复演练需要检测静默错误",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "隔离环境固定两端版本和NIC/网络拓扑，注入peer进程重启与QP号复用对照，记录连接世代、握手、ACK、put/get、独立payload hash、完成请求及恢复时间。只观察HTTP200、RDMA write completion或传输吞吐会漏掉静默数据错误。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "昇腾交付先核验wheel完整tag、CPU架构、Python/CANN ABI、安装与master进程启动，再启用KV事件订阅并验证新增、逐出、重连后消息语义。不能用Python包import成功证明事件实际发出。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立实验：8种连接状态与2×5 wheel矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "合成C++谓词，新旧比较结果",
+              "columns": [
+                "输入状态",
+                "旧判定",
+                "新判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同进程重复",
+                    "true",
+                    "true"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "重启但同QP号",
+                    "true",
+                    "false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "陈旧Ready ACK",
+                    "true",
+                    "false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "不同QP号",
+                    "false",
+                    "false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "通知QP不匹配",
+                    "false",
+                    "false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "通知禁用",
+                    "true",
+                    "true"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "两端legacy均无gen",
+                    "true",
+                    "true"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "混合peer缺gen",
+                    "true",
+                    "false"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "独立C++仅验证选择谓词；不模拟真实PSN/verbs/HCA、不验证数据复制，更不是作者819200次真实测试的复现。release资产清单独立按cp tag×arch统计：预期10项、观察9项；不下载高体积wheel，不证明二进制行为。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：把安全的版本切换做成证据门禁",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议预生产测试矩阵",
+              "columns": [
+                "关口",
+                "正反控制",
+                "通过标准"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "协议",
+                    "旧旧、旧新、新新；重启并尝试旧ACK",
+                    "保留混部风险证据；拒绝过期连接"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "数据",
+                    "固定payload、跨peer写读、重启和重复",
+                    "完成与独立内容校验都通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "交付",
+                    "实际wheel tag、ABI、功能编译与runtime配置",
+                    "缺资产/符号时阻断，不自动替代"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "事件",
+                    "publish/evict/断连重订阅与sequence核查",
+                    "事件语义正确，另测数据面成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "SLO、完整输出、恢复回滚",
+                    "真实目标设备对照后才升级"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：正式发布与真实设备证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "当前只有RC；完整变更审计、正式版本、混部协议升级手册、cp314 x86_64缺失原因及实际包内功能未验证。目标H20/昇腾910、跨机业务缓存正确性及用户实际部署不在作者测试和本地谓词范围。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
