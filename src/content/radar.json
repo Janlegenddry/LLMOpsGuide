@@ -174606,5 +174606,710 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-dsv41-swa-bounded-replay-window-ownership",
+    "kind": "analysis",
+    "title": "SGLang DeepSeek-V4.1｜相同前缀命中，为什么下一步 Decode 可能读到别人的滑窗 KV？",
+    "summary": "开放PR #63129：900→800短前缀重算正确尾窗，却被checkpoint重指向旧共享页。MI355X作者所有权诊断，本站固定源码helper五个窗口和六个负控；候选尚未合并。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "开放候选 #63129",
+        "url": "https://github.com/sgl-project/sglang/pull/63129",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "作者MI355X诊断及CPU回归，CI跳过；准确性与性能边界。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定基线 checkpoint",
+        "url": "https://github.com/sgl-project/sglang/blob/e9510ab0e0f38b9ba700119fa93972b1706d35ed/python/sglang/srt/mem_cache/unified_radix_cache.py#L2284-L2412",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "旧版本 e9510ab0e0，构造候选key并insert。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选 checkpoint",
+        "url": "https://github.com/kkHuang-amd/sglang/blob/b82b3cbdd3508eb4694b690dc231e5f30a11c090/python/sglang/srt/mem_cache/unified_radix_cache.py#L2284-L2388",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "非finished才调用新helper，随后构造radix key。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选窗口截断",
+        "url": "https://github.com/kkHuang-amd/sglang/blob/b82b3cbdd3508eb4694b690dc231e5f30a11c090/python/sglang/srt/mem_cache/unified_radix_cache.py#L2554-L2586",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "page floor、protected、全设备prefix匹配决定是否截断。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选回归定义",
+        "url": "https://github.com/kkHuang-amd/sglang/blob/b82b3cbdd3508eb4694b690dc231e5f30a11c090/test/registered/unit/mem_cache/unified_radix_cache/test_swa_bounded_replay_window_rows.py#L48-L113",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "作者CPU fixture，四短长度与非共享对照。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "原始基线重定向",
+        "url": "https://github.com/sgl-project/sglang/blob/e9510ab0e0f38b9ba700119fa93972b1706d35ed/python/sglang/srt/mem_cache/unified_radix_cache.py#L2486-L2525",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "从tree path更新req_to_token映射。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选重定向与tail选择",
+        "url": "https://github.com/kkHuang-amd/sglang/blob/b82b3cbdd3508eb4694b690dc231e5f30a11c090/python/sglang/srt/mem_cache/unified_radix_cache.py#L2488-L2535",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "新插入的保护边界及索引更新。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定候选tail语义",
+        "url": "https://github.com/kkHuang-amd/sglang/blob/b82b3cbdd3508eb4694b690dc231e5f30a11c090/python/sglang/srt/mem_cache/unified_radix_cache.py#L6457-L6490",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "最大窗口及记录借用等条件；不把所有SWA都等同于该模式。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "相关但不同修复 #61353",
+        "url": "https://github.com/sgl-project/sglang/pull/61353",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang contributor",
+          "status": "attributed",
+          "note": "据#63129作者为prefill结束请求回收窗口，不能替代本候选。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "前缀相同只保证逻辑token匹配；bounded replay 的late-layer KV并不覆盖每个共享物理行。短请求自己重算后被checkpoint换掉索引，可能读不可信记录。",
+        "sourceIndices": [
+          0,
+          1,
+          5,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选只对未结束请求判断共享窗；若设备树覆盖目标窗页则限制插入到窗口页下沿或已保护前缀。已结束请求不调用该限制。",
+        "sourceIndices": [
+          2,
+          3,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者MI355X诊断不是H20、910或正式版本结果；每次运行期插入增加一次可能的前缀查找，额外page占用与TTFT尚待测。",
+        "sourceIndices": [
+          0,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "为什么整页token命中了仍不能直接复用 late-layer KV？",
+      "为什么800这个请求自己重算无误，checkpoint之后反而危险？",
+      "如何同时验证owner identity、语义输出、回收与长短请求混合负载？"
+    ],
+    "related": [
+      {
+        "title": "Unified Radix Cache命中边界",
+        "path": "/radar/unified-radix-cache/"
+      },
+      {
+        "title": "Decode Radix所有权",
+        "path": "/radar/sglang-decode-radix-ownership/"
+      },
+      {
+        "title": "HiCache重启KV身份",
+        "path": "/radar/sglang-hicache-checkpoint-restart-identity/"
+      },
+      {
+        "title": "请求checkpoint迁移",
+        "path": "/radar/sglang-request-checkpoint-live-migration-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "SGLang开放PR #63129，固定base e9510ab0e0f38b9ba700119fa93972b1706d35ed / head b82b3cbdd3508eb4694b690dc231e5f30a11c090；作者GPU诊断另用c7e9d28236及AMD kernels。本站Python AST真实helper+独立slot模型，未运行完整cache、GPU/NPU或模型服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：缓存命中不是 KV 内容完整性的证书",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5,
+                7
+              ],
+              "text": "这个问题发生在 DeepSeek-V4.1 的 decoder SWA bounded replay 路径。长请求的某些晚层只写本次extend末尾的滑窗KV，但更早的整页可能已被树共享。后续短请求本来在自己的槽位重新计算了窗口，随后的radix checkpoint却可能把它重定向到旧页，下一次Decode于是读取本请求从未写过的记录。地址合法不代表内容正确；HTTP成功、显存无异常都不能证明输出可信。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "开放候选的关键不是禁用prefix cache，而是针对正在运行的请求缩短共享插入上界，保护它刚算好的窗口行。请求完成后仍走最终插入；未开启bounded replay、没有共享冲突等情况不改变原上界。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：Full KV和晚层窗口表的完整性不是同一件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                7
+              ],
+              "text": "示例使用256行页与128窗口：A长度900，只在晚层写772–899（0-based）；它发布的共享整页到768边界。B为A前800个token，B的末窗672–799发生重算。即使token序列相同，A的0–767范围并未为A的晚层窗口写入本次记录，因此不能把B的晚层读地址置回这段树页。其他请求历史留在物理槽上也可能被读取。这里仅按这组作者测试参数解释，不泛化到全部SWA实现。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7
+              ],
+              "text": "window_reprefill_tail_tokens()还考虑前缀共享支持、窗口组件、会话是否复借自己的记录及其他统一KV路径。不要把“模型具有SWA”直接等价为触发条件；生产先核对具体engine revision、选项与运行中请求的实际路径。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：沿请求自己的索引走到窗口，而不是只看token前缀",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同前缀不代表所有 late-layer 滑窗记录可复用",
+              "caption": "原创 900→800 合成位置示意，0-based；每页256，窗口128，下一步读取127个历史位置。非真实GPU地址或实测时延。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "b",
+                  "label": "A长请求发布整页",
+                  "detail": "长度900；late只写772–899，树页0–767",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "c",
+                  "label": "B短请求800",
+                  "detail": "重新计算672–799，自己的KV完整",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "d",
+                  "label": "旧checkpoint合并",
+                  "detail": "把B 0–767重新指向A树行",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "e",
+                  "label": "下一步读窗",
+                  "detail": "位置673–799；95个不可信位置",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "f",
+                  "label": "候选计算窗边界",
+                  "detail": "floor((800−128)/256)×256=512",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "g",
+                  "label": "保留B尾部",
+                  "detail": "只插至512，512–799仍由B持有",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "h",
+                  "label": "下一步完整读窗",
+                  "detail": "673–799来自B重算记录",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "i",
+                  "label": "完成后再合并",
+                  "detail": "req.finished()时不限制插入",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "相同前缀"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "旧路径"
+                },
+                {
+                  "from": "d",
+                  "to": "e",
+                  "label": "指针替换"
+                },
+                {
+                  "from": "c",
+                  "to": "f",
+                  "label": "候选"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "保留所有权"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "下一步"
+                },
+                {
+                  "from": "h",
+                  "to": "i",
+                  "label": "请求完成"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "旧 · 树地址覆盖自己已经重算的窗口",
+                    "tone": "danger",
+                    "nodeIds": [
+                      "b",
+                      "c",
+                      "d",
+                      "e"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 运行期先保留窗口行，完成后再合并",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "f",
+                      "g",
+                      "h",
+                      "i"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "text": "旧 checkpoint 的组件 prepare/floor 之后，构造 radix_key 并插入；随后从树路径取 new_indices 写入 req_to_token_pool，从已保护前缀到新路径边界进行重指向。重复页的映射可导致 B 丢失其刚重算的行；不是前缀比较函数本身算错。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "新函数先处理 flag/空tail：window_page=floor(max(0, len(tokens)−tail)/page_size)×page_size，end=max(window_page, cache_protected_len)。如果待插范围本就不超过 end，或树的全设备匹配不超过 end，仍按原上界；否则在 end>protected 时返回 end，不然返回0（无新插入）。800示例end=512，保护了本次重算所在的页。不是直接裁成672，因为页粒度是256。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                6
+              ],
+              "text": "调用点由 req.finished() 控制，和局部is_finished（可能存在interior）不同。最终请求无需继续从自己的窗口取下一步，再走原插入路径。从候选代码可见0上界仍走组件cleanup，保留原有边界管理；不能单靠这个局部helper证明所有回收动作全正确。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：作者在MI355X看的是行写入身份，而非通用准确率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者诊断构建：DeepSeek-V4.1-Flash + DSpark，TP4，ROCm MI355X；c7e9d28236不是本PR精确基线。",
+              "columns": [
+                "组",
+                "旧→候选",
+                "解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "缩短同页前缀",
+                    "72/72 → 0/72",
+                    "读到了非本请求写入的晚层行"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实agentic trace的一次长短边界",
+                    "6/6 → 0/6",
+                    "222570跟在222633后；不是完整真实线上回放"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "窗口内不共享页控制",
+                    "0/48 → 0/48",
+                    "无触发路径，不能当吞吐对照"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧78个受影响请求",
+                    "13读到其他请求记录；其余为未写行",
+                    "作者诊断所有权，不等于可量化语义错误率"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者CPU回归",
+                    "新回归通过；相关旧套件621 pass /150 skip",
+                    "e9510ab0e0上跑；本站未执行全套"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                8
+              ],
+              "text": "作者未提供NVIDIA实测与速度数据，开放PR页面CI为跳过状态。#61353据作者处理prefill后结束请求的SWA片段回收，单独应用时仍不能修复这组三个短前缀。合并候选、正式release与生产适配是独立事件。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：用有限额外页持有换取行身份完整",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3
+              ],
+              "text": "动态上界可能使运行请求比旧路径多持有最多一个页（作者对该案例的描述）；开启bounded replay时的运行期checkpoint新增条件性前缀查询。应测长短混合并发下的KV池占用、eviction、重算与P95首token，不预设性能提升。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                7
+              ],
+              "text": "候选并非通用数据隔离机制：相同token、相同模型和相同长度之外，还要考虑用户部署中的cache命名空间、版本/精度、多个KV组件和跨节点传输；其余条件必须各自验证。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：从“乱码、重复、答错”追到请求索引所有权",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "排查时从受影响请求向前找稍长同前缀请求，按同引擎版本、采样参数、随机种子、输入长度和触发选项制作短链；分别记录逻辑token位置、KV物理槽及晚层写入owner、保护边界前后、下一步decode实际读取位置。先用无跨请求复用的本地基线对照，再开启真实缓存模式。不要仅拿缓存命中率、HTTP码或token计数结案。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "独立验收要有未受影响控制（无共享页、窗口位于共享页上方、flag关闭）和真实条件下重复多轮；结束后验证slot/free计数和普通共享复用仍成立，防止修正读错却引入新泄漏。线上不直接改参数，用受控离线证据和既有变更审批。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立 CPU：实际helper与逐位置所有权算例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际head Python函数AST提取；stub匹配与请求对象，独立0-based窗口oracle；非真实模型输出。",
+              "columns": [
+                "B长度",
+                "旧路径未可信位置数",
+                "候选上界 / 未可信位置数"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "769",
+                    "126",
+                    "512 / 0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "800",
+                    "95",
+                    "512 / 0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "868",
+                    "27",
+                    "512 / 0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "895",
+                    "0",
+                    "512 / 0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "900",
+                    "0",
+                    "900 / 0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "额外6个guard对照：无匹配、flag关闭、tail=0、protected=512时返回0、原上界512不变、设备匹配仅512不变；均满足固定函数预期。AST检查只在未完成请求调用helper，基线无该调用。oracle把旧发布页与B自己的重算行分开，固定下一步窗口为[length−127, length)；并没有模拟整棵radix树、分配器、tensor计算或真实GPU写入。895本来就无错误，不能把所有短请求都标为失败。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：先确认读到了谁的行，再比较实际服务",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "可用于后续独立受控复验的矩阵；未执行生产。",
+              "columns": [
+                "对照",
+                "必须观察",
+                "拒绝条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同页长→短（769/800/868）",
+                    "checkpoint前后地址与owner；候选下一步读B重算行",
+                    "合法地址却属于其它请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "895/900、无共享页、flag off",
+                    "无不必要截断的路径与现有命中；895无旧坏行",
+                    "把所有短前缀、cache hit送去全重算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "完成与取消",
+                    "最终插入、slot生命周期、KV池容量以及可回收记录",
+                    "额外页未回收或重复free"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20 / 910支持路径（分别）",
+                    "冷重启、长短混合真实形态、语义与TTFT/TPOT、合格goodput",
+                    "用MI355X诊断替代本地GPU/NPU证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：真实张量、跨层身份、长负载下的代价",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "确认PR合并与发布，保留作者另一个实验基线；分别在支持该路径的硬件上进行同请求语义对照、混合前缀和并发回收；补真实窗口地址归属与定量性能。在没有这些证据前，不能宣称H20/昇腾或任一正式镜像已修复。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
