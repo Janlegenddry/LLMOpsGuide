@@ -168954,5 +168954,733 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-native-kv-offload-dma-descriptor-coalescing",
+    "kind": "analysis",
+    "title": "昇腾 KV Offload｜搬运字节数没变，DMA 描述符合并为何让 910B 吞吐提升？",
+    "summary": "12/30开放#29402：native NPU/CPU双向KV DMA按源和目标连续合并，保持字节/顺序/fence，作者910B4四档吞吐+1.51%~8.23%；固定NumPy helper实际CPU AST 13边界+500字节复验，不外推生产。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend #29402：native NPU–CPU DMA descriptors",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29402",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "开放未合并；作者A2/A3数据、两条CPU UT lane；非本站NPU实测。"
+        },
+        "publishedAt": "2026-12-30"
+      },
+      {
+        "title": "固定原始 native cpu_npu.py",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1c3433e028874601fb5efb0e419137ae0c518b3d/vllm_ascend/distributed/kv_transfer/kv_pool/kv_offload/native/cpu_npu.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "base 1c3433e，原始descriptor和传输生命周期。"
+        }
+      },
+      {
+        "title": "固定候选 native cpu_npu.py",
+        "url": "https://github.com/Liuchenbing-2026/vllm-ascend/blob/c1f8e0ad7b2d54567fbdec355c3b4acb5baf6de8/vllm_ascend/distributed/kv_transfer/kv_pool/kv_offload/native/cpu_npu.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "head c1f8e0ad，局部AST真实NumPy helper、pointer descriptor与bytes/fence。"
+        }
+      },
+      {
+        "title": "固定 native CPU offload test",
+        "url": "https://github.com/Liuchenbing-2026/vllm-ascend/blob/c1f8e0ad7b2d54567fbdec355c3b4acb5baf6de8/tests/ut/distributed/kv_transfer/kv_pool/kv_offload/native/test_native_cpu_offload.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "作者memmove byte exact对照、chunk partial skip、strided group与边界case。"
+        }
+      },
+      {
+        "title": "固定 partial submission E2E 测试",
+        "url": "https://github.com/Liuchenbing-2026/vllm-ascend/blob/c1f8e0ad7b2d54567fbdec355c3b4acb5baf6de8/tests/e2e/pull_request/one_card/test_cpu_offloading.py",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "候选刻意选择不连续块使两descriptor仍存在，避免错误注入失效。"
+        }
+      },
+      {
+        "title": "固定原始 torch binding",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1c3433e028874601fb5efb0e419137ae0c518b3d/csrc/torch_binding.cpp",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "swap_blocks_batch CPU int64 arrays、ACL batch/async、direction、prefer_small_async默认false。"
+        }
+      },
+      {
+        "title": "作者 vLLM 主线基线",
+        "url": "https://github.com/vllm-project/vllm/commit/15ed2a49b51113cbb94e5f10b1c2ad35ef31a034",
+        "accessedAt": "2026-12-30",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend / contributor",
+          "status": "attributed",
+          "note": "作者报告中的vLLM main commit；另CPU UT对v0.36.0。"
+        }
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定源代码先解析物理stride和partial skip，双端连续及正size才可合并，字节账和fence不变。",
+        "sourceIndices": [
+          1,
+          2,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者910B4测试为native NPU/CPU offload，与跨节点RDMA或GPU KV恢复不同；无生产尾延迟证据。",
+        "sourceIndices": [
+          0,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实H20/910多机、不同混合布局与线上负载的收益、尾延迟及完整正确性未独立实测。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "连续block ID为何仍可能因为CPU chunk stride或KV有效bytes而不能合并？",
+      "相同字节数但更少DMA描述符，怎样单独测量提交成本和服务SLO？",
+      "优化后怎样保证partial submission故障注入仍有两个独立描述符？"
+    ],
+    "related": [
+      {
+        "title": "Perry CPU KV恢复与copy次数",
+        "path": "/radar/perry-kv-restore-copy-count-dma-scatter/"
+      },
+      {
+        "title": "MoE通信：字节与描述符数量",
+        "path": "/radar/moe-inference-communication-calls-bytes-kv-granularity/"
+      },
+      {
+        "title": "Ascend 设备rank与KV身份",
+        "path": "/radar/vllm-ascend-device-rank-offload-identity/"
+      },
+      {
+        "title": "异步资源退场契约",
+        "path": "/radar/async-resource-retirement-cuda-vmm-nixl-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "vLLM-Ascend #29402 12/30开放候选，作者真实Atlas A2/A3数据与fixed native cpu_npu.py / torch binding。本站CPU实际NumPy函数AST及synthetic byte-array复制，不启动NPU/GPU或生产配置。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：减少DMA描述符数量，不是减少KV搬运字节",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "本候选在native NPU–CPU KV offload中，对原始有序(src,dst,size)描述符合并。只有相邻源span与目标span均连续、size为正且地址运算不环绕，才能变成一个长span。不是把逻辑上相邻的block ID强行聚合；有效byte和复制顺序不变，开销可能来自更少的提交项。",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "作者Atlas A2 910B4-1、Qwen3-8B BF16在并发1/2/4/8输出吞吐提升4.68/8.23/6.28/1.51%，四档简单均值5.18%，不是业务加权或某一档SLO。A3另有byte-exact复制0差异，不能据此断言所有硬件/模型无任何正确性风险。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：NPU与Host之间的native搬运不是跨机KV RDMA",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "native offload为每个方向构造 CPU 上的int64地址与size数组，交给swap_blocks_batch。C++根据direction映射H2D/D2H/D2D，在CANN定义条件下使用aclrtMemcpyBatchAsync或相关async接口。native调用未传prefer_small_async，因此默认false；不能说这次必然切换到small-async分支。",
+              "sourceIndices": [
+                1,
+                2,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "源地址来自已解析device_ptrs，Host地址按group/ref/block顺序、块在chunk中的skip以及物理stride生成，有效copy length未加padding。由此两个逻辑连续block也可能物理不连续，特别在partial chunk、hybrid groups或stride大于有效字节时。",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：确认双端连续、保留顺序与异步所有权",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "DMA描述符合并：真正连续的是源地址和目标地址两个字节区间",
+              "caption": "原创双泳道。CPU descriptor压缩不改变有效字节、复制顺序与异步完成契约，不是跨机器RDMA或GPU实测。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "NPU KV pages",
+                  "detail": "不同group/ref/block的地址和有效长度",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "b",
+                  "label": "Host chunks",
+                  "detail": "物理stride与partial skip",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "c",
+                  "label": "原始 descriptors",
+                  "detail": "一项一个地址对及字节数",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "d",
+                  "label": "ACL提交/结算",
+                  "detail": "逐项 entry；完成fence后复用",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "e",
+                  "label": "同源连续",
+                  "detail": "src end = next src",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "f",
+                  "label": "同目标连续",
+                  "detail": "dst end = next dst",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "g",
+                  "label": "保留顺序和有效字节",
+                  "detail": "拒绝断点、环绕和超长span",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "h",
+                  "label": "合并后提交",
+                  "detail": "更少entry，total bytes不变",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "解析地址"
+                },
+                {
+                  "from": "b",
+                  "to": "c",
+                  "label": "保留stride"
+                },
+                {
+                  "from": "c",
+                  "to": "d",
+                  "label": "原始路径"
+                },
+                {
+                  "from": "e",
+                  "to": "f",
+                  "label": "双端同时"
+                },
+                {
+                  "from": "f",
+                  "to": "g",
+                  "label": "长度守卫"
+                },
+                {
+                  "from": "g",
+                  "to": "h",
+                  "label": "合并路径"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "原始native offload路径",
+                    "tone": "kv",
+                    "nodeIds": [
+                      "a",
+                      "b",
+                      "c",
+                      "d"
+                    ]
+                  },
+                  {
+                    "title": "候选 · 对连续地址对合并",
+                    "tone": "communication",
+                    "nodeIds": [
+                      "e",
+                      "f",
+                      "g",
+                      "h"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "paragraph",
+              "text": "固定helper用uint64视图比较src_end/next src和dst_end/next dst，要求结束地址严格大于当前起点、相邻size>0。若无可合并相邻项早返；否则以断点生成runs，用首地址到最后地址跨度加尾size形成合并长度，若multi run超过int64 max则整批不变。只覆盖可合并runs，不排序，不跨越空洞，也不将负size变成合法请求。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "固定_pointer_descriptors先计算原始total_bytes，再压缩leading prefix，返回实际num_copy_ops。transfer_async按num_copy_ops slice后提交；Transfer.num_bytes仍保留原始有效bytes。D2H等待模型当前stream；连续transfer用前一次stream/end event。partial提交失败仍记失败并尝试记录fence或drain，descriptor buffers仅在完成/排空后回收。优化不取消这些所有权约束。",
+              "sourceIndices": [
+                1,
+                2,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "作者修改partial failure E2E选择不连续[0,2]，否则两个连续copy被合并成一个，原先注入第2个descriptor失败的测试可能无意变成覆盖不到目标路径。优化后的反例仍必须实际触发测试预期条件。",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：实测增长有分档，字节正确性另验证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者真实Atlas A2 910B4-1，CANN9.3.0.P036，Qwen3-8B BF16/native backend",
+              "columns": [
+                "并发",
+                "输出吞吐变化",
+                "实验范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1",
+                    "+4.68%",
+                    "1k/1k输入输出，warmup1+3轮median"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "2",
+                    "+8.23%",
+                    "同条件，ignore_eos=false"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "4",
+                    "+6.28%",
+                    "同条件"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "8",
+                    "+1.51%",
+                    "同条件"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "简单四档均值",
+                    "+5.18%",
+                    "不是单个请求或业务权重平均"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "正确性和测试证据是不同层",
+              "columns": [
+                "作者证据",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Atlas A3 Ascend910_9382",
+                    "pinned-memory async H2D/D2H max_diff=0",
+                    "此复制fixture，不是所有模型布局"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "C-Eval104 natural stop",
+                    "79/104 (75.96%) →80/104 (76.92%)；66.7→64.1s",
+                    "多1题不能证明效果提升、也非生成严格一致"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "CPU UT main及VLLM_VERSION=0.36.0",
+                    "各57 passed",
+                    "作者测试结果；不等于正式版本已含patch"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    3
+                  ],
+                  "basis": "author"
+                },
+                {
+                  "cells": [
+                    "当前PR状态",
+                    "open，head c1f8e0ad；无新CLI",
+                    "不代表线上可用"
+                  ],
+                  "sourceIndices": [
+                    0,
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "作者未给出各并发绝对tok/s、P95/P99 TTFT/TPOT、实际descriptor counts或按真实业务分布权重的收益。本站只复算(4.68+8.23+6.28+1.51)/4=5.175≈5.18%；不能推断SLO qualified goodput。",
+              "sourceIndices": [
+                0
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：布局足够连续才收益，不能以填充或错误映射换取少描述符",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "原始顺序中A连续而B不连续不应合并，即便两端分别有可重排的相邻块。若size小于物理stride，copy跨padding会改变实际覆盖，必须保持原始span；不同方向、group、层、chunk的映射需逐一保持。不能从单纯block_id差推断内存顺序。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "合并减少descriptor但NumPy扫描也有CPU开销，无连续项时早返不等于零成本。收益受连续run长度、后端提交方法、DMA/compute重叠、Host/NPU拓扑影响；Perry GPU恢复、Mooncake跨机RDMA都是相关但另一个路径，不能混用倍率。",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "生产：先诊断descriptor密度，再做真实同负载对照",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "先确认目标引擎实际镜像、vLLM-Ascend commit与CANN、native CPU offload开启、模型KV layout。区分普通共享KV/远端Mooncake与本地NPU→Host/Host→NPU DMA。只读时间线上记录原始/合并descriptor数、有效bytes、连续run分布、submit CPU time、fence等待及异常。",
+              "sourceIndices": [
+                0,
+                2,
+                5
+              ],
+              "basis": "inference"
+            },
+            {
+              "type": "paragraph",
+              "text": "隔离实际目标卡，按同prompt长度、共享prefix、到达并发和自然终止做原/候选配对，记录实际CPU/NPU显存/Host pinned预算、P95/P99 TTFT/TPOT、完整输出、实际cache restore、合格goodput及恢复。用不连续测试维持partial failure覆盖；不能在生产制造DMA异常。",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立CPU实际helper验证：13个确定反例+500个随机字节复制",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "Python NumPy2.0.2执行固定源函数AST，synthetic bytearray copy；没有NPU或真实指针memmove",
+              "columns": [
+                "输入形态",
+                "实际结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "空/单、双端连续",
+                    "0/1不变，3个16B合并48B",
+                    "真实局部helper"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "仅src连续 / 仅dst连续 / 反向 / stride padding",
+                    "仅真正双端连续的run合并；其他保留",
+                    "不按block ID重排"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "跨signed int64位、src或dst uint64 wrap",
+                    "跨符号位合法run成功；两侧环绕均不合并",
+                    "无实际设备地址访问"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "合并长度超int64、零size/负size",
+                    "整批超长不变；非正size不合并；邻近有效run仍可合并",
+                    "合并helper不是C++指针安全验证"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "500个固定seed随机地址/长度/连续性",
+                    "实际合并后synthetic destination字节逐一与原始顺序相同，sum bytes相同",
+                    "源和目标为两份独立CPU bytes，不复现NPU硬件"
+                  ],
+                  "sourceIndices": [
+                    2
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "交互教学只取代表性的双端地址、stride/padding、反向与partial chunk，显示每一项长度、合并数量和总byte。输入条件有限，非性能模型、非真实地址操作。",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "basis": "inference"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：覆盖、完成、故障注入和服务收益都要独立成立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议对照矩阵（未在用户真实硬件执行）",
+              "columns": [
+                "门",
+                "有效证据",
+                "负例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "物理映射",
+                    "source/dest双端连续、有效byte、group/ref/skip/stride、direction相符",
+                    "只看逻辑block ID，忽略padding或非连续目标"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "字节和顺序",
+                    "原/合并逐字节结果相同、未写padding保持、总bytes不变",
+                    "count降但覆盖错或写入其他区"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    3
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "异步与异常",
+                    "fence/drain完成才归还buffers；不连续partial failure仍触发",
+                    "合并后第二copy不存在，测试虚假通过"
+                  ],
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5
+                  ],
+                  "basis": "inference"
+                },
+                {
+                  "cells": [
+                    "真实服务",
+                    "同负载尾延迟、输出终态、恢复与SLO-qualified goodput",
+                    "仅四档平均或单次小模型，不证明线上值"
+                  ],
+                  "sourceIndices": [
+                    0
+                  ],
+                  "basis": "inference"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：候选native优化与用户实际平台之间仍有距离",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "#29402仍Open，无新配置参数，也未证明正式发行或用户镜像包含修复。作者A2/A3量化与模型条件明确，本站真实执行仅NumPy CPU局部helper；不同CANN版本、混合attention/SSM布局、跨机KV连接器、生产负载与尾延迟待验证。",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "basis": "pending"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
