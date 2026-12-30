@@ -19,3 +19,13 @@ test('Each type receives a slot before filling remaining by stable metadata; emp
  assert.deepEqual(chooseDailyPriority(c.filter(x=>x.key!=='high'),10).map(c=>c.key),['low','first','second']);
  assert.equal(chooseDailyPriority([],12).length,0);
 });
+
+test('priority excerpt preserves the entire published summary including its evidence boundary',()=>{
+ const summary='固定CPU复验通过；尚未执行H20/NPU或真实生产。';
+ const meta=priorityMetadata({sota:[{id:'weight',kind:'open-weights',sources:[{}],summary:'已开放权重；许可证限制需核对。'}],radar:[{...r,summary}],labs:[{id:'one'}]});
+ const rows=[row('radar:report'),row('sota:weight'),row('animations:lab-one')], candidates=candidatesForDay(rows,meta);
+ assert.equal(candidates.find(x=>x.key==='radar:report').summary,summary);
+ assert.equal(candidates.find(x=>x.key==='sota:weight').summary,'已开放权重；许可证限制需核对。');
+ assert.equal(candidates.find(x=>x.key==='animations:lab-one').summary,null);
+ assert.equal(chooseDailyPriority(candidates,5).length,3);
+});
