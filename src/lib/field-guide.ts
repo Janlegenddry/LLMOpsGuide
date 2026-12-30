@@ -392,6 +392,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'GLM-5.4 32 卡 H20：NVSHMEM team 耗尽',href:'/radar/sglang-glm54-h20-nvshmem-team-exhaustion/#report-evidence',task:'从作者原始异常分辨 team 配额与图捕获外层提示，记录正式版本和开放修复的不同状态。'},
       {stage:'动手验证',title:'RDMA / hostNetwork / PP 路径实验',href:'/labs/rdma-path/',task:'逐一关闭设备可见性或 peer 可达条件，比较跨机路径与同机未知后端；教学不等于实际链路测试。'},
       {stage:'补充反例',title:'Qwen4 / 910B：长上下文 KV 资源准入不足',href:'/radar/qwen4-ascend-long-context-admission/#report-acceptance',task:'比较 A2 的明确 KV 容量缺口与 A3 不同单次请求，判断 Ready 和有意义长输出不能互相替代。'},
+      {stage:'配置反例',title:'DeepSeek-V4.1 / 910B：全局 KV dtype 与算子合同冲突',href:'/radar/ascend-deepseek-v41-kv-dtype-static-admission-contract/#report-mechanism',task:'区分具体dtype EZ0020与通信、OOM；检查混合格式自身PP/DCP/KV传输约束及能力豁免，不能只看Ready。'},
     ],
     quiz:{context:'教学现象：32 卡服务的权重加载完成，接下来 graph warmup 报错；首个 rank 的日志却显示某个通信 team 数量达到上限。没有观察到显存申请失败或容器 OOM，实例尚未Ready。',question:'最可靠的下一步是？',choices:[
       {label:'Graph 报错即显存不足，直接增加卡数。',feedback:'不能由上层错误推出缺内存；更多 rank/通信组甚至可能增加 team 需求。'},
