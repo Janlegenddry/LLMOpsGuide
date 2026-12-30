@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/generation-readiness-walkthrough.gFjCZTw8.js","_astro/visible-lab-clock.BFXi7JV5.js"])))=>i.map(i=>d[i]);
+import{t as e}from"./preload-helper.oA1ZhTGU.js";var t=document.querySelector(`[data-gr-widget]`);t&&e(()=>import(`./generation-readiness-walkthrough.gFjCZTw8.js`).then(e=>e.mountGenerationReadiness(t)),__vite__mapDeps([0,1]));
