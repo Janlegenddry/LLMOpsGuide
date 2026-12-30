@@ -30671,6 +30671,957 @@
   },
   {
     "schemaVersion": 1,
+    "id": "drex-decision-model-serving-contract",
+    "kind": "analysis",
+    "title": "决策模型 Drex：没有 Decode 循环，推理服务应该怎样计量和验收？",
+    "summary": "12月24日Max v2.5托管API引出决策模型的新负载：开放pointer共享state，开放Max v1逐题双向编码；区分任务时延、概率质量、完整成功和真实资源成本，不把JSON输出tok/s当生成吞吐。",
+    "publishedAt": "2026-12-24",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "服务调度",
+      "KV Cache",
+      "推理 RSI",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Drex Max v2.5 12月24日发布说明",
+        "url": "https://www.nace.ai/blog/drex-max-v2-5",
+        "review": {
+          "category": "blog",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "publishedAt": "2026-12-24",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex 当前模型目录、版本 ID 与整请求输入预算",
+        "url": "https://console.nace.ai/docs/drex/reference/models",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex 论文 v3：§3–5、§9 与附录 C/D/N",
+        "url": "https://arxiv.org/html/2611.07854v3",
+        "review": {
+          "category": "paper",
+          "publisher": "Drex authors",
+          "status": "attributed",
+          "note": "预印本v3，未运行作者模型；本报告只采用明确版本的机制与有条件测量。",
+          "peerReview": "preprint"
+        },
+        "publishedAt": "2026-11-20",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex v2.0 固定仓库模型说明",
+        "url": "https://github.com/nace-ai/drex-decision-models/blob/112f75b54e3257ad38c0349274ca5fdb7408452b/models/drex-v2.0/README.md",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "publishedAt": "2026-11-16",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex Max v1 固定仓库模型说明",
+        "url": "https://github.com/nace-ai/drex-decision-models/blob/112f75b54e3257ad38c0349274ca5fdb7408452b/models/drex-max-v1/README.md",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "publishedAt": "2026-11-16",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "固定 runner 上下文与 slot 预算",
+        "url": "https://github.com/nace-ai/drex-decision-models/blob/112f75b54e3257ad38c0349274ca5fdb7408452b/docs/context-length.md",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "publishedAt": "2026-11-16",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Kapitsa System One：独立分支、缓存、usage 语义",
+        "url": "https://github.com/nace-ai/kapitsa/blob/05fc3fb2026f29dcf6030cfd8b6a0e9332002dac/docs/systemone.md",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "publishedAt": "2026-12-22",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex v2.0 固定权重元数据与许可",
+        "url": "https://huggingface.co/nace-ai/drex-v2.0/blob/da1c5d64cf0fc47ec0cd333c31771aa4a4a981da/LICENSE",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex Max v1 固定权重许可",
+        "url": "https://huggingface.co/nace-ai/drex-max-v1/blob/0f438087ae207dda13fabb58997813e5f649ee4c/LICENSE",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Nace 官方模型目录",
+        "url": "https://huggingface.co/nace-ai",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Artificial Analysis：独立决策模型测评、任务时间口径",
+        "url": "https://artificialanalysis.ai/decision-models/drex-max-v2-5",
+        "review": {
+          "category": "community",
+          "publisher": "Artificial Analysis",
+          "status": "attributed",
+          "note": "12月30日核对第三方公开页；是决策赛道组合指标，不是通用LLM排名或本地实测。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex v2.0 固定权重树（匿名元数据核对）",
+        "url": "https://huggingface.co/nace-ai/drex-v2.0/tree/da1c5d64cf0fc47ec0cd333c31771aa4a4a981da",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Drex Max v1 固定权重树（匿名元数据核对）",
+        "url": "https://huggingface.co/nace-ai/drex-max-v1/tree/0f438087ae207dda13fabb58997813e5f649ee4c",
+        "review": {
+          "category": "community",
+          "publisher": "Nace.AI",
+          "status": "attributed",
+          "note": "已直接读取原始公开文档，作者描述与本地验证分开。"
+        },
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "公开Drex pointer和Max v1模型的注意力与readout边界不同，共享state不能直接外推给托管Max v2.5。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "论文的同问题判定/概率/时延对照启发决策模型服务验收，本站仅独立教学计数，不证明性能。",
+        "sourceIndices": [
+          2,
+          6,
+          10
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未核实托管v2.5同名开放权重、SGLang/vLLM及H20/910适配。",
+        "sourceIndices": [
+          0,
+          1,
+          9
+        ]
+      }
+    ],
+    "questions": [
+      "哪类state可跨题复用，哪类不行？",
+      "输出 JSON tokens 为什么不是生成吞吐？",
+      "同一赢家但概率改变会不会改变业务路由？"
+    ],
+    "related": [
+      {
+        "title": "请求级 SLO 和 goodput 共同分母",
+        "path": "/radar/inference-request-level-slo-goodput-contract/"
+      },
+      {
+        "title": "独立验证的推理 RSI：Assay",
+        "path": "/radar/assay-inference-rsi-independent-acceptance/"
+      },
+      {
+        "title": "Agent Program 路由与调度",
+        "path": "/radar/vllm-router-agent-program-scheduling/"
+      },
+      {
+        "title": "KV 身份与真正可用状态",
+        "path": "/labs/kv-identity/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开论文 arXiv:2611.07854v3（11月20日）、固定开源文档和12月24日Max v2.5 API公告，12月30日直接查阅；只讨论开放模型机制与托管接口可见事实。原文数据为作者或第三方测量；本站仅执行纯CPU教学计数、可见域与概率分母断言，不运行模型、引擎、设备或付费API。公开权重版本/许可变更单独核验。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：不要把没有 Decode 循环的模型拿 tok/s 做唯一验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "决策模型不生成开放文本，而对调用者提供的有限选项打分。在路由、工具选择、文档判定等任务中，它可能把“生成答案再解析”换成一组概率。推理服务要从输出 tok/s 转向决策成功率、概率校准、每请求/每问题时延、输入与共享状态成本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "12月24日 Nace 发布托管 Drex Max v2.5：Gemma 4 31B 底座、文本和图像输入；公开目录记录 API 版本和整请求输入上限。与论文里的开源 Drex v2.0 和 Max v1 并非同一模型，不能借旧实现推断托管新版本的 attention、KV 或引擎。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "最值得推理 SRE 借鉴的是论文明确拒绝“只看时延”的优化方法：同一批问题比概率与正确选项、独立区分 exact、bounded-error、rejected。旧模型的一个打包错误仍返回合法响应，却改变答案；合成微基准上的注意力方案在真实请求反而变慢。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：同一个 API 背后，三个不能混淆的模型身份",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "模型/产品身份与可核实范围",
+              "columns": [
+                "身份",
+                "架构或接口",
+                "下载与许可证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "开源 Drex v2.0（不是 Max v2）",
+                    "Qwen3.6-35B-A3B + pointer，文本路径；固定 Kapitsa 可共享 state",
+                    "HF 非 gated；16个模型分片+head.pt 共70.22GB，见固定许可 v1.1"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    6,
+                    7,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "开源 Drex Max v1",
+                    "Qwen3.8-27B dense，64层中16层全注意力双向；255维 readout，图像可入序列",
+                    "HF 非 gated；11个模型分片+readout 共52.17GB，见固定许可 v1.1"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    8,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "托管 Drex Max v2.5",
+                    "厂商公布 Gemma4 31B，POST /v1/systemone，整请求262144 tokens；API计价0.035美元/百万输入token",
+                    "官方HF目录未见同名权重；内部注意力/具体引擎未披露或未核实"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                8,
+                11,
+                12
+              ],
+              "text": "HF 匿名 blobs 元数据核对的是真实文件条目与大小，没有下载模型；两套已公开权重的固定 LICENSE 是 2026 年 12 月 modified Open RAIL-M v1.1。较大商业使用与付费托管受单独授权限制，不是 MIT/Apache。企业部署应独立审查用途与许可，不从“能下载”推出能商用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                5,
+                6
+              ],
+              "text": "当前托管 API 的总输入预算含一次 state、所有图片、所有问题、格式和决策标记；公开额度是接口逻辑计数，不证明底层各层只计算一次。固定自托管 runner 文档反而有“每问题 state+question”以及不同 slot 上限的口径。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：共享状态不是同一种注意力就能做",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "两种公开架构：共享 state 与逐题全量编码",
+              "caption": "原创拓扑教学图，只表示开放 v2.0 pointer 和开放 Max v1 readout。不是 v2.5 内部实现或实测时序。",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "state",
+                  "label": "State S",
+                  "detail": "文档或文本状态的已编码数据，可保留版本与token身份。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "prefill",
+                  "label": "State pass 一次",
+                  "detail": "指针模型把共同状态计算一次，得到位置相关 cache / recurrent checkpoint。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "q-branch-a",
+                  "label": "Question A",
+                  "detail": "只能使用 S 与自己的 token；复位 checkpoint 后预填本题。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "q-branch-b",
+                  "label": "Question B",
+                  "detail": "不能读另一题的 token 或 recurrent 尾状态。",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "pointer",
+                  "label": "Pointer head",
+                  "detail": "decision marker 作为 query，option 尾 marker 作为 key，对实际选项 softmax。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "max-a",
+                  "label": "S + A",
+                  "detail": "开放 Max v1 需完整题序列，16/64层中的全注意力可读后文。",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "max-b",
+                  "label": "S + B",
+                  "detail": "相同S在题B的全注意力状态中可能不同，独立计算。",
+                  "column": 0,
+                  "row": 3,
+                  "tone": "communication"
+                },
+                {
+                  "id": "max-encode-a",
+                  "label": "独立编码 A",
+                  "detail": "图像/文本/题目/选项均进入本题上下文。",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "max-encode-b",
+                  "label": "独立编码 B",
+                  "detail": "不要把A后的state直接当B可复用。",
+                  "column": 1,
+                  "row": 3,
+                  "tone": "compute"
+                },
+                {
+                  "id": "readout",
+                  "label": "Readout",
+                  "detail": "取本题答案marker最终hidden，裁剪至本题K个选项，再归一化。",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "state",
+                  "to": "prefill",
+                  "label": "一次编码"
+                },
+                {
+                  "from": "prefill",
+                  "to": "q-branch-a",
+                  "label": "恢复共同状态"
+                },
+                {
+                  "from": "prefill",
+                  "to": "q-branch-b",
+                  "label": "独立问题"
+                },
+                {
+                  "from": "q-branch-a",
+                  "to": "pointer",
+                  "label": "每题分布"
+                },
+                {
+                  "from": "q-branch-b",
+                  "to": "pointer",
+                  "label": "每题分布"
+                },
+                {
+                  "from": "max-a",
+                  "to": "max-encode-a",
+                  "label": "全序列"
+                },
+                {
+                  "from": "max-b",
+                  "to": "max-encode-b",
+                  "label": "全序列"
+                },
+                {
+                  "from": "max-encode-a",
+                  "to": "readout",
+                  "label": "独立读出A"
+                },
+                {
+                  "from": "max-encode-b",
+                  "to": "readout",
+                  "label": "独立读出B"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                6
+              ],
+              "text": "开放 pointer 的注意力域阻断不同问题相互读取；Kapitsa 文档说明从 S 的 GDN checkpoint 恢复后只预填当前分支，读取 decision 与 option 尾部的 hidden 行，经投影、点积和 softmax 得到选项概率。这里的 checkpoint 不是模型权重。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4
+              ],
+              "text": "论文的开放 Max v1 使用 48 层因果 GDN 加16层非因果全注意力：早期 state 特征能依赖后面的问题和选项，因此不能简单复用 pointer 的完整 state 特征。它的线性 readout 用255个位置中的前K项输出概率；强制以传统 causal mask 跑普通 Chat 不能保证复现结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                6
+              ],
+              "text": "论文“共享 prefill”段是 pointer 路径，不是所有 Drex 的共同默认；同一接口、同一个文档、两题相同的前缀字符串，都不足以证明所有层缓存可跨题复用。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "证据：三组分母不能相加或互换",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "论文作者固定条件（非本站测得）",
+              "columns": [
+                "对照",
+                "记录值",
+                "适用边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "pointer 16题共享 vs 按题重复编码，8k / 32k context",
+                    "作者约6–8× / 11–12×加速",
+                    "仅 pointer；≥1024 tokens 才启用其共享优化，短上下文有负收益及小概率误差"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "pointer 已缓存>100k state 后续题 vs 新2k state 编码",
+                    "21.6 ms vs 35.6 ms",
+                    "不是同一长度的端到端；新131072 context 在双H100约2.7s，超过作者2s目标"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "Drex v1.5 变更 Graph padding + small-batch FP8",
+                    "H100 11932 questions, 准确率−0.34百分点，配对95%区间−0.55至−0.13",
+                    "基线已用了FP8；不能隔离padding和小batch FP8贡献"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者旧 Drex Max / GPT-6 Sol / Opus 5.5 API 横向",
+                    "183 ms / 约2s / 约3.5s（中位请求）",
+                    "2026年10月，来自 Oregon，含70–215ms网络；决策任务，非等卡/通用生成对比"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "第三方12月30日复核 Max v2.5",
+                    "人工分析 Decision Index 81、134ms/task、119美元/百万tasks",
+                    "索引加权各评估任务中位数，与论文旧版本请求中位数不同；不是GPU吞吐"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    10
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                0,
+                10
+              ],
+              "text": "厂商12月24日发布称基准小数80.7与 Koa Decisions (Preview)并列第一，第三方当前页面展示四舍五入81（排名#1/38）；这只是指定决策评分口径。未知/拒答时低概率与一致性是业务约束，不是通用写作、代码或推理能力排名。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：同一输出协议不意味着相同工作量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同样16道题的教学逻辑 token 访问计数；不是 GPU 实测或 FLOPS",
+              "columns": [
+                "输入",
+                "逐题重复访问 S",
+                "能共享 S 的逻辑访问"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "S=8192，16题各64 token",
+                    "132096",
+                    "9216"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "S=32768，16题各64 token",
+                    "525312",
+                    "33792"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "S=512，1题64 token",
+                    "576",
+                    "576（不节省）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "S=512，4题各64 token",
+                    "2304",
+                    "768（仅算逻辑量，不能得出实际更快）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "逻辑 token 访问只数输入状态和题目位置；真实注意力复杂度、视觉编码、批次、graph padding、缓存命中、I/O 和同步开销都不等于这个计数。短上下文可能受 launch 支配，作者也因此按输入长度选择优化。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                6
+              ],
+              "text": "本地 Kapitsa 的 output_tokens 是返回 JSON 的 token 计数，并非 autoregressive Decode 产出。把它与普通 Chat 的 output tok/s 混为一谈会造成错误容量规划；同样不应该把生成任务强制改成决策问题，有限选项之外无答案。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "落地：为决策服务新增哪些指标和故障判定",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "服务成功与概率质量分开验收",
+              "caption": "原创发布流程教学图，尚未接入真实 Drex API 或生产部署。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                6,
+                10
+              ],
+              "nodes": [
+                {
+                  "id": "in",
+                  "label": "输入与身份",
+                  "detail": "版本、state 内容与所有问题/选项ID、长度及图像。",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "state-queue",
+                  "label": "容量与等待",
+                  "detail": "state hit/cold、输入 token、题目数量、batch形状。",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "score",
+                  "label": "非自回归评分",
+                  "detail": "每题独立、输出只覆盖给定选项；请求总时延。",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "response",
+                  "label": "业务结果",
+                  "detail": "核对概率映射、完整问题及错误状态，不看生成tok/s。",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "compare",
+                  "label": "固定配对样本",
+                  "detail": "同输入同版本前后对照，按文档/问题聚合。",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "distribution",
+                  "label": "概率差异",
+                  "detail": "对齐选项ID并核对归一、Top1、Brier/ECE及拒答率。",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "slo",
+                  "label": "合格决策吞吐",
+                  "detail": "按决策/完整请求分别计数，延迟尾部及成本。",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "admit",
+                  "label": "放行或拒绝",
+                  "detail": "质量、性能、版本与回滚全部满足才晋级。",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "in",
+                  "to": "state-queue",
+                  "label": "准入"
+                },
+                {
+                  "from": "state-queue",
+                  "to": "score",
+                  "label": "评分"
+                },
+                {
+                  "from": "score",
+                  "to": "response",
+                  "label": "完整结果"
+                },
+                {
+                  "from": "compare",
+                  "to": "distribution",
+                  "label": "匹配对照"
+                },
+                {
+                  "from": "distribution",
+                  "to": "slo",
+                  "label": "固定质量"
+                },
+                {
+                  "from": "slo",
+                  "to": "admit",
+                  "label": "独立门禁"
+                },
+                {
+                  "from": "response",
+                  "to": "admit",
+                  "label": "交付证据"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                6,
+                10
+              ],
+              "text": "请求级：从客户端发送到完整有效概率结果的 p50/p95/p99、请求完整率、拒绝/异常/部分失败、相同请求 ID 的实际版本。决策级：有效题目完成量/s 与 SLO 合格量/s、输入 state/branch 分布、每千合格题成本。资源侧：队列、state hit/cold 的读回与编码、模型前向和序列化、每rank显存与实际 batch。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "概率质量：对选项稳定ID比较分布，而非只比较赢家；观察真正的拒答覆盖率、Brier、校准曲线、选项重排与问题共批不变性。固定输入/输出协议后把候选与未优化 baseline 匹配，另测真实流量分布。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "独立教学试算与计划矩阵",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                6
+              ],
+              "text": "本站 fixture.py（无模型、GPU、真实网络或付费 API）执行四个逻辑工作量对照、三个可见域检查、一个非因果 state 反例和四个概率/ID、两个完成分母断言。相同 state=[1]、分别附加A=[3]与B=[7]，简单等权全注意力教学特征分别为2和4；证明允许向后看时可以依赖不同题，不是模型内部数值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "教学输入三请求各有2/2/1道题，结果依次为全部有效、一个有效一个非法、超时。完整请求率1/3，而可用题3/5。另固定二选项概率 .90/.10 与 .51/.49，两者赢家一致，却会改变信心阈值路由；仅Top1相同不能宣布优化数学等价。"
+            },
+            {
+              "type": "table",
+              "caption": "隔离环境的真实验收计划（尚未执行）",
+              "columns": [
+                "候选对照",
+                "指标",
+                "反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1/16题、冷/热 state、512/8k/32k输入",
+                    "输入量、队列、完整决策延迟、可用题/s、显存",
+                    "短上下文共享不一定有益；Max不能默认享有指针共享"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "原题单独／不同题共批／选项重排",
+                    "按真实选项ID回读全分布，前后 argmax、校准变化",
+                    "合法JSON但错选；题B不应读题A；重复状态必须同版本"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "原生精度／FP8／图捕获／padding",
+                    "同文档对照准确率区间、分层延迟和失败分母",
+                    "短末题padding、长上下文、异常图片、取消或尾部请求"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "旧API版本／明确pin的新版本",
+                    "实际模型返回ID、同模板输入和费用，完整状态",
+                    "latest默认变化不能混入内核优化对照"
+                  ],
+                  "basis": "pending",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "放行：把精度门禁设置在服务栈之内",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "author",
+              "sourceIndices": [
+                2
+              ],
+              "text": "论文 §9 将优化分为输出完全相同、小误差但需权衡、或拒绝；以同问题前后配对，并按文档重采样估计准确率差的95%区间。作者还记录过合成注意力方案在真实请求明显变慢，及 packed prefill 返回结构合法却给出错答。这个过程比追逐平均 tok/s 更接近服务质量工程。"
+            },
+            {
+              "type": "table",
+              "caption": "建议的验收定义（非已达标）",
+              "columns": [
+                "门槛",
+                "证据",
+                "停止条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "协议/完整性",
+                    "每个输入问题具备类型匹配的结果、合法概率范围与总和；精度/舍入按具体API定义",
+                    "字段丢失、错题顺序、错option ID、截断、正常状态下缺结果"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "正确性与置信度",
+                    "独立代表性样本、固定允许误差/非劣界；错误分布、校准、拒答率一起报告",
+                    "强制选择提升表面覆盖率，或Top1不变但阈值决策显著退化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "性能与资源",
+                    "固定版本、负载组成、state热度、输入长度；完整请求与决策分别纳入分母",
+                    "只报高命中或成功样本，或将JSON output_tokens视作Decode速率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                },
+                {
+                  "cells": [
+                    "回滚与授权",
+                    "确认目标 runner、模型许可和版本；先验证真实通路并可撤回",
+                    "未明确企业商用许可、候选未验证真实目标设备或无法回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界：开放不代表托管新模型可自部署",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "pending",
+              "sourceIndices": [
+                0,
+                1,
+                9
+              ],
+              "text": "Max v2.5 是12月24日API发布，不是本站核实的新开放权重；已核对厂家公开HF目录未见同名模型，并不排除以后发布或其他授权方式。没有付费API请求、模型下载、权重执行、H20/昇腾910或SGLang/vLLM适配实测。厂商当前模型目录不等于每个key和region均可用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [],
+              "text": "论文 v3 的公开指标与托管最新接口使用不同模型、不同数据、不同日期。还需要精确验证真实后端注意力模式、物理cache身份与合法reuse、每卡容量、视觉处理和用户真实业务质量；本页不是通用LLM SOTA排行。"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "schemaVersion": 1,
     "id": "sglang-hicache-checkpoint-restart-identity",
     "kind": "reading",
     "title": "HiCache 重启后命中99.64%，为何全答错？Checkpoint 版本与 direct linker 的 KV 身份隔离",

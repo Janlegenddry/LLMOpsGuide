@@ -12,23 +12,26 @@ const lastReviewed = radar.map(record => record.reviewedAt).sort().at(-1);
     <div><Heading id="radar-heading">动态与解读</Heading><p class="reader-deck">把值得读的进展，接到可验证的知识。</p></div>
     <a class="radar-utility" href={withBase('/radar/feed.xml')}>订阅 RSS ↗</a>
   </header>
-  <form class="radar-controls" role="search" onsubmit="return false">
-    <div class="radar-search"><label for="radar-query">搜索标题与摘要</label><input type="search" id="radar-query" placeholder="SGLang、通信、投机…" autocomplete="off" /></div>
+  <form class="radar-controls" role="search" onsubmit="return false" data-radar-index-url={withBase('/api/radar-source-index.json')}>
+    <div class="radar-search"><label for="radar-query">搜索标题、摘要与公开来源</label><input type="search" id="radar-query" placeholder="标题、#62612、仓库 + PR、commit SHA…" aria-describedby="radar-search-help" autocomplete="off" /></div>
     <div><label for="radar-kind">内容类型</label><select id="radar-kind"><option value="all">全部类型</option>{Object.entries(kindNames).map(([value, label]) => <option value={value}>{label}</option>)}</select></div>
     <div><label for="radar-month">原文月份</label><select id="radar-month"><option value="all">全部月份</option>{[...new Set(radar.map(r => r.publishedAt.slice(0,7)))].map(month => <option value={month}>{month}</option>)}</select></div>
   </form>
+  <p id="radar-search-help" class="radar-search-help">可查来源标题、完整链接、#PR/issue编号、仓库 + 编号或固定 SHA（至少7位）。短纯数字请使用 #编号。</p>
+  <p class="radar-source-status" id="radar-source-status" hidden></p>
+  <button type="button" id="radar-source-retry" class="radar-reset" hidden>重试来源检索</button>
   <div class="radar-topics" aria-label="筛选主题">
     <button type="button" data-topic="all" aria-pressed="true">全部</button>
     {topics.map(topic => <button type="button" data-topic={topic} aria-pressed="false">{topic}</button>)}
   </div>
   <aside class="reader-focus" data-radar-focus aria-labelledby="focus-heading">
-    <header><h2 id="focus-heading"><span aria-hidden="true"></span>重点跟进</h2><span>核对至 {lastReviewed}</span></header>
+    <header><h2 id="focus-heading"><span aria-hidden="true"></span>重点跟进 <small>· 原文最新</small></h2><span>核对至 {lastReviewed}</span></header>
     <ol>{radar.slice(0, 5).map(record => <li><a href={withBase(radarHref(record.id))}>{record.title}</a><span>{kindNames[record.kind]}</span></li>)}</ol>
   </aside>
-  <div class="radar-results-meta"><p id="radar-count" role="status">{radar.length} 条公开记录</p><p>按原文日期排序 · 完整报告与尚未解读分开标注</p></div>
+  <div class="radar-results-meta"><p id="radar-count" role="status">{radar.length} 条公开记录</p><div class="radar-sort-controls" id="radar-sort-controls" hidden><label for="radar-sort">排序</label><select id="radar-sort"><option value="published">原文日期 · 最新</option><option value="reviewed">最近核对 · 最新</option></select></div><p id="radar-sort-note">按原文日期排序 · 完整报告与尚未解读分开标注</p></div>
   <div class="radar-records">
-    {radar.map(record => <article class="radar-record" data-radar-record data-kind={record.kind} data-month={record.publishedAt.slice(0,7)} data-topics={record.topics.join('|')} data-search={`${record.title} ${record.summary} ${record.topics.join(' ')} ${kindNames[record.kind]}`}>
-      <div class="reader-date"><time datetime={record.publishedAt}>{record.publishedAt.slice(5).replace('-', '.')}<span>{record.publishedAt.slice(0,4)}</span></time></div>
+    {radar.map(record => <article class="radar-record" data-radar-record data-id={record.id} data-reviewed={record.reviewedAt} data-kind={record.kind} data-month={record.publishedAt.slice(0,7)} data-topics={record.topics.join('|')} data-search={`${record.title} ${record.summary} ${record.topics.join(' ')} ${kindNames[record.kind]}`}>
+      <div class="reader-date"><span>原文</span><time datetime={record.publishedAt}>{record.publishedAt.slice(5).replace('-', '.')}<span>{record.publishedAt.slice(0,4)}</span></time></div>
       <div class="reader-card">
       <div class="radar-record__meta"><span class="radar-source">{sourceName(record.sources[0])}</span><span class:list={['radar-kind', `radar-kind--${record.kind}`]}>{kindNames[record.kind]}</span></div>
       <h3><a href={withBase(radarHref(record.id))}>{record.title}<span aria-hidden="true"> ↗</span></a></h3>
@@ -40,47 +43,105 @@ const lastReviewed = radar.map(record => record.reviewedAt).sort().at(-1);
   </div>
   <p class="radar-empty" id="radar-empty" hidden>没有匹配的记录。换个关键词或重置筛选。</p>
   <button class="radar-reset" id="radar-reset" type="button" hidden>重置筛选</button>
-  <noscript><p>未启用 JavaScript：全部记录仍可阅读，筛选需要 JavaScript。</p></noscript>
+  <noscript><p>未启用 JavaScript：全部记录仍可阅读，筛选、来源检索与复核日期排序需要 JavaScript。默认仍按原文日期。</p></noscript>
 </section>
 <script>
-  import { matchesRadar } from '../lib/radar-filter';
-  const query = document.querySelector<HTMLInputElement>('#radar-query');
-  const kind = document.querySelector<HTMLSelectElement>('#radar-kind');
-  const month = document.querySelector<HTMLSelectElement>('#radar-month');
-  const topicButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-topic]')];
-  const records = [...document.querySelectorAll<HTMLElement>('[data-radar-record]')];
-  const count = document.querySelector<HTMLElement>('#radar-count');
-  const empty = document.querySelector<HTMLElement>('#radar-empty');
-  const focus = document.querySelector<HTMLElement>('[data-radar-focus]');
-  const reset = document.querySelector<HTMLButtonElement>('#radar-reset');
-  let topic = 'all';
-  function render() {
-    const filter = { query: query?.value || '', kind: kind?.value || 'all', month: month?.value || 'all', topic };
-    let visible = 0;
-    for (const record of records) {
-      record.hidden = !matchesRadar({ search: record.dataset.search || '', kind: record.dataset.kind || '', month: record.dataset.month || '', topics: (record.dataset.topics || '').split('|') }, filter);
-      if (!record.hidden) visible++;
+  import { matchesRadar, parseRadarQuery, radarSourceMatches, sortRadar, type SearchSource, type SourceIndex, type RadarSort } from '../lib/radar-filter';
+  const root=document.querySelector<HTMLElement>('.radar-index')!;
+  const form=root.querySelector<HTMLFormElement>('[data-radar-index-url]')!;
+  const query=root.querySelector<HTMLInputElement>('#radar-query')!;
+  const kind=root.querySelector<HTMLSelectElement>('#radar-kind')!;
+  const month=root.querySelector<HTMLSelectElement>('#radar-month')!;
+  const sort=root.querySelector<HTMLSelectElement>('#radar-sort')!;
+  const topicButtons=[...root.querySelectorAll<HTMLButtonElement>('[data-topic]')];
+  const list=root.querySelector<HTMLElement>('.radar-records')!;
+  const records=[...root.querySelectorAll<HTMLElement>('[data-radar-record]')].map((element,original)=>({element,original,reviewed:element.dataset.reviewed||''}));
+  const count=root.querySelector<HTMLElement>('#radar-count')!;
+  const empty=root.querySelector<HTMLElement>('#radar-empty')!;
+  const focus=root.querySelector<HTMLElement>('[data-radar-focus]')!;
+  const reset=root.querySelector<HTMLButtonElement>('#radar-reset')!;
+  const status=root.querySelector<HTMLElement>('#radar-source-status')!;
+  const retry=root.querySelector<HTMLButtonElement>('#radar-source-retry')!;
+  const note=root.querySelector<HTMLElement>('#radar-sort-note')!;
+  root.querySelector<HTMLElement>('#radar-sort-controls')!.hidden=false;
+  let topic='all',currentSort:RadarSort='published',sources:Map<string,SearchSource[]>|undefined;
+  let pending=false,failed=false;
+  const matchRows=new Map<HTMLElement,{row:HTMLParagraphElement;link:HTMLAnchorElement;more:HTMLElement}>();
+  function showSourceMatch(element:HTMLElement,matches:SearchSource[]){
+    let item=matchRows.get(element);
+    if(!matches.length){if(item){item.row.remove();matchRows.delete(element);}return;}
+    if(!item){
+      const row=document.createElement('p');row.className='radar-source-match';row.setAttribute('data-source-match','');
+      const label=document.createElement('small');label.textContent='匹配来源：';
+      const link=document.createElement('a');link.setAttribute('data-source-link','');link.target='_blank';link.rel='noopener noreferrer';
+      const more=document.createElement('small');more.setAttribute('data-source-more','');
+      row.append(label,link,more);element.querySelector('.reader-card > p')!.after(row);
+      item={row,link,more};matchRows.set(element,item);
     }
-    if (count) count.textContent = `${visible} 条公开记录`;
-    if (empty) empty.hidden = visible > 0;
-    const filtered=Boolean(filter.query.trim() || filter.kind !== 'all' || filter.month !== 'all' || topic !== 'all');
-    if (reset) reset.hidden = !filtered;
-    // Global latest picks must not be mistaken for matches of a selected topic.
-    if (focus) focus.hidden = filtered;
-    topicButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.topic === topic)));
-    const url = new URL(window.location.href);
-    for (const [key, value] of Object.entries(filter)) value && value !== 'all' ? url.searchParams.set(key, value) : url.searchParams.delete(key);
-    history.replaceState(history.state, '', url);
+    item.link.href=matches[0].url;item.link.textContent=matches[0].title;
+    item.more.textContent=matches.length>1?` · 另 ${matches.length-1} 条匹配来源`:'';
   }
-  const params = new URLSearchParams(location.search);
-  if (query) query.value = params.get('query') || '';
-  if (kind && [...kind.options].some(o => o.value === params.get('kind'))) kind.value = params.get('kind')!;
-  if (month && [...month.options].some(o => o.value === params.get('month'))) month.value = params.get('month')!;
-  if (topicButtons.some(b => b.dataset.topic === params.get('topic'))) topic = params.get('topic')!;
-  query?.addEventListener('input', render);
-  kind?.addEventListener('change', render);
-  month?.addEventListener('change', render);
-  topicButtons.forEach(button => button.addEventListener('click', () => { topic = button.dataset.topic || 'all'; render(); }));
-  reset?.addEventListener('click', () => { if (query) query.value = ''; if (kind) kind.value = 'all'; if (month) month.value = 'all'; topic = 'all'; render(); });
-  render();
+  const view=()=>({query:query.value,kind:kind.value,month:month.value,topic});
+  function requestSources(){
+    if(sources||pending)return;
+    pending=true;failed=false;
+    fetch(form.dataset.radarIndexUrl!).then(async response=>{
+      if(!response.ok)throw new Error('source index unavailable');
+      const index=await response.json() as SourceIndex;
+      if(index.version!==1||!Array.isArray(index.records)||index.records.length!==records.length)throw new Error('invalid source index');
+      const map=new Map(index.records.map(x=>[x.id,x.sources]));
+      if(map.size!==records.length||records.some(r=>!Array.isArray(map.get(r.element.dataset.id||''))))throw new Error('source index incomplete');
+      sources=map;
+    }).catch(()=>{failed=true;}).finally(()=>{pending=false;render(false);});
+  }
+  function render(load=true){
+    const filter=view(),parsed=parseRadarQuery(filter.query),hasQuery=!!filter.query.trim(),wantsSources=hasQuery&&parsed.type!=='short-number';
+    if(load&&wantsSources&&!sources&&!pending&&!failed)requestSources();
+    const mode:RadarSort=sort.value==='reviewed'?'reviewed':'published';
+    if(mode!==currentSort){for(const item of sortRadar(records,mode))list.append(item.element);currentSort=mode;}
+    let visible=0;
+    for(const {element} of records){
+      const source=sources?.get(element.dataset.id||'')||[];
+      element.hidden=!matchesRadar({search:element.dataset.search||'',kind:element.dataset.kind||'',month:element.dataset.month||'',topics:(element.dataset.topics||'').split('|')},filter,source,parsed);
+      if(!element.hidden)visible++;
+      const matches=!element.hidden&&hasQuery?radarSourceMatches(source,parsed):[];
+      showSourceMatch(element,matches);
+    }
+    const waiting=wantsSources&&pending,unavailable=wantsSources&&!sources&&failed;
+    count.textContent=`${visible} 条公开记录${waiting?' · 来源检索中':unavailable?' · 仅本地文字检索':''}`;
+    status.hidden=!(unavailable||parsed.type==='short-number');
+    status.textContent=unavailable?'公开来源索引暂不可用，编号/SHA/来源标题的完整匹配无法判断。可重试。':parsed.type==='short-number'?'短纯数字不进行模糊匹配；查PR/issue请使用 #编号。':'';
+    retry.hidden=!unavailable;
+    empty.hidden=visible>0||waiting||unavailable||parsed.type==='short-number';
+    const filtered=hasQuery||filter.kind!=='all'||filter.month!=='all'||topic!=='all';
+    reset.hidden=!filtered&&mode==='published';
+    focus.hidden=filtered;
+    note.textContent=mode==='reviewed'?'按最近核对日期排序（同日仍按原文日期）；左侧仍是原文日期，核对日期见卡片底部。':'按原文日期排序 · 完整报告与尚未解读分开标注';
+    topicButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.topic===topic)));
+  }
+  function write(){
+    const filter=view(),url=new URL(location.href);
+    for(const [key,value] of Object.entries(filter)){
+      if(key==='query'?value.trim()!=='':value!=='all')url.searchParams.set(key,value);else url.searchParams.delete(key);
+    }
+    if(sort.value==='reviewed')url.searchParams.set('sort','reviewed');else url.searchParams.delete('sort');
+    try{history.replaceState(history.state,'',url);}catch{/* filtering still works if browser denies history */}
+    render();
+  }
+  function restore(){
+    const params=new URLSearchParams(location.search);
+    query.value=params.get('query')||'';
+    kind.value=[...kind.options].some(o=>o.value===params.get('kind'))?params.get('kind')!:'all';
+    month.value=[...month.options].some(o=>o.value===params.get('month'))?params.get('month')!:'all';
+    topic=topicButtons.some(b=>b.dataset.topic===params.get('topic'))?params.get('topic')!:'all';
+    sort.value=params.get('sort')==='reviewed'?'reviewed':'published';
+    render();
+  }
+  query.addEventListener('input',write);
+  kind.addEventListener('change',write);month.addEventListener('change',write);sort.addEventListener('change',write);
+  topicButtons.forEach(b=>b.addEventListener('click',()=>{topic=b.dataset.topic||'all';write();}));
+  reset.addEventListener('click',()=>{query.value='';kind.value='all';month.value='all';sort.value='published';topic='all';write();query.focus();});
+  retry.addEventListener('click',()=>{requestSources();render(false);});
+  window.addEventListener('popstate',restore);window.addEventListener('pageshow',restore);
+  restore();
 </script>
