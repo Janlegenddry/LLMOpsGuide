@@ -13,6 +13,8 @@ test('RSI direction and exact project are distinct; every tagged record has one 
  assert.ok(all.filter(e=>e.group==='related').length>=6);
  for(const entry of all){assert.ok(rsiGroups.some(g=>g.id===entry.group));if(entry.curated)assert.ok(rsiStages.some(s=>s.id===entry.stage));}
  assert.equal(classifyRsi({id:'inferrsi-unknown',topics:['推理 RSI']}).group,'related');
+ assert.equal(classifyRsi({id:'meta-asea-independent-production-validation-rsi',topics:['推理 RSI']}).group,'core');
+ assert.equal(classifyRsi({id:'meta-asea-independent-production-validation-rsi',topics:['推理 RSI']}).stage,'verify');
  assert.equal(classifyRsi({id:'fastrsi-generation-rebuild-fresh-certification',topics:['KV Cache']}),null);
 });
 test('Editorial priority rewards curated RSI method/project only, no automatic priority from broad tags',()=>{

@@ -20,6 +20,7 @@ const entries={
  'evoserve-h20-restart-slo-rsi':['core','promote','同负载 SLO、完整输出与重启后的证据'],
  'aiperf-adaptive-search-rsi-evidence-boundary':['core','experiment','搜索结果是候选，不等于上线许可'],
  'armil-independent-verification-serving-rsi':['core','verify','把提案方与判卷方分离'],
+ 'meta-asea-independent-production-validation-rsi':['core','verify','独立生产判卷、曝光互斥与回退（广告推理证据，LLM迁移待验）'],
  'rsinfer-cold-rebuild-release-gate':['core','verify','热态通过仍需独立冷态重建'],
  'adaption-autoscientist-inference-rsi-gates':['core','retain','跨任务历史价值与盲测预算'],
  'herschel-production-inference-rsi-evidence-loop':['core','diagnose','真实瓶颈、有限采集、受控实验与专家灰度'],

@@ -190503,5 +190503,711 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "meta-asea-independent-production-validation-rsi",
+    "kind": "analysis",
+    "title": "Meta ASEA 推理优化 Agent｜为什么方案发现已经不是瓶颈，独立生产验证才是",
+    "summary": "12月7日Meta公开广告推理舰队ASEA：4个月贡献约2/3效率目标并非成本降低2/3；建议人审、独立staged validation仍在建设。迁移推理SRE的稳定性门、互斥曝光、异常回退与8场景教学。",
+    "publishedAt": "2026-12-07",
+    "reviewedAt": "2026-12-30",
+    "topics": [
+      "推理 RSI",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Meta Engineering：ASEA 推理资源优化 Agent（2026-12-07）",
+        "url": "https://engineering.fb.com/2026/12/07/ml-applications/from-domain-expertise-to-ai-agents-scaling-ads-inference-fleet-optimization-at-meta",
+        "review": {
+          "category": "community",
+          "publisher": "Meta Engineering",
+          "status": "attributed",
+          "note": "公开作者工程实践或学术论文；均非本站测量"
+        },
+        "publishedAt": "2026-12-07",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "Meta Engineering：Ads inference tail utilization（2024-07-10）",
+        "url": "https://engineering.fb.com/2024/07/10/production-engineering/tail-utilization-ads-inference-meta",
+        "review": {
+          "category": "community",
+          "publisher": "Meta Engineering",
+          "status": "attributed",
+          "note": "公开作者工程实践或学术论文；均非本站测量"
+        },
+        "publishedAt": "2024-07-10",
+        "accessedAt": "2026-12-30"
+      },
+      {
+        "title": "USENIX OSDI 2016：Kraken live-traffic tests",
+        "url": "https://www.usenix.org/conference/osdi16/technical-sessions/presentation/veeraraghavan",
+        "review": {
+          "category": "community",
+          "publisher": "USENIX / Facebook",
+          "status": "attributed",
+          "note": "公开作者工程实践或学术论文；均非本站测量"
+        },
+        "publishedAt": "2016-11-01",
+        "accessedAt": "2026-12-30"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "广告推理优化Agent的主要下一阶段瓶颈是独立受控生产验证，非无人上线。",
+        "sourceIndices": [
+          0
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "可迁移至LLM SRE的重点是独立证据、冲突与曝光控制、健康及回退，而不是直接照搬广告推理指标。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "独立staged validation仍建设中，未公开LLM或目标加速卡实测。",
+        "sourceIndices": [
+          0
+        ]
+      }
+    ],
+    "questions": [
+      "为什么低平均利用率不足以支持安全缩容？",
+      "为什么独立裁判必须掌握曝光和回退？",
+      "如何把缺证、冲突、错误和真实恢复纳入上线验收？"
+    ],
+    "related": [
+      {
+        "title": "推理 RSI 专题地图",
+        "path": "/rsi/"
+      },
+      {
+        "title": "Armil独立验收",
+        "path": "/radar/armil-independent-verification-serving-rsi/"
+      },
+      {
+        "title": "EvoServe 重启与SLO验收",
+        "path": "/radar/evoserve-h20-restart-slo-rsi/"
+      },
+      {
+        "title": "Goodput完整请求账",
+        "path": "/labs/goodput/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "Meta 2026 Ads inference公开案例、2024 tail utilization历史实践、OSDI 2016 Kraken历史研究分别归因；交互为本站独立教学控制流，非Meta代码、GPU/实际生产或已建成验证系统。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "结论：当 Agent 提案比人工验收快，推理 SRE 的独立验证能力成为瓶颈",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "Meta 12月7日公开 Ads Serving Efficiency Agent（ASEA）。它不是LLM推理引擎或全自主上线系统，而是广告排序推理舰队的优化编排：汇总遥测、负载测试与配置，再按工程规则生成建议，工程师批准并监控每次灰度。文章明确提出下一阶段要建设独立、确定性的分阶段生产验证系统。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "对于大模型服务/SRE，值得借鉴的是生产变更证据和独立裁判，而不是把成本调优、故障自愈或Agent功能照搬。特别是有很多人或Agent提出优化时，必须解决同一部署冲突、全局曝光上限、错误/完整输出与用户时延的独立门槛、停止与回退。没有证据允许拒绝建议。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "背景：为什么平均利用率低，不代表能安全缩容",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "真实系统的瓶颈会持续变化，可能从加速器算力变成CPU、内存带宽、网络或尾延迟；平均值无法描述最热副本。Meta此前2024年广告推理实践指出，最忙的服务器决定需要预留多少安全空间，路由与placement的统计口径不一致也可能加剧尾部。优化全舰队不等于盲目提高利用率。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1
+              ],
+              "text": "场景迁移：LLM的长prompt、KV不命中/回读、P/D两边资源、排队、投机验证、工具调用与流式终态会改变真实限制。应先建立请求级负载和完整性证据，确认实际瓶颈；广告排序请求的指标绝非LLM的TTFT/TPOT/完整输出指标。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "机制：统一证据、领域规则、受限编排，再通过独立生产门",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "将优化建议与生产验证权限分开：三层 Harness + 独立验收控制面",
+              "caption": "原创抽象图。上方是文章已使用的Agent流程；下方是Meta公开下一阶段计划中的deterministic staged validation，不是已经交付的生产能力。",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "nodes": [
+                {
+                  "id": "input",
+                  "label": "统一证据层",
+                  "detail": "容量、时延、路由、负载、配置",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "skills",
+                  "label": "领域技能",
+                  "detail": "信号、排除条件、推导规则",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "agent",
+                  "label": "编排 Agent",
+                  "detail": "排序部署与调用专门Agent",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "proposal",
+                  "label": "变更建议",
+                  "detail": "差异、假设、人工复核",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "permit",
+                  "label": "独立准入",
+                  "detail": "核对范围、批准与风险",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "reserve",
+                  "label": "曝光调度",
+                  "detail": "部署互斥、全局预算",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "canary",
+                  "label": "分阶段验证",
+                  "detail": "独立固定健康/性能检查",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fail",
+                  "label": "停止 / 回退",
+                  "detail": "任一失败阻断扩大；全局停止",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "input",
+                  "to": "skills",
+                  "label": "读证据"
+                },
+                {
+                  "from": "skills",
+                  "to": "agent",
+                  "label": "领域约束"
+                },
+                {
+                  "from": "agent",
+                  "to": "proposal",
+                  "label": "提出"
+                },
+                {
+                  "from": "permit",
+                  "to": "reserve",
+                  "label": "授权"
+                },
+                {
+                  "from": "reserve",
+                  "to": "canary",
+                  "label": "限量"
+                },
+                {
+                  "from": "canary",
+                  "to": "fail",
+                  "label": "失败时"
+                }
+              ],
+              "presentation": {
+                "kind": "lifecycle",
+                "panels": [
+                  {
+                    "title": "已实践：建议与人工复核",
+                    "tone": "neutral",
+                    "nodeIds": [
+                      "input",
+                      "skills",
+                      "agent",
+                      "proposal"
+                    ]
+                  },
+                  {
+                    "title": "建设中：独立分阶段验证",
+                    "tone": "control",
+                    "nodeIds": [
+                      "permit",
+                      "reserve",
+                      "canary",
+                      "fail"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "type": "table",
+              "caption": "文章中的四种ASEA调查模式。",
+              "columns": [
+                "模式",
+                "建议需要的证据",
+                "拒绝条件示例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "伸缩策略",
+                    "对应真实限制资源的信号、饱和负载测试与历史峰谷",
+                    "旧指标未覆盖实际瓶颈或可靠裕量不明"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "负载均衡",
+                    "比较副本的负载与健康，关注热尾部和归一化在途工作",
+                    "均值低但热副本仍可能饱和"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "闲置部署退役",
+                    "数周近零util、两个独立流量来源均无流量、仍持有副本",
+                    "单一零traffic/近期新建/缺证，不能释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "回归检测",
+                    "找出配置变更影响部署，考虑实际负载波动",
+                    "仅前后平均值不同、无匹配负载证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "当前每项建议经人复核，灰度由人监控。公开下一阶段设计将校验配置差异、估计曝光、调度分阶段实验、独立检查健康与性能、失败停止回退、避免同部署冲突并限制总曝光；工程师仍保留最后权力。本文的交互系统只是教学示意，不冒充Meta正在建设的实现。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "已观察的业界证据：两代独立实践，勿混淆分母",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "原作者对各自项目的公开表述，不合并成一个收益。",
+              "columns": [
+                "证据",
+                "公开结果",
+                "不能据此声称"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "2026 ASEA 最初4个月",
+                    "约完成广告推理资源效率目标的2/3",
+                    "不是成本下降66.7%；目标绝对值和舰队总卡数未披露"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2026 较高质量排序模型个案",
+                    "每request约2倍compute；原推理耗时不到时延预算1/4；批量合并+特定伸缩策略，scale-down 6h→1h；相对未经优化的新部署约省50%容量，约维持前代footprint",
+                    "两项组合、未给独立因果贡献；不等同任一LLM模型成本或SLO"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2024 Meta Ads tail utilization（不同项目）",
+                    "同资源work +35%；timeout错误降约2/3；p99约减半",
+                    "这是较早路由/placement等组合改进，不是2026 ASEA收益"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "2016 Kraken web service live traffic测试（历史工程）",
+                    "作者称生产3年、hardware utilization提升超过20%",
+                    "非LLM、非ASEA、不是本站实测"
+                  ],
+                  "basis": "author",
+                  "sourceIndices": [
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "2026文章所述独立 staged validation 还在建设，自动化反馈回写也是下一步；现阶段人负责审批和生产canary。不能宣称已形成无人闭环或完整成功复现。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "取舍：为何独立裁判比再多一个分析 Agent 更能保护稳定性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "提出优化的Agent知道候选且可能选容易通过的样本。把定义指标、采集证据、决定曝光、判定回退放在独立组件，可避免目标移动、只统计成功请求以及重复实验冲突。线上验证不可仅用offline benchmark代替，尤其配置、流量与模型刷新共同变化时。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "独立验证也不是无限真实流量：较低暴露+事先锁定健康阈值、风险与回退方案，先有人工审批；任何缺终态、证据revision错、未释放旧资源或观测错误应保守处置。教学中对证据缺失采用回退而非继续推全的预设政策，实际组织应指定对应策略和权限。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "给推理 SRE 的可落地启示：把上线变成可验证实验",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "迁移建议，不表示任何企业已有同款平台。",
+              "columns": [
+                "可做的接口/产物",
+                "稳定性价值",
+                "可度量结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "变更资格凭证：模型/引擎/配置/硬件代际、流量选择、风险、独立check、回退版本",
+                    "阻断不匹配版本和缺证变更",
+                    "准入覆盖率、被拦截的具体反例；不把拦截数量当收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立验收记录：Ready以外的首字、全流式终态、语义、P95/P99和全部请求goodput",
+                    "在扩大前发现异常、不让平均值掩盖用户失败",
+                    "异常晋级率、漏报/误拦截，变更影响面与恢复时长"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "部署互斥 + 全局风险包络 + 停止开关 + 回退终态",
+                    "避免并发实验交叉影响、限制爆炸半径",
+                    "冲突闭锁命中、最大风险暴露、可复核的回退成功率与恢复时间"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立反馈账：保存拒绝候选和适用边界，反例纳入下一轮验证",
+                    "减少同类回归并防止裁判被候选改写",
+                    "重复故障、复验通过/失败、实际节省时间；无匹配对照不声称收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "先选单一高频变更链路与一类真实重复事故，用离线回放和灰度独立校验验证同一服务、请求分布、版本和硬件。与性能/成本/自愈Agent的边界是：让其输出建议，独立验收按固定证据决定是否扩大、何时回退。不要新增一套无差异的监控或假装可以自动操作生产。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "本站交互：可复算的确定性四阶段验证反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "完全虚构的曝光百分比1/5/20/50%，独立授权、预算和证据；非Meta具体阈值。",
+              "columns": [
+                "场景",
+                "终态",
+                "结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "完整证据",
+                    "四阶段通过，最终50%",
+                    "只获得教学资格，真实全量另需批准"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "缺少授权 / 同部署冲突",
+                    "阻断、0%曝光",
+                    "无后续stage"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "全局剩余曝光10%",
+                    "5%合格，20%暂缓",
+                    "保留5%前级，不超预算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "5%时退化",
+                    "回退至0%",
+                    "20/50%不运行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "20%缺完整终态或5%旧revision",
+                    "本例预设撤回至0%",
+                    "缺证不通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "全局停止在进入20%前",
+                    "撤回至0%",
+                    "后续禁止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "独立教学模块验证8种场景×5个回放位置；冲突、无权限、预算不足、固定判定失败、缺证、revision错、全局停止均有反例。这里只复验证据控制流，不执行真实服务、配置变更、硬件压测或生产流量。"
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "验收：不能把自动放量次数当作成功",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际落地之前分别验证。",
+              "columns": [
+                "维度",
+                "必须证明",
+                "一票否决"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "证据独立性",
+                    "冻结候选revision、baseline、traffic、测量窗、阈值与checker",
+                    "候选自行改变裁判或缩小失败分母"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "暴露安全",
+                    "同部署互斥、全局风险预算、停止与回退验证",
+                    "未授权、超预算或同时冲突实验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "用户真实服务",
+                    "完整成功、业务语义/工具调用、TTFT/TPOT/E2E和goodput、相同到达负载",
+                    "HTTP200/Ready/平均吞吐单指标显示正常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "发布/恢复闭环",
+                    "实际版本回读、连接/在途、资源终态、真正恢复SLO；失败经验保存",
+                    "仅回退指令成功或配置改回就宣布恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "这些门只是迁移建议，必须用目标模型与真实服务数据定义精确阈值，验证流式/取消/冷启等反例与权限边界。离线教学模块不能赋予真实发布权限。"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "待验证：公开边界与未来实践",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "没有看到ASEA独立验证控制面的源码、完整算法、归一化曝光公式、上线数据和LLM serving实测。文章中的计划不等于现有能力；不可将作者广告服务成效外推到SGLang、vLLM、H20或910。下一步需要公开工程细节，以及相同事故链路真实变更前后与恢复的独立证据。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
