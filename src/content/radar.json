@@ -282368,5 +282368,700 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-shared-prefix-hybrid-cow-source-ownership-copy-plan",
+    "kind": "analysis",
+    "title": "Ascend 共享前缀 CoW：为何一个未知目的块让全批复制？一次性源证据与混合计划",
+    "summary": "OPEN #29521：A3作者固定顺序full copy202→24/392；一次性prefill source证据、mixed独立页证明和未知full保留。503组固定源码控制（480+15+8），真实NPU/PD/PP2未验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "候选 OPEN #29521",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29521",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者A3独立服务计时、固定顺序copy诊断及89 worker tests，当前head不同于作者实测commit。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 worker utils",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a06eb46099c349be4d7b0c1843e7e7185f9f1b21/vllm_ascend/worker/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "源尾捕获、精确边界、混合plan多重回退。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "base worker utils",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/616e6124c3dc560601cbfcd80bd0e7fc40d1af09/vllm_ascend/worker/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "旧策略仅按目的block归组，未解则fallback。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 V2 runner",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a06eb46099c349be4d7b0c1843e7e7185f9f1b21/vllm_ascend/worker/v2/model_runner.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "每update消耗一次；非PP1/有KV transfer/custom scheduler不捕获。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选worker回归",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a06eb46099c349be4d7b0c1843e7e7185f9f1b21/tests/ut/worker/test_model_runner_v2_kv_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "包含混合view、依赖、冲突及源证据生命周期。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "上游 block copy record",
+        "url": "https://github.com/vllm-project/vllm/blob/a330e213f5c153cb09d2ce94f5e4b6bfccee1762/vllm/v1/core/kv_cache_utils.py#L242-L244",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者引用对应上游，仅两端ID；未提供group ID。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "upstream group ownership工作",
+        "url": "https://github.com/vllm-project/vllm/pull/73595",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "候选源码TODO追踪上游group ID；未把它当正式支持。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "目的归属缺失会使旧整批回退，候选仅使用新入队prefill的即时源证据。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "混合布局必须重新证明页独立，未知full，冲突或copy次数增加回退。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前head真机、用户目标卡、PD/PP2未验证。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "reverse CoW为什么目的不在表？",
+      "source证据为何只有下一step有效？",
+      "mixed布局为什么要重新证明？",
+      "copy次数降低为什么不能直接推算TTFT？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者A3特定旧commit实测与当前固定源码纯CPU scheduler/config/tensor metadata stub控制分开。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "共享前缀命中，不代表每个层都应该复制",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "vLLM Ascend #29521 OPEN 候选：Mamba reverse CoW目的块可能不在本次请求block表，旧Model Runner V2因一个未知目的可能回退整批全缓存视图复制。候选保存新入队未完成prefill的活跃源列，只有下一次update同请求精确续跑才消费；混合计划仍须证明内存布局安全，未知目的保留full copy。不是缓存命中率提升本身，也不是已发布版本。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "普通 CoW 与 reverse CoW 的目的表证据不同",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "上游KVCacheBlockCopy的记录不携带group，普通部分前缀copy的dest可能出现在对应group的本次表，reverse CoW为保留recurrent状态时dest可能不出现在调度表。worker靠表分组，单个不明dest使原本可明确的其他copy一起回退。候选只在native scheduler、单池、prefix cache、PP1、无KV transfer前提建立source证据；其余不推断。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "一次性的来源证明 + 混合plan回退",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从前一步可信活跃 Source 推断归属，但只在下一步精确续跑时消费",
+              "caption": "源证据是暂时的；目的块缺席不代表任意推断，mixed计划需重新证明物理页独立。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "new",
+                  "label": "新入队prefill",
+                  "detail": "未结束、block内尾",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "tail",
+                  "label": "尾部证据",
+                  "detail": "req+end → source/group",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "next",
+                  "label": "下一调度update",
+                  "detail": "同req、精确computed",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "expired",
+                  "label": "过期/抢占/完成",
+                  "detail": "清理、不复用",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "plan",
+                  "label": "目标+源归组",
+                  "detail": "mixed保留未知full",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "layout",
+                  "label": "独立页布局证明",
+                  "detail": "冲突/别名/成本",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "fallback",
+                  "label": "旧上游copy",
+                  "detail": "不冒险缩小范围",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "metrics",
+                  "label": "copy work与SLO",
+                  "detail": "按实际负载验证",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "new",
+                  "to": "tail",
+                  "label": "捕获"
+                },
+                {
+                  "from": "tail",
+                  "to": "next",
+                  "label": "消费一次"
+                },
+                {
+                  "from": "next",
+                  "to": "expired",
+                  "label": "不满足"
+                },
+                {
+                  "from": "next",
+                  "to": "plan",
+                  "label": "满足"
+                },
+                {
+                  "from": "plan",
+                  "to": "layout",
+                  "label": "混合plan"
+                },
+                {
+                  "from": "layout",
+                  "to": "fallback",
+                  "label": "不安全"
+                },
+                {
+                  "from": "layout",
+                  "to": "metrics",
+                  "label": "可行"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "完整源证据条件",
+              "columns": [
+                "阶段",
+                "条件",
+                "失败怎样办"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "捕获",
+                    "新请求、grant>0、未完成prompt、非spec、end位于block内、表列数含scratch匹配",
+                    "不保存source"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "续跑",
+                    "同request + 相同computed边界 + 无输出 + 正grant；未完成/抢占/重入",
+                    "过期作废"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "归组",
+                    "已知dest与source owner一致，独立块ID、无依赖/重复dest",
+                    "旧路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "mixed",
+                    "fresh shape/stride、页独立、group view不增加copy数；未知保持full",
+                    "旧路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "执行",
+                    "上游update零化后按runs发copy；保持混合顺序",
+                    "不越过提交门"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "源码update_requests先清空previous，然后才调上游；即使空步或异常也不保留旧证据。只有本次新请求且配置符合，才重新capture。源衍生的owner仍强制mixed布局证明；不能用旧pointer cache跳过stride检查。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者 A3 实测与唯一变化项、本站源码控制",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者同A3一张卡两逻辑device，Qwen4-35B-A3B W4A8C8，TP2/EP2/DP1/PP1",
+              "columns": [
+                "模式",
+                "mean E2E ms",
+                "mean TTFT ms",
+                "输出 tok/s",
+                "GSM8K"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "MTP3",
+                    "6501.39→6371.44",
+                    "1220.41→1140.47",
+                    "594.98→606.28",
+                    "1146→1146/1319"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "Off",
+                    "13431.44→13338.85",
+                    "1118.01→990.09",
+                    "304.30→306.38",
+                    "1144→1144/1319"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者实际计时使用vLLM a330e213f5c1，Ascend f3365c49db3d+候选ba9b8f797f93（不是当前head），native extensions不重编。单独诊断把8个读者全部抵达再按slot入队，同一服务交替两方法，6波匹配调度字段与48/48输出；每rank392 block pairs（含seed），full copy202→24，368 reader copies中128使用source证据；host copy_ MTP19342→8816，Off18180→8504。是提交次数非device持续时间。自然到达情况下仅2/48（MTP）、0/48（Off）512-token序列匹配，作者四次独立重启对照也有变异。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "本站实际AST capture_prefill_tails、_running_cow_sources、_prepare_grouped_kv_cache_copies、_can_split_kv_copy_pages及V2 update_requests方法；scheduler/config与Tensor pointer/shape/stride/prepare/上游copy为stub。480 capture/续跑组合、15 plan、8生命周期共584断言；示例3 pairs中旧全量fallback，候选按1/2/1视图保留未知full；实际NPU、torch、复制字节、device时序未执行。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "性能收益依赖共享前缀负载和正确路径",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4
+              ],
+              "text": "作者初始base四次独立启动结果不完全一致，离散输出与单次均值不能证明数值等价；GSM8K短prompt未使用source推断的控制不能替代真正共享前缀场景。每次对照需匹配到达顺序、prefix cache身份、计算预算、MTP和命中路径，采集完整输出及吞吐；布局证明、fallback成本也需一起统计。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "对推理生产：先建立 copy 归属与正确性证据，再评估延迟",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "目标环境验收",
+              "columns": [
+                "证据",
+                "观测",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实部署",
+                    "实际worker V2、native scheduler、单池、PP1、无KV transfer",
+                    "PD池化/PP2不直接推断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "源与布局",
+                    "req/attempt/step、computed、grant、scratch列、block所有权；形状/stride/alias",
+                    "冲突、过期、错布局fallback"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "执行",
+                    "copy对及实际视图、未知full、设备copy时长、回滚",
+                    "不能只看提交数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "固定顺序cache命中、同版本分布基线、完整输出、TPOT/TTFT/goodput",
+                    "业务结果一致或合理解释变异；不虚构芯片收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "三层反例：尾证据、混合plan、执行结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离实验",
+              "columns": [
+                "分层",
+                "对照",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "source生命周期",
+                    "gap/抢占/完成/重入、computed错1、scratch占位",
+                    "只精确续跑命中，旧证据一次消耗"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "复制计划",
+                    "normal/reverse/unknown、依赖、重复dest、混合alias或成本上升",
+                    "未知保留full，unsafe回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实执行",
+                    "源/目的填不同哨兵；固定顺序8读者、冷/热prefix、MTP开关",
+                    "各group实际copy后字节、完整输出及设备时间"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "不把 copy work 降低当作生产TTFT保证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "准入证据",
+              "columns": [
+                "已证",
+                "未证",
+                "验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际作者A3特定配置",
+                    "当前head与目标芯片/PD",
+                    "同配置真实复跑"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "故意触发纯CPU stub计划",
+                    "真实torch布局、copy数据与设备时间",
+                    "在目标版本NPU测试"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "固定顺序48/48",
+                    "自然到达全面等价",
+                    "真实负载分布和完整终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "当前仍 OPEN，目标部署模式限制明显",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                6
+              ],
+              "text": "当前head a06eb46099c349be4d7b0c1843e7e7185f9f1b21 base 616e6124c3dc560601cbfcd80bd0e7fc40d1af09；实际作者早期commit与当前源码不能合并为目标硬件验证。源码TODO关注上游#73595的group ID。本站仅纯CPU控制，H20、Ascend910实际生产、PD分离、PP2均未验。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
