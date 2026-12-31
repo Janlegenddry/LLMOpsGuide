@@ -140,5 +140,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('pending_scan_pos','performance'),['long-schema-cpu-tpot']);
  assert.deepEqual(ids('DSML tail scan','performance'),['long-schema-cpu-tpot']);
  assert.deepEqual(ids('regex重扫','cache'),[]);
+ assert.deepEqual(ids('NIXL missing mamba','cache'),['pd-state-component-registration']);
+ assert.deepEqual(ids('registration.keys.state','cache'),['pd-state-component-registration']);
+ assert.deepEqual(ids('state count guard','release'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

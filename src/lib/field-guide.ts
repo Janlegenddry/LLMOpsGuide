@@ -2353,6 +2353,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'OpenBMB公开固定GGUF三文件HTTP206完整header/描述，10共同tokenizer字段一致；无完整权重加载、真实GPU或H20/910服务实测。原始BF16模型卡SGLang-Omni/vLLM示例不是GGUF适配证据。',
   },
 
+
+  {
+    id:'pd-state-component-registration',short:'P/D最后状态chunk失败，NIXL注册看似成功',symptom:'hybrid P/D主KV传输/注册成功，但最后state chunk报组件索引长度、Mamba/SWA缺失或布局错误，Decode迟迟不能接管。',question:'D是否少了P所需的outer state component？还是相同数量但state顺序/entry/stride/TP不符，或prepared/generic真实传输失败？',
+    first:'按固定P/D镜像、模型、rank、实际pool、wire版本、TP/PP/DCP和transport，逐rank核对有序state_types与registration.keys.state的outer count、inner entry/层/stride/registered flags；将REGISTER、import、prepare、最后chunk、ACK与Decode首token分别对齐。普通KV连接正常不能替代state证据。',
+    evidence:[
+      {name:'真实角色组件与几何',look:'每rank有序SWA/Mamba等state_types、实际D outer/inner groups、layer IDs、dtype/byte stride、state注册标志与indices；区分plain/unified marker+geometry、DSA format与TP slicing。数量足够不证明同一语义。'},
+      {name:'阶段与实际拒绝边界',look:'REGISTER返回错误/peer元数据、真实remote import和prepare是否发生；最后chunk的实际state send、ACK及Decode接管。缺outer group应在相容的新门拒绝；旧prepared/generic可能有其它state检查，不能混淆。'},
+      {name:'恢复与完整服务',look:'真实目标镜像与SKU，D缺组件/顺序错/stride/TP/inner占位、多余合法组、同peer修复重登与其它peer健康；验证网络/设备state与完整输出、TTFT/TPOT及goodput、旧资源回收和灰度回滚。'},
+    ],
+    branches:[
+      {condition:'plain peer明确D outer group少于P state_types，且最后状态交接缺组',next:'对照#63359的早拒绝门，核验真实角色启动配置与有序组件，验证候选拒绝出现在import前且修复同peer重登；不得直接把所有状态/layout问题视为已解决。'},
+      {condition:'count足够，或unified已先拒绝、state stride/order/TP/inner不符，或没有逐rank证据',next:'查真实marker、byte geometry、layer/indices/registered、prepared和generic state transfer路径及 ACK；按目标硬件实际验证，不凭outer数判断能传。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63359：缺少状态组件提前拒绝REGISTER',href:'/radar/sglang-nixl-pd-state-component-registration-gate/#report-mechanism',task:'切换outer count、plain/unified、stride、次序与TP，观察import/reject边界。'},
+      {stage:'公开案例',title:'1920固定NIXL方法控制状态与下游计数',href:'/radar/sglang-nixl-pd-state-component-registration-gate/#report-evidence',task:'对比120个import差异和统一内存旧门，并区分真实方法/transport spy/作者CPU测试。'},
+      {stage:'动手验证',title:'P/D逐rank组件、重登与完整state证据矩阵',href:'/radar/sglang-nixl-pd-state-component-registration-gate/#report-experiments',task:'真引擎验证角色配置、缺组、相同数量错布局、次序、重登、ACK、终态和回滚。'},
+      {stage:'补充反例',title:'P/D拓扑：KV层覆盖与布局错误是另一道门',href:'/field-guide/#pd-topology-coverage',task:'排除普通KV region/层span、Index-K、TP/PP映射问题，不替代state组件证据。'},
+    ],
+    quiz:{context:'实际固定plain注册：P2组件SWA+Mamba，D1组件旧import spy、候选missing mamba拒绝；若D2且state stride错误，新增plain count仍可返回None，而unified旧geometry可拒绝。作者和本站均未跑GPU。',question:'此时能否仅核对P/D组件数量就准出？',choices:[
+      {label:'D数量不少于P即可认为真实state layout兼容。',feedback:'数量够不等于顺序、dtype/stride、TP、inner entries和实际网络状态正确。'},
+      {label:'先核对组件身份/字节布局、真实拒绝阶段、实际state与ACK/完整请求，再独立验重登和灰度回滚。',feedback:'正确。候选只是提前拒绝明确缺组的peer；真实设备与服务证据仍需收集。'},
+      {label:'只看主KV Ready/HTTP200，最后state失败属于其它请求。',feedback:'主KV传输与最后state交接不同，需按同请求及rank时间线核对。'},
+    ],correct:1},
+    boundary:'#63359开放候选；作者Mac CPU206+574 subtest pass、11 skip、2既有bootstrap timeout。本站1920真实固定注册控制方法+8 retry+20 Neuron计数，transport/prepare等为spy，无完整NIXL网络、GPU/H20/910或生产数据。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
