@@ -289715,5 +289715,824 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-lora-overlap-admission-tp-pp-stream-fence",
+    "kind": "analysis",
+    "title": "SGLang LoRA overlap loading：为什么局部 copy event 会让 TP 挂起、PP 退出？",
+    "summary": "OPEN #63556：作者真实A40分歧复现与2304请求对照，本站192组实际CPU loader控制；多rank容量准入后批量load和stream fence，未验组合TP×PP/P-D。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "故障分析",
+      "服务调度",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "公开候选 #63556 OPEN",
+        "url": "https://github.com/sgl-project/sglang/pull/63556",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "作者真实2×A40 TP/PP复现及配对验证；无combined TP×PP或完整P/D实测。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始 issue #57641",
+        "url": "https://github.com/sgl-project/sglang/issues/57641",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "正式1.0.0，2×L40S，PP4/4退出，TP5/5挂起；非同一PR作者A40负载。"
+        },
+        "publishedAt": "2026-12-13",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始复现 loader",
+        "url": "https://github.com/sgl-project/sglang/blob/999108af83c090d81d9028826dac5aee6bc9d439/python/sglang/srt/lora/lora_overlap_loader.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "本地copy event影响是否可调度。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 loader",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/python/sglang/srt/lora/lora_overlap_loader.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "多rank只做容量检查，已选batch后fetch一次并wait_stream。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 scheduler",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/python/sglang/srt/managers/scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "prefill选择完成后load_admitted_loras；不改prefill mode检查顺序。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 decode",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/python/sglang/srt/disaggregation/decode.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "finished row resident仍保护；已卸载且finish的旧row不重占，transfer/waiting仍计入。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定容量/加载逻辑",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/python/sglang/srt/lora/lora_manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "validate_lora_batch含pinned容量；fetch从pool准备实际slot。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 CPU 测试",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/test/registered/unit/lora/test_lora_overlap_loader_unit.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "distributed候选扫描不上传，stream wait与全resident no-op。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 prealloc 测试",
+        "url": "https://github.com/sgl-project/sglang/blob/dabdd61a7bb73f3698b0a0c9a74a03ab435e0443/test/registered/unit/managers/test_priority_scheduling_disaggregation.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "已卸载 finished row不阻塞新base。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base loader",
+        "url": "https://github.com/sgl-project/sglang/blob/28659dbc779bae5f17eeec9808c3023c6e586968/python/sglang/srt/lora/lora_overlap_loader.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "和作者原始复现loader文件同内容；CPU对照以base固定函数为准。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "多rank本地copy event不同可能导致准入分歧与真实TP/PP故障。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选在最终选择后提交权重并wait_stream；单rank保持原逻辑。",
+        "sourceIndices": [
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选OPEN，完整P/D、TP×PP、目标硬件业务未验证。",
+        "sourceIndices": [
+          0,
+          7,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "TP/PP为什么不能各自按copy ready决定入batch？",
+      "候选为什么先校验capacity再load？",
+      "为什么finished row仍可能保护adapter？",
+      "作者真实故障和CPU控制分别能证明什么？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开真实作者两类硬件案例；本站实际AST loader/manager及decode集合控制，pool/event/stream stub，不执行完整GPU服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "LoRA overlap loading 的局部事件不能决定多rank全局准入",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "SGLang #63556 OPEN。开启 --enable-lora-overlap-loading 后，每个TP rank/PP stage独立检查本地copy event，先结束copy的一方可能把请求放入batch、慢的一方延后，导致不同batch shape和collective。作者在两A40真实复现TP超时与PP shape异常；候选多rank先只校验adapter容量，完成batch选择后提交缺少的权重，再令scheduling stream等待load stream。不是跨rank新增collective或host同步；单设备保持原poll。真实故障复现证据比单元反例更强，但仍是开放候选。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "并行调度的正确性要求不依赖本地异步进度",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "LoRA slot池容量是每个batch能同时持有的adapter集合；当前base路径可能在扫描每个候选时即启动copy并poll，copy事件就绪只是局部GPU状态。TP/PP scheduler的请求选择必须保持一致，PP传输shape与TP collective匹配依赖此约束；候选将准入条件和执行前数据ready拆开。已经resident的adapter不重复load。finished decode row若仍resident可能被前一forward读取，应保护；已卸载且finish的旧row不能重新占slot，但transfer/waiting队列覆盖仍保护。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "容量先判、选择后上传、执行前依赖",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "先让各rank对batch决策一致，再在执行stream上等待权重",
+              "caption": "多rank采用容量准入，而不是host全局barrier；单rank保留原event轮询。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "scan",
+                  "label": "同一候选请求",
+                  "detail": "rank扫描开始",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "local",
+                  "label": "旧：本地event.query",
+                  "detail": "rank进度可能不同",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad",
+                  "label": "不同batch / collective",
+                  "detail": "TP挂起或PP shape错",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "cap",
+                  "label": "新：容量准入",
+                  "detail": "不依赖copy完成",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "batch",
+                  "label": "最终已选batch",
+                  "detail": "仅上传实际选中权重",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "wait",
+                  "label": "schedule stream wait",
+                  "detail": "forward读就绪权重",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "output",
+                  "label": "真实输出 / 终态",
+                  "detail": "目标服务独立验收",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "scan",
+                  "to": "local",
+                  "label": "旧"
+                },
+                {
+                  "from": "local",
+                  "to": "bad",
+                  "label": "rank不同"
+                },
+                {
+                  "from": "scan",
+                  "to": "cap",
+                  "label": "候选"
+                },
+                {
+                  "from": "cap",
+                  "to": "batch",
+                  "label": "统一选择"
+                },
+                {
+                  "from": "batch",
+                  "to": "wait",
+                  "label": "提交load"
+                },
+                {
+                  "from": "wait",
+                  "to": "output",
+                  "label": "执行"
+                },
+                {
+                  "from": "bad",
+                  "to": "output",
+                  "label": "失败"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "源码真实入口",
+              "columns": [
+                "阶段",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "try_overlap_load_lora 多rank",
+                    "读本地event，可能提前/延迟准入",
+                    "validate_lora_batch(running ∪ 当前adapter)"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "prefill扫描未选中候选",
+                    "可能提交copy并占slot",
+                    "扫描阶段无load，已选can_run_list后上传"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "P/D decode prealloc",
+                    "每候选读取event，finished row一律预留",
+                    "选中后load；finished + 未resident的旧row不计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "load_admitted_loras",
+                    "无独立批量commit入口",
+                    "全部resident直接return，否则fetch后wait_stream"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "单rank",
+                    "poll event",
+                    "保持旧行为"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "validate_lora_batch还考虑pinned adapter数和vacancy，而不仅active集合长度；本站基础矩阵未覆盖pinned real pool。load_stream依赖保证forward不会提前读本地权重，不能替代真实跨rank一致调度与实际内核输出校验。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实普通workflow已观察分歧，本站只复验控制流",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "原issue SGLang1.0.0，两个L40S，Qwen3-0.6B 3个rank256 adapter（646 MB/个）、32并发，PP2 overlap 4/4 退出6.7–15.8s，TP2 overlap 5/5挂起245–943已答请求且health503；off/single正常。候选作者另用两A40，固定原commit，未注入引擎延迟：TP loader call322一端defer另一端admit，30s超时；PP call1738分歧，stage1 shape [3,-1,128] 与输入32768不符退出。两套负载独立，不混合。"
+            },
+            {
+              "type": "table",
+              "caption": "作者真实A40候选对照",
+              "columns": [
+                "项目",
+                "旧 overlap on",
+                "旧 overlap off",
+                "候选 overlap on"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "TP2 单次2304请求",
+                    "timeout",
+                    "57.486s",
+                    "54.825s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP2 单次2304请求",
+                    "stage1退出",
+                    "25.555s",
+                    "22.122s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常输出",
+                    "失败负载不可比",
+                    "192 token/logprob 对照",
+                    "TP/PP各192完全匹配；固定对照，不外推"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "同batch PP",
+                    "另行同步对照",
+                    "固定288 forward",
+                    "2160 token/logprob相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                7,
+                8
+              ],
+              "text": "作者TP/PP各完成2304请求、输出logprob有限；trace一致分别598/1036次（含warmup/follow-up）；PP asynchronous batch可能不同，跨版本28/768序列差异 vs 未修改控制两次30/768。不能删除差异，只能在同batch条件下判断数值一致；时间各仅一次、前后非同失败分母，不能算timeout加速比。204 tests＋155 subtests为作者报告，base CI skipped，完整P/D/combined TP×PP未测。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "text": "本站云端Python AST提取实际base/head LoRAOverlapLoader类与真实LoRAManager validate/fetch；底层pool、copy event、stream与slot通知是stub，固定两rank event ready组合、容量、base model running与是否被选中，共192个两rank或单rank配对控制（144 multi、48 single）；旧multi 60个决策分歧、60个未选中仍上传，候选均0；单rank控制前后完全一致。另16组实际running_loras set comprehension控制，finished+未resident+开启overlap且不在queue时排除，其它保留。不是GPU故障率、硬件传输或完整scheduler运行。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "新batch可能等待冷adapter copy，不等价无代价提速",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "候选新增的wait_stream确保读取就绪，但首个使用冷adapter的forward可能等待copy；不同调度时机也改变batch组成。需要同负载同输出、非失败样本另行计量TTFT/TPOT/goodput；不要把旧timeout当速度基线。TP或PP单独有效也不能证明TP×PP与完整P/D已经可用。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从每rank batch一致性定位，而非只看卡利用率",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "现场门禁",
+              "columns": [
+                "阶段",
+                "证据",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际路径",
+                    "版本、TP/PP、overlap loading、adapter大小与pool/pin、请求队列",
+                    "确认启用对应分支，区分single"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "rank准入",
+                    "逐rank相同request ID/pass、capacity、copy ready、batch shape与collective",
+                    "同一pass一致，skipped无upload"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际执行与生命周期",
+                    "load/schedule stream依赖、forward时权重版本、resident finished与explicit unload",
+                    "不提前读；未卸载仍保护；不重载旧row"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整服务",
+                    "目标真实硬件、普通多adapter并发、完整请求、logprobs、回滚和SLO",
+                    "同batch correctness独立，TP×PP和P/D另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小证据矩阵需正负控同时存在",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验证",
+              "columns": [
+                "场景",
+                "正/负控制",
+                "判读"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "不同copy ready",
+                    "两个rank同capacity / 本地事件相反",
+                    "决策是否一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选被后续scan跳过",
+                    "实际选中 vs 未选中",
+                    "仅选中load；不误逐出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "全部resident",
+                    "重复batch",
+                    "无额外fetch/wait"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "finished row",
+                    "resident vs explicit unload、queue引用",
+                    "保留需要的slot，不复活已卸载"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际服务",
+                    "TP2/PP2和TP×PP、P/D；off baseline",
+                    "保持请求完整，输出对照、SLO与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "源码控制必须与目标硬件的真实batch对照合并审查",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据边界",
+              "columns": [
+                "已有",
+                "未证",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实L40S/A40故障与候选完成",
+                    "H20/910、目标模型与adapter",
+                    "目标硬件独立复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际CPU helper + stub",
+                    "真实pool与stream/GPU读写",
+                    "对照实际load/not-ready"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者同batch配对输出",
+                    "异步batch与combined TP×PP/P-D",
+                    "完整模型服务、SLO、回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "尚未合入，不写成正式版本能力",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                9
+              ],
+              "text": "固定候选dabdd61a7bb73f3698b0a0c9a74a03ab435e0443，base 28659dbc779bae5f17eeec9808c3023c6e586968，作者原复现 999108af83c090d81d9028826dac5aee6bc9d439。截至12月31日16:57北京 #63556 OPEN；base CI skipped。本站未运行完整scheduler、GPU/P-D、实际adapter服务或者用户生产环境。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
