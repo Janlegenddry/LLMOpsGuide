@@ -254646,5 +254646,811 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-hyv4-projected-mla-selector-cache-scope",
+    "kind": "analysis",
+    "title": "vLLM-Ascend #29531：HYV4 的 q_b_proj 启动失败，为什么不能只让模块可选？",
+    "summary": "专用 projected sparse MLA backend、656B latent row、持久 graph request IDs。作者910B2 dummy/单层真实权重验证，完整78层未测；本站96分支+5缓存交错+60 CPU codec/page/MQA/capture边界，隔离同键缓存反例。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend #29531 HYV4 sparse MLA backend",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29531",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "开放PR，2×910B2 dummy/单层真实权重；完整78层未测。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "issue #26725 初始化失败",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/26725",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "原报错 KeyError q_b_proj，硬件910B3仍未验证。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 Ascend selector",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a6ead5f284fcb1b5520280fe3937be58888a045e/vllm_ascend/attention/backend_selector.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "共享 SFA 分支，无模型作用域。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 selector",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/70d4978c5617f4b31b6b46c0bfd3415a1f45773f/vllm_ascend/attention/backend_selector.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "ContextVar与process-wide cache clear，保留PCP/兼容路径。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定上游 vLLM selector",
+        "url": "https://github.com/vllm-project/vllm/blob/61a780da7105ca6720080773c1aa3f5762691549/vllm/v1/attention/selector.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "实际 functools.cache、AttentionSelectorConfig，缓存键不区分模型。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 HYV4 attention",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/70d4978c5617f4b31b6b46c0bfd3415a1f45773f/vllm_ascend/models/hy_v4/attention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "656B latent、FP8 codec、page写入、sparse MQA、decode graph metadata。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 HYV4 model",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/70d4978c5617f4b31b6b46c0bfd3415a1f45773f/vllm_ascend/models/hy_v4/model.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "保留上游 Q、O、iHC、ShardQ；仅构建时启用selector。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 HYV4 测试",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/70d4978c5617f4b31b6b46c0bfd3415a1f45773f/tests/ut/models/test_hy_v4.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "嵌套与异常、layout、索引、graph合成与作者真实验证。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者权重固定版本",
+        "url": "https://huggingface.co/tencent/Hy4-preview/tree/705d81ee51566a186d645b74c974d642ef2828fe",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "作者仅加载31个张量的首个dense decoder layer等，不是完整模型效果。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "候选HYV4模型专用backend受scope和dtype/拓扑约束，不改共享SFA。",
+        "sourceIndices": [
+          2,
+          3,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定upstream cache键不含模型scope，本站受控同key Context交错存在身份反例，不是生产race证明。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "完整78层真实权重、原910B3、并发模型构建和生产SLO未验证。",
+        "sourceIndices": [
+          0,
+          5,
+          7,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "为什么共享SFA需要q_b_proj，而HYV4没有？",
+      "656B单行怎样计算？",
+      "ContextVar为什么不能自动隔离进程全局cache？",
+      "如何对齐eager graph完整请求和实际权重？"
+    ],
+    "related": [
+      {
+        "title": "上线前稳定性证据与排障路线",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "KV身份与真实缓存边界",
+        "path": "/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/"
+      },
+      {
+        "title": "Engram 临时峰值剖析",
+        "path": "/radar/sglang-npu-engram-bounded-scratch-long-prefill/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定base/head/上游 AST，真实CPU codec/page/MQA、capture guard，合成platform/metadata和两个独立Context受控交错；无NPU、真实ACL Graph、完整权重或生产并发。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "KeyError q_b_proj 不是简单把参数变可选就能修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "开放#29531针对HYV4 iHC/ShardQ Ascend启动失败。共享SFA认为backend拥有Q等projection模块，而HYV4由model先算Q、RoPE、gate/O，只调用projected forward_mqa。作者2×910B2 64GiB，TP2、BF16+fp8_ds_mla：两个dummy-weight sequence-parallel case（eager/ACL Graph）从KeyError到PASS，独立graph replay 8/8。不能据此确认完整78层1.56TB checkpoint、910B3或生产吞吐。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "候选专用backend和indexer、构建期间scope selector；保留共享SFA其他路径。本站实际固定AST与upstream functools.cache证明顺序嵌套/异常恢复，但人工交错两个独立Context且同缓存key时仍可能复用错误backend：不是生产并发事故的证明，而是独立准出负控。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "模型自己投影与 backend 负责投影是接口所有权差异",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5,
+                6
+              ],
+              "text": "HYV4模型沿用上游iHC boundary、ShardQ与TP顺序；候选重用原indexer的registered weights/cache并替换Ascend实现。只移除q_b_proj强制访问不提供projected forward_mqa，也不能解决layout/topk/graph问题。共享SFA本体保持不改。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                7
+              ],
+              "text": "缓存单latent row：512 E4M3 bytes + 4×4 FP32 scales + 64×2 BF16 RoPE = 656B。不要误当512+64全部BF16，也不要把656乘总78层直接算整模型KV；层类型实际spec、indexer、padding、分片与allocator另计。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "作用域选择、页布局与 graph 地址三条契约",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Model-owned projections 需要不同的 attention contract",
+              "caption": "固定代码分层示意；同key跨上下文缓存反例是本站受控CPU fixture，不是已观测生产race。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "hy",
+                  "label": "HYV4 model",
+                  "detail": "Q/RoPE/gate/O 由模型拥有",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "old",
+                  "label": "共享 SFA",
+                  "detail": "依赖 q_b_proj 等模块",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "err",
+                  "label": "KeyError",
+                  "detail": "不支持 projected MQA",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "scope",
+                  "label": "Scoped selector",
+                  "detail": "ContextVar + cache clear",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "backend",
+                  "label": "HYV4 Backend",
+                  "detail": "forward_mqa 与 indexer",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "kv",
+                  "label": "统一 KV allocator",
+                  "detail": "512 FP8 +16 scale +128 rope =656B",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "graph",
+                  "label": "Decode graph",
+                  "detail": "持久 req IDs / 可变block table",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "cache",
+                  "label": "全局 selector cache",
+                  "detail": "键不包含模型identity",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "hy",
+                  "to": "old",
+                  "label": "旧构建"
+                },
+                {
+                  "from": "old",
+                  "to": "err",
+                  "label": "模块所有权错配"
+                },
+                {
+                  "from": "hy",
+                  "to": "scope",
+                  "label": "候选构建作用域"
+                },
+                {
+                  "from": "scope",
+                  "to": "backend",
+                  "label": "受限BF16/FP8"
+                },
+                {
+                  "from": "backend",
+                  "to": "kv",
+                  "label": "单latent row"
+                },
+                {
+                  "from": "backend",
+                  "to": "graph",
+                  "label": "稳定地址"
+                },
+                {
+                  "from": "scope",
+                  "to": "cache",
+                  "label": "入/出清缓存"
+                },
+                {
+                  "from": "cache",
+                  "to": "backend",
+                  "label": "同键交错需隔离"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "selector contextmanager 进入先clear upstream _cached_get_attn_backend，ContextVar设selector，finally reset token且再clear。共享选择器仅在正常硬件、非PCP、(use_mla,use_sparse,use_compress)=(True,True,False)分支调用override；HYV4 selector额外要求BF16、fp8_ds_mla、非DCP、非hisparse。FA3等先行条件和兼容/PCP分支保持优先级；不支持时走默认，不是任意拓扑都能启动。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "上游@cache键是backend/AttentionSelectorConfig/num_heads/_run_kv_cache_dtype，不含模型ContextVar。顺序构建clear可避免残留，嵌套finally恢复；但cache为同进程共享。人工同键Context A先取HYV4，Context B默认可命中缓存HYV4；反向先默认则A可能取SFA。不同num_heads隔离对照正常。作者也明确并发构建未验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                7
+              ],
+              "text": "专用backend严格要求一个KV head、整页，单latent 512+64与fp8_ds_mla；write_rows用block/offset保留外层stride，负slot写null block[0,0]原值，避免padding污染。read_context按每请求block table聚合上下文。graph capture只允许单token per request，req ID切片指向builder持有tensor而非短期metadata，实际page table与seq lens可变。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实硬件与本站CPU可复验证据不要混用",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者910B2 reduced-model evidence",
+              "columns": [
+                "验证",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "dummy两层模型 eager/ACL Graph",
+                    "KeyError→PASS",
+                    "非完整checkpoint"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "首dense真实权重31 tensors",
+                    "生成16/16匹配、Top16 sets均同、最大logprob差0.016694",
+                    "未实际MoE/78层"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "相同shard eager vs graph",
+                    "ID与返回logprobs精确相同，8/8 replay KV byte-identical",
+                    "单层；新input和block table"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "重复3073 prompt",
+                    "hit 3072 token",
+                    "不证明所有真实并发场景"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "本站CPU Torch2.8复核固定base/head backend selector及实际upstream @cache函数（mock platform和resolve），96配置矩阵；5 trace覆盖顺序嵌套、异常恢复、两种同键交错及不同heads负控。两种同key交错结果由实际cache命中产生，但不运行真实模型构建与线程。16实际pack/unpack codec的随机BF16/不同scale张量和native CPU FP8 reference精确匹配；8真实CPU write/read padded page case负slot保持null及padding；20 sparse_mqa CPU例与reference allclose（包括32/33和所有topk无效、有/无sink）。16 capture guard合成metadata用实际方法，4合法且tensor data_ptr稳定，其余拒绝。"
+            },
+            {
+              "type": "table",
+              "caption": "本站同进程缓存的独立Context交错",
+              "columns": [
+                "场景",
+                "取值过程",
+                "含义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "顺序嵌套",
+                    "SFA→HYV4→SFA→HYV4→SFA",
+                    "reset和clear顺序正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "异常退出",
+                    "HYV4→SFA",
+                    "finally清除"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "HYV4先cache，同键默认",
+                    "HYV4→HYV4→SFA",
+                    "默认context复用候选"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "默认先cache，同键HYV4",
+                    "SFA→SFA→SFA",
+                    "候选context复用默认"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同num_heads",
+                    "HYV4→SFA→SFA",
+                    "独立cache key对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "不能把修复能启动的结果当成性能优化",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                7
+              ],
+              "text": "作者single-layer性能对比是早期已工作的fix vs model-package候选，不是原失败基线：Eager 32.132→32.099 tok/s，Graph35.703→35.565；两轮各一次，2 warm+7 timed，1344输出ID同；allocated per NPU 4.761GiB，reserved eager4.793/graph5.033。没有上游基线吞吐，也不证明完整服务等价。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "cache_clear会影响同进程其他选择器命中；不能用ContextVar名称宣称隔离全局cache。实际是否有并行模型构建、backend key是否相同、生命周期与进程隔离需确认。本站负控只能证明显式交错下selector缓存没有ctx维度，不要声称发现线上错误。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从启动报错走到完整服务验证，不要只补缺失属性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5,
+                6,
+                7
+              ],
+              "text": "先把checkpoint模型类、模型拥有的projection、backend选择实际路径、vllm/vllm-ascend image SHA、CANN/torch-npu、具体910B2/B3、TP/iHC/ShardQ、kv dtype和head/latent dims统一记录。KeyError修正后，必须看实际projected MQA/缓存写读、topk无效位、模型权重注册名。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                7,
+                8
+              ],
+              "text": "多模型并存时记录构建并发和scope，故障/异常后的默认backend回读。Graph需真实更换prompt、slot和block table、decode request count；比较同一配方eager/graph完整token/终态、cache bytes、padding和rank同步。实际H20/910B3/完整78层、长混负载和SLO仍需独立验收。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "目标平台最小证据矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "对照与负例",
+              "columns": [
+                "实验",
+                "负控",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "投影所有权",
+                    "共享SFA vs模型专用、dtype/PCP/DCP/hisparse",
+                    "真实model load/backend与明确拒绝/回落"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "cache作用域",
+                    "顺序、嵌套、异常、同key独立Context与跨进程",
+                    "selector命中身份，真实并发构建独立复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "KV页与graph",
+                    "656B、padding stride、负slot、变更metadata和请求数",
+                    "完整layout字节、block table和持久buffer，真实ACL replay"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "全服务",
+                    "真实权重/78层与MoE、长混及业务语义",
+                    "完整stream、质量、p95/goodput、恢复/回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：不是 KeyError 消失即可生产",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "候选状态",
+              "columns": [
+                "门",
+                "当前",
+                "缺口"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "初始化",
+                    "作者dummy eager/graph PASS",
+                    "完整checkpoint与910B3"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "语义及缓存",
+                    "作者单层真权重与graph、本站CPU codec/page",
+                    "完整MoE模型质量/真实长负载"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "作用域隔离",
+                    "顺序/嵌套/异常通过，本站人工同键交错反例",
+                    "真实并发模型构建/进程或key隔离"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "性能/恢复",
+                    "作者单层、两个工作版本",
+                    "正式合入、真实生产SLO与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "边界：作者设备、候选提交与本站CPU验收",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                7,
+                8
+              ],
+              "text": "固定base a6ead5f284fcb1b5520280fe3937be58888a045e、head 70d4978c5617f4b31b6b46c0bfd3415a1f45773f、upstream 61a780da7105ca6720080773c1aa3f5762691549。作者实际硬件提交90455889734f47aed9a59e5384b51c39dbce7853；作者说明后续Python改动仅注释，编译代码对象与实测一致，此为作者核验。本站只抽取实际函数和类方法，CPU reference、合成platform/metadata，不运行真实NPU/ACL Graph/完整模型或生产构建。作者905 CPU UT+164 subtests，完整权重仍待验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
