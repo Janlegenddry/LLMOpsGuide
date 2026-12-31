@@ -252381,5 +252381,894 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-lpm-fresh-head-load-snapshot-contract",
+    "kind": "analysis",
+    "title": "SGLang #63345：多 1 条请求，Prefill 负载为何从 128 跳到 131,201？LPM 快照与真实计算的边界",
+    "summary": "开放候选按fresh head 128与历史tail分区估算。作者128 warm+1 cold旧131201→候选129；本站固定AST 192配置+6定向负控，亦复验历史hit=1低估和变更快照反例。不是路由/GPU性能数据。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "服务调度",
+      "故障分析",
+      "PD 分离"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63345 LPM长队列负载修正",
+        "url": "https://github.com/sgl-project/sglang/pull/63345",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "开放PR；作者CPU模拟128 warm+1 cold，48 tests/120 subtests，无GPU。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "关联 issue #63342",
+        "url": "https://github.com/sgl-project/sglang/issues/63342",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者关联128/129请求阈值负载估算故障。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定旧 planner",
+        "url": "https://github.com/sgl-project/sglang/blob/f5b4a9cabaf9b9bb2d69f40018c92bd236692f3d/python/sglang/srt/managers/schedule_policies/planner.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "实际rank与active ranker、LPM窗口分支。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 planner",
+        "url": "https://github.com/ceshihao/sglang/blob/38d7f433c708da6945656b8c0c5a5aa6c361967a/python/sglang/srt/managers/schedule_policies/planner.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "实际fresh-match head count方法。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定旧 LoadInquirer",
+        "url": "https://github.com/sgl-project/sglang/blob/f5b4a9cabaf9b9bb2d69f40018c92bd236692f3d/python/sglang/srt/managers/scheduler_components/load_inquirer.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "旧全队列fresh布尔与历史miss估算。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 LoadInquirer",
+        "url": "https://github.com/ceshihao/sglang/blob/38d7f433c708da6945656b8c0c5a5aa6c361967a/python/sglang/srt/managers/scheduler_components/load_inquirer.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "按当前ranked queue index拆head和tail。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 prefill_load_tokens",
+        "url": "https://github.com/sgl-project/sglang/blob/f5b4a9cabaf9b9bb2d69f40018c92bd236692f3d/python/sglang/srt/mem_cache/common.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "local matched与storage span交集减法，actual AST。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 scheduler callback接线",
+        "url": "https://github.com/ceshihao/sglang/blob/38d7f433c708da6945656b8c0c5a5aa6c361967a/python/sglang/srt/managers/scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "callback读取waiting_queue，生产时序不可由模拟推断。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "192配置/6定向选定固定AST；LPM长队列非fast-match且非decode时16组变化；快照估算不代表真实计算。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "实际并发scheduler/Router与SLO、真实设备和用户生产配置仍需验证。",
+        "sourceIndices": [
+          0,
+          3,
+          5,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么128→129存在报告突变？",
+      "fresh match与历史hit估算哪些请求？",
+      "为何高历史命中也可能低估？",
+      "如何把负载信号与实际路由效果分开？"
+    ],
+    "related": [
+      {
+        "title": "路由缓存快照gap与身份",
+        "path": "/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/"
+      },
+      {
+        "title": "KV身份及请求级排障",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "源层早传共享KV收益对照",
+        "path": "/radar/sglang-dsv41-source-layer-early-kv-evidence/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定base/head Python AST，选定planner/load入参、真实prefill_load_tokens，模拟cache匹配与排序、request、storage及snapshot。无实际GPU、网络、路由或业务测试。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "队列只多一条冷请求，报告的未缓存token却跳高千倍",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "SGLang开放#63345指向LPM长队列负载报告：128条warm（每条1025 token、匹配1024），新增1条cold（1 token），近期cache hit=0。旧 num_waiting_uncached_tokens 128→131201，候选128→129。旧错误来自负载估算使用全局历史miss而忽略最新head prefix match，不证明GPU突然新增13万计算token，也不是实际路由收益。作者CPU复现，48 tests及120 subtests通过。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "本站固定 base/head AST，真实SchedulePlanner、LoadInquirer、prefill_load_tokens选定方法、合成cache/匹配/排序对象。192组配置中16组旧新值不同；6组定向负控包含bounded、callback缺失、stale tail及storage/bootstrap/chunk。近期hit=100%时旧129条报告0，候选128，tail仍为估算。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "LPM排序效率与负载观测是两个独立目标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "长waiting queue中逐条Radix匹配可能增加scheduler step成本。#62551之后普通LPM超过128时仅匹配priority/arrival顺序头部128，再在head内部按prefix排序，尾部保持原顺序。active ranker在队列长时回落FCFS/NoMatch供布尔查询；标准Radix不支持fast-match时 waiting_queue_prefix_matched 只回答是否整队fresh。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                7
+              ],
+              "text": "Router或DP balancing使用 /v1/loads 中的未缓存等待token作为Prefill负载的一类近似信号。近期命中率与当前刚入队请求分布不一定一致；局部fresh证据被全局历史hit覆盖，会高估或低估。因此不能直接将其当真实GPU利用率或已消耗计算。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "按最新排序head计算fresh match，tail保留历史估算",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "LPM长队列的两种负载估算，不是GPU工作量已发生",
+              "caption": "作者示例、本站实际AST合成cache对象；不执行路由/推理。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "req",
+                  "label": "等待队列",
+                  "detail": "128 warm + 1 cold",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "rank",
+                  "label": "LPM rank",
+                  "detail": "仅 head 128探测",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "old",
+                  "label": "旧布尔 false",
+                  "detail": "历史miss × 全队列",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bad",
+                  "label": "旧snapshot",
+                  "detail": "131,201（历史hit0）",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "head",
+                  "label": "候选head 128",
+                  "detail": "fresh match: 每项1 token",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "tail",
+                  "label": "候选tail",
+                  "detail": "历史miss估算，不用 stale prefix",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "sum",
+                  "label": "候选snapshot",
+                  "detail": "128 + 1 = 129",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "router",
+                  "label": "Router / DP",
+                  "detail": "消费报告；非真实GPU容量",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req",
+                  "to": "rank",
+                  "label": "排序与匹配"
+                },
+                {
+                  "from": "rank",
+                  "to": "old",
+                  "label": "active FCFS fallback"
+                },
+                {
+                  "from": "old",
+                  "to": "bad",
+                  "label": "全量估算"
+                },
+                {
+                  "from": "rank",
+                  "to": "head",
+                  "label": "fresh count=128"
+                },
+                {
+                  "from": "req",
+                  "to": "tail",
+                  "label": "剩余1条"
+                },
+                {
+                  "from": "head",
+                  "to": "sum",
+                  "label": "当前match"
+                },
+                {
+                  "from": "tail",
+                  "to": "sum",
+                  "label": "历史估算"
+                },
+                {
+                  "from": "sum",
+                  "to": "router",
+                  "label": "负载信号"
+                },
+                {
+                  "from": "bad",
+                  "to": "router",
+                  "label": "旧信号"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "新方法若全队匹配则返回len(queue)；若非bounded LPM、队列>128、非decode分支，则返回128；其他返回0。Inquirer若全队匹配则逐条使用当前match；否则查optional fresh count，仅前count条调用prefill_load_tokens；tail用 int(seqlen×(1−recent_hit_rate))，每条取整。callback缺失仍走旧估算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6
+              ],
+              "text": "prefill_load_tokens先从序列中减当前匹配，再减未重叠的storage span交集；storage已确认但在途可计入估算，撤销span后恢复收费。Prefill bootstrap另计，已匹配/确认span用当前信息，否则历史估算；chunked request剩余token另计。Decode模式此指标直接0，不等于没有Decode负载。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "固定AST与作者CPU复验的边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站合成队列，warm长度1025/matched1024，tail长度1；标准Radix、普通LPM、非P/D模式",
+              "columns": [
+                "队列／历史hit rate",
+                "旧报告",
+                "候选报告"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "127 / 0%",
+                    "127",
+                    "127"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "128 / 0%",
+                    "128",
+                    "128"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "129 / 0%",
+                    "131,201",
+                    "129"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "160 / 0%",
+                    "131,232",
+                    "160"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "129 / 50%",
+                    "65,536",
+                    "128"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "129 / 90%",
+                    "13,056",
+                    "128"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "129 / 100%",
+                    "0",
+                    "128（tail估算0）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "192情况：4队列长度×4历史hit×2 cache fast-match×2策略LPM/FCFS×3 mode；16种差异全部来自非decode、LPM长队列、非fast-match。标准短队列、fast-match和FCFS所选对照旧新相同；Decode始终0。实际AST的cache匹配与ranking comparator为合成observer，未执行真实Radix或设备。"
+            },
+            {
+              "type": "table",
+              "caption": "六组独立定向边界：固定AST，队列和storage状态为合成",
+              "columns": [
+                "场景",
+                "旧 / 候选",
+                "结论"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "bounded状态（未运行真实bounded ranker）",
+                    "131201 / 131201",
+                    "不把bounded当头部128 fresh"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "缺新callback",
+                    "131201 / 131201",
+                    "保留旧行为"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "storage减2 + bootstrap + chunk",
+                    "131222 / 148",
+                    "独立加回bootstrap未完和chunk剩余"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "tail 4096、陈旧matched4096，历史hit0",
+                    "135296 / 4224",
+                    "tail未fresh，不使用陈旧prefix估成0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "同tail、历史hit50%",
+                    "67584 / 2176",
+                    "仍为历史估算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "人为rank后删除head一项（破坏快照一致性）",
+                    "127 / 127",
+                    "真实head127、陈旧tail被布尔全匹配覆盖；非线上时序证明"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "最后一个负控刻意破坏最新ranked队列与采样时序一致性，两个版本都报告127而非127+4096。不能宣称生产一定存在此race；它展示fresh count不是引用身份或snapshot epoch。应核实实际scheduler是否在同一安全时点rank→load，以及队列变化时的计数。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "历史hit=0会高估，历史hit=1也可能低估",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "作者复现只选近期hit0，不代表任何负载都报告更小。本站历史hit100%时旧报告0，候选至少计入128 head真实未匹配token；尾部1 token因历史估算仍0。必须按队列长度、命中分布和采样时机看误差，而非优化使报告总是降低。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                5,
+                7
+              ],
+              "text": "候选只修正观测值分区，并不改变ranker、实际cache占用或Prefill计算路径；无法从131201→129推断真实吞吐提升、GPU资源释放或路由优化。字段可能影响路由/DP balancing，但消费策略、刷新周期、队列lag、实际路由与SLO必须另验。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "推理运维现场：路由负载突变不等于硬件过载",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "先按rank实例、load snapshot timestamp/generation、queue长度、调度策略及是否bounded/fast-match/PD mode归类；记录近期hit rate、实际head count、每条输入长度和match/storage span（脱敏）。对128→129或反方向跳变做独立控制，固定真实GPU、模型、路由、并发与输入长度。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                7
+              ],
+              "text": "分开看 snapshot报告、Router 已知后在途未上报请求、实际首次调度/Prefill wall、TTFT/TPOT和完整stream；同时测负载估算与入批工作实际值的误差。不要根据报表负载突增直接扩容或摘流；先查实际尾部/头部构成和同一rank快照。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "先复验估算契约，再验证路由效果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "匹配条件与负控",
+              "columns": [
+                "实验",
+                "对照",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "边界/策略",
+                    "127/128/129/160、fast-match、bounded、FCFS、decode",
+                    "fresh count/顺序、旧新输出、CPU rank wall"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "历史估算误差",
+                    "hit0/0.5/0.9/1，head warm tail cold及stale matched",
+                    "per-request raw/matched/估算，误差而非只看降低量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "P/D状态",
+                    "bootstrap span撤销、chunked req余量、Decode",
+                    "逐request归属，load项不重算或漏计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "上游消费",
+                    "同源snapshot + in-flight request、过期ranked队列负控",
+                    "实际Router选择、Prefill队列/TTFT/complete成功、回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：观测可信、调度不变、路由有效、服务恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前开放候选仍不具备生产准出证据",
+              "columns": [
+                "门",
+                "需要",
+                "当前"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "负载语义",
+                    "同rank/generation、fresh head/历史tail、span/额外队列",
+                    "作者及本站CPU fixture部分验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "调度与身份",
+                    "实际planner/cache排序、queue变化与跨线程/快照时序",
+                    "真实并发Scheduler未验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Router/SLO",
+                    "同流量实际路由及有效吞吐、TTFT/TPOT/完整终态",
+                    "未验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "版本与恢复",
+                    "正式镜像含fix、故障与恢复、回退",
+                    "开放PR，CI部分跳过，未验生产"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选未合并；不是已发布版本特性",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "GitHub API base f5b4a9cabaf9b9bb2d69f40018c92bd236692f3d、head 38d7f433c708da6945656b8c0c5a5aa6c361967a。作者CPU fixture 48 tests及120 subtests；Base/Extra CI skipped，AMD warning。本站实际AST但合成cache、ranker、request、storage和snapshot状态；真实SGLang调度/Router/GPU、H20/910、负载命中及用户流量均未执行。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
