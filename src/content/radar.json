@@ -265891,5 +265891,959 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-mooncake-memcache-mla-layout-handshake-key-isolation",
+    "kind": "analysis",
+    "title": "vLLM-Ascend #29562/#29563：相同大小的 MLA KV 页，为什么 P/D 握手和全局 KV Key 都要区分布局？",
+    "summary": "147456B 同页长度的 FIA 与 token-interleaved 元素顺序不同。实际CPU 972握手、486 namespace与full/hit/partial、30物理绑定，作者950DT dummy堆叠0 WRITE失败门禁；非真实模型支持。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "PD 分离",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM-Ascend #29562：Mooncake MLA布局握手",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29562",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "OPEN；作者堆叠#29563/#29564在950DT dummy Mini-ML4验证，非真实模型质量。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "vLLM-Ascend #29563：MemCache布局key隔离",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29563",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "OPEN；同一950DT堆叠实验，不能与#29562当独立性能样本。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "vLLM-Ascend #29564：模型特定 opt-in",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29564",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "Draft/stacked，ML4 DSpARK BF16 draft opt-in默认false，限定Mooncake layerwise+MemCache、TP4/P PCP2/D PCP1/PP1/DCP1；不在本站复验范围。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 registration physical binding",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/base_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "TI物理校验，拒绝不支持kv_transform，per-layer tag。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 metadata 与握手校验",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/metadata.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "跨PP冲突、missing coverage和非默认布局精确匹配。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 scheduler merge",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/base_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "layer signature 包含layout，跨rank不一致拒绝。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 Push metadata discovery",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "PP=1且非KVPP才开启full coverage；部分覆盖非默认布局拒绝。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 Pull layout build",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/pull_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "先调用validator再构建layout与其它覆盖检查。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 layerwise key namespace",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/cf701c58afa32a2c6840ad451511a1b06c425a27/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/layerwise_keys.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "global groups优先、混合布局顺序hash，full/hit/partial共享命名空间。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 MemCache backend bind",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/cf701c58afa32a2c6840ad451511a1b06c425a27/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/memcache_backend.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "在bind_layerwise_keys时叠加MLA namespace，与CP/MTP既有命名空间并存。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者握手CPU测试",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6c15af4e7507ae1a43243e5dc4e30beb858d17e8/tests/ut/distributed/kv_transfer/kv_p2p/mooncake/test_mla_layout_handshake.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "真实绑定、page stride、PP/KVPP和Pull拒绝；作者证据。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者key隔离CPU测试",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/cf701c58afa32a2c6840ad451511a1b06c425a27/tests/ut/distributed/ascend_store/test_memcache_mla_layout_keys.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend Project",
+          "status": "attributed",
+          "note": "lookup/full/partial隔离及PP global组。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "实际候选按物理binding逐layer标记，Push全覆盖/部分覆盖和Pull helper分别检查；不是只比较bytes。",
+        "sourceIndices": [
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "实际key builder使用global组优先的layout namespace同时隔离full/hit/partial，486对不同配置432分离，54相同。",
+        "sourceIndices": [
+          8,
+          9,
+          11
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者950DT堆叠dummy配置及0WRITE拒绝非真实模型质量或H20/910生产结果，正式版本待验。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          10,
+          11
+        ]
+      }
+    ],
+    "questions": [
+      "为什么FIA和FlashMLA同bytes仍可能静默错误？",
+      "PP部分覆盖时为何TI Push保守拒绝？",
+      "外部KV缓存key为何独立于P/D握手？",
+      "950DT dummy堆叠测试能证明和不能证明什么？"
+    ],
+    "related": [
+      {
+        "title": "P/D状态组件注册",
+        "path": "/radar/sglang-nixl-pd-state-component-registration-gate/"
+      },
+      {
+        "title": "缓存身份与P/D拓扑",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定两个独立OPEN候选，实际AST helper/binding/namespace与key builder，synthetic metadata/tensor/base key，无实际数据面或GPU；作者950DT dummy堆叠仅归因作者。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "传输字节数相等，为什么 Decode 仍可能静默错？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "text": "vLLM-Ascend 两项OPEN候选分别处理 MLA 的 token-interleaved 与 component-major 同字节不同顺序：BF16 128 token × (512压缩KV+64 RoPE) ×2B =147456B。FIA组件分储与FlashMLA每token交织，即使RDMA/ADXL传输返回成功，也可能按错误layout解释。#29562 在物理绑定、rank合并、握手前拒绝不兼容；#29563 将实际布局编码进MemCache layerwise namespace，避免复用不兼容旧KV。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                8,
+                10,
+                11
+              ],
+              "text": "本站实际固定源码CPU抽取测试：972个握手helper状态、486对namespace及真实full/hit/partial key组合、30个physical-binding条件、4个namespace额外反例。实际结果不是GPU或真实模型；作者在950DT堆叠三项候选 dummy 模型上检验匹配与失败关闭。不能宣称 H20/910 或正式引擎已支持。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "物理字节区、逻辑token、缓存身份是不同层",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "用2 token、compressed=2、rope=1教学习惯举例：component-major序列 [C00,C01,C10,C11,R0,R1]；token-interleaved序列 [C00,C01,R0,C10,C11,R1]。长度同为6元素，错误读取第二token的内容/rope会错位。实际布局与stride还需按allocator物理视图，不把该简图当真实GPU复制。"
+            },
+            {
+              "type": "table",
+              "caption": "三层身份独立",
+              "columns": [
+                "层",
+                "验证",
+                "不等价"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "物理binding",
+                    "单4D页 tensor 与dtype/shape/stride",
+                    "大于等于有效元素stride可含padding"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "P/D传输",
+                    "双方逐layer布局与覆盖、rank agreement",
+                    "RDMA/ADXL成功不代表内容正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "外部KV池",
+                    "真实cache组及layout namespace",
+                    "共同prefix和byte size不代表可复用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务级",
+                    "真实模型语义、恢复、SLO",
+                    "dummy模型HTTP200不是任务正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    8,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "先校验物理owner，再校验传输与存取身份",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同样147456字节的MLA页可能有不同元素顺序，P/D传输和共享KV需两道身份门",
+              "caption": "固定独立OPEN候选 #29562 和 #29563，作者堆叠硬件验证不等于单PR独立收益。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11
+              ],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "Prefill MLA page",
+                  "detail": "FIA / token-interleaved",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "bind",
+                  "label": "物理绑定",
+                  "detail": "shape / stride / dtype",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "hello",
+                  "label": "Mooncake V2 handshake",
+                  "detail": "逐layer layout / rank / PP覆盖",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "d",
+                  "label": "Decode MLA page",
+                  "detail": "顺序必须兼容，非只看bytes",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "pool",
+                  "label": "MemCache external KV",
+                  "detail": "相同prefix可能已有旧对象",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "namespace",
+                  "label": "global组→namespace",
+                  "detail": "layout / dtype / block / rank / rope",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "hit",
+                  "label": "full / hit / partial keys",
+                  "detail": "同一命名空间全链路",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "deny",
+                  "label": "不匹配不传/不命中",
+                  "detail": "真实业务终态尚需验证",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "bind",
+                  "label": "physical"
+                },
+                {
+                  "from": "bind",
+                  "to": "hello",
+                  "label": "per-layer tag"
+                },
+                {
+                  "from": "hello",
+                  "to": "d",
+                  "label": "兼容才 transfer"
+                },
+                {
+                  "from": "bind",
+                  "to": "namespace",
+                  "label": "resolved layout"
+                },
+                {
+                  "from": "pool",
+                  "to": "namespace",
+                  "label": "同prefix"
+                },
+                {
+                  "from": "namespace",
+                  "to": "hit",
+                  "label": "存取隔离"
+                },
+                {
+                  "from": "hit",
+                  "to": "d",
+                  "label": "仅兼容缓存"
+                },
+                {
+                  "from": "hello",
+                  "to": "deny",
+                  "label": "mismatch"
+                },
+                {
+                  "from": "hit",
+                  "to": "deny",
+                  "label": "旧namespace miss"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "#29562 register_kv_caches：仅非SFA Indexer的 AscendMLAAttentionSpec 且token_interleaved进入分支；拒绝transformed、空blocks/多tensor/非4D、缺lora/rope。第一维可为num_blocks×scale（完整倍数），scale必须整除block_size；预期页shape=(block_size/scale,num_kv_heads,lora+rope)，dtype一致、cache[0] contiguous、stride(0)≥有效元素数，支持padding。通过才写per-layer token_interleaved:dtype；legacy/SFA绕过这一分支不代表全注册必成功。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "metadata校验拒绝unknown layer；scheduler merge对同layer signature跨rank一致性加入layout。实际Push在PP1且无KVPP检查远端每层都被本地owner覆盖；部分覆盖PP>1/KVPP遇一方TI直接保守拒绝，legacy仍保留既有逻辑（remote冲突可单独拒绝）。Pull先调用同一helper，默认仅比较交集，不可把helper accept说成全层覆盖；后续build layout还有真实匹配和topology检查。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                8,
+                9
+              ],
+              "text": "#29563 global_kv_cache_groups优先，否则kv_cache_groups；group内若全TI同token，tag包括group ordinal、数量、block、dtype、lora×rope；mixed组对有序(layer_name,token) SHA256短摘要，长tag再哈希。纯legacy返回已有namespace，TI追加新layout namespace。bind时叠加已有CP及MTP命名空间，真实LayerwiseKeyBuilder full/hit check/partial save共用_add_shard_coordinates。hit要求实际owner PP/PCP/DCP/TP shards，partial在最终改名之前不满足full hash命中。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "固定源码复验两门，与作者硬件堆叠证据分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                10,
+                11
+              ],
+              "text": "作者#29562基于7f5fda55d6（paired vLLM a330e213f5）测试1049 CPU通过，#29563测试231 CPU通过，随后rebase到固定base 50fff5b53。作者双950DT节点1P1D，P DP1×PCP2×TP4=8卡，D DP1×PCP1×TP4=4卡，Mooncake Push Layerwise+MemCache device_urma，Mini-ML4 dummy load（8 FP8 SFA/Indexer+3 BF16DSpark draft），堆叠#29562/29563/29564。P/D local APC off。不是两个独立硬件实验。"
+            },
+            {
+              "type": "table",
+              "caption": "作者堆叠950DT数据（dummy模型）",
+              "columns": [
+                "场景",
+                "结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "匹配冷请求5203→16",
+                    "200 / 0.65s；P external 0",
+                    "dummy配置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "匹配热同prefix",
+                    "200 /0.44s，5120/5203=98.40%，greedy同cold",
+                    "整套实验非单PR收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "5120共享+新suffix总5210",
+                    "200 /0.43s，98.27%",
+                    "同一实验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "P TI / D FIA mismatch",
+                    "8个P rank拒绝、0 WRITE、HTTP500、P KV归0.0%",
+                    "故障关闭不是可用性通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "本站用Python3.9 AST执行固定validate_mla_cache_layouts：local/remote各2层 legacy/TI bf16/TI fp8 共81 tag组合 × 全覆盖/remote多层/local多层/remote重复冲突构造4 × Push全覆盖/Push部分覆盖/Pull helper 3=972。元数据是等构stub，未运行真实MessagePack/metadata dataclass或跨rank scheduler。结果只有helper accept/错误类别。"
+            },
+            {
+              "type": "table",
+              "caption": "实际helper输出（每模式324）",
+              "columns": [
+                "模式",
+                "接受",
+                "不匹配",
+                "其它拒绝"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Push full",
+                    "39",
+                    "150",
+                    "81缺层 +54远端冲突"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Push partial",
+                    "8",
+                    "0",
+                    "262非默认布局不支持+54远端冲突"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Pull helper",
+                    "66",
+                    "204",
+                    "54远端冲突；缺层由后续处理"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    4,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                8,
+                9,
+                11
+              ],
+              "text": "真实physical if AST 30组：BF16/FP8×15例，正常、padded、scaled共6打tag，转置/错误shape、dtype、0blocks、stride不足等20拒绝，SFA/legacy四例绕过该分支。真实with_mla_cache_layout_namespace函数和LayerwiseKeyBuilder（synthetic base key）486对：81种2层本地/远端tag组合×3分组/全局投影配置×2已有namespace，54相同配置相同full/hit/partial，432不同布局分配不同key；单独验证mixed顺序变更、缺rank ValueError、global空fallback和长tag哈希。仅固定合法等构metadata，不是重建所有真实存储key或KV数据。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "兼容布局可保留cache reuse，错误时宁可miss/拒绝不能静默错用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                6,
+                8,
+                9
+              ],
+              "text": "候选不把所有布局转换成通用格式。TI在PP/KVPP部分覆盖Push保守拒绝，可能限制目标拓扑或引起灰度期间500；升级P/D不同步、缓存预热与新namespace的冷启动影响需测。纯legacy命名空间保持，避免已有条目无故丢失。但namespace只覆盖所编码字段，不能把相同tag替代真实 tensor layout、模型权重版本和其它cache key身份。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                5,
+                7,
+                8
+              ],
+              "text": "Pull helper交集匹配并不提供完整layer覆盖证明；scheduler metadata和真实后续layout仍要验。mixed tag短摘要不是绝对数学无碰撞或完整安全证明；真实keys要核查global groups排序和各rank投影，再看实际full/hit/partial及多租户/版本隔离。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "P/D 或 L3 升级时，先冻结真实layout及版本，再看服务",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "在受控环境固定引擎commit、checkpoint、真实卡型、P/D TP/DP/PP/PCP/DCP、KVPP、MLA backend、每层dtype、logical/physical shape和stride、owner group拓扑；P/D比较实际layout tag及层覆盖，记录WRITE/READ前拒绝、错误传播与资源回收，避免同147456B就判可用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                8,
+                9,
+                11
+              ],
+              "text": "MemCache端同prefix对照legacy→TI、TI→legacy、同TI、mixed order和global组投影，分别检查完整hit/full/partial key；实际升降级冷暖cache、KV字节/数值正确性、请求完整输出、TTFT/TPOT/goodput、错误和恢复，以及独立真实服务灰度回滚。原厂dummy配置、HTTP200和98.4% external hit不能证明生产正确。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "固定page size，分别切换shape、握手、key命名空间",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小复验矩阵",
+              "columns": [
+                "操作",
+                "现场观察",
+                "不应推断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "FIA vs TI 一致bytes",
+                    "tag不同，匹配校验拒绝",
+                    "相同bytes不证明兼容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "同TI但dtype不同",
+                    "逐layer mismatch",
+                    "不只tag名字一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP partial/KVPP+TI",
+                    "保守拒绝而legacy可过helper",
+                    "不等于没有其它拓扑约束"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "同prefix不同layout",
+                    "full/hit/partial namespace分离",
+                    "不是缓存数据完整性证明"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "尾页padding/scale",
+                    "valid contiguous physical binding",
+                    "不需要删padding，实际transfer另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：物理布局、P/D握手、外部存储身份、真实语义与SLO",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "准出证据",
+              "columns": [
+                "门",
+                "已有",
+                "仍缺"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "绑定",
+                    "30 AST条件、作者CPU测试",
+                    "目标真实分配、stride及dtype"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "握手",
+                    "972 helper状态、作者dummy 0WRITE负控",
+                    "真实完整metadata/rank/topology/recovery"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "KV池",
+                    "486对key、4额外负控、作者dummy external hit",
+                    "真实cache bytes/模型版本及隔离"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务/交付",
+                    "950DT堆叠测试",
+                    "真实模型、目标H20/910、兼容正式版本、真实SLO与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "这两个PR没有正式发布，也没有真实模型质量结论",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                8,
+                9
+              ],
+              "text": "固定共同base 50fff5b53e5ce21b15fa84e6ac1a508aadf540a5；#29562 head 6c15af4e7507ae1a43243e5dc4e30beb858d17e8；#29563 head cf701c58afa32a2c6840ad451511a1b06c425a27。本站只跑合成metadata/tensor stub与实际AST/key builder，不执行真实NPU、RDMA、URMA、Mooncake或MemCache数据面、模型输出。作者三项堆叠、load_format=dummy，仅可作为硬件路径/负控证据，不能直接外推生产H20/910。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import{readFileSync}from'node:fs';
+const f=JSON.parse(readFileSync(new URL('../src/lib/ascend-mla-layout-fixture.json',import.meta.url)));
+test('972 fixed handshake helper controls distinguish rejected P/D layout, coverage and rank conflict',()=>{assert.equal(f.handshake.length,972);for(const [k,c]of Object.entries({'accept':113,'layout-mismatch':354,'partial-unsupported':262,'remote-conflict':162,'missing-layer':81}))assert.equal(f.handshake.filter(r=>r.result===k).length,c);
+ assert.equal(f.handshake.filter(r=>r.mode==='push-partial'&&r.result==='accept').length,8);
+ const r=f.handshake.find(x=>x.mode==='pull-helper'&&x.coverage==='remote-extra'&&x.local.join()==='bf16,legacy'&&x.remote.join()==='bf16,fp8');assert.equal(r.result,'accept');
+});
+test('486 real namespace/key pairs preserve matching identity and separate distinct layouts in all three key forms',()=>{assert.equal(f.keys.length,486);assert.equal(f.keys.filter(r=>r.match).length,54);for(const r of f.keys){assert.equal(r.localNs===r.remoteNs,r.match);assert.equal(r.full[0]===r.full[1],r.match);assert.equal(r.partial[0]===r.partial[1],r.match);assert.deepEqual(r.hitCount,[8,8]);}assert.notEqual(f.controls[0].local,f.controls[0].remote);assert.equal(f.controls[1].error,'ValueError');assert.equal(f.controls[2].local,f.controls[2].remote);assert.match(f.controls[3].local,/^mla-ti-v1-[a-f0-9]{16}$/)});
+test('30 actual binding branch cases distinguish tag, reject and unrelated layout bypass',()=>{assert.equal(f.physical.length,30);for(const [k,n]of [['tagged',6],['reject',20],['bypass',4]])assert.equal(f.physical.filter(r=>r.result===k).length,n);for(const r of f.physical)assert.equal(Boolean(r.tag),r.result==='tagged')});
