@@ -8,6 +8,7 @@ export const sotaReportLinks=[
  {event:'gwm-elysium-v1-lora-open-weights',report:'gwm-elysium-streaming-dit-segmented-kv-playback-contract',note:'流式DiT分段KV、clean commit及H200视频周期证据'},
  {event:'qwen-audio-4-series-first-party-api',report:'qwen-audio4-live-task-standby-terminal-contract',note:'同系列 Live 官方协议与待机/任务/播放三终态验收'},
  {event:'llada3-0-air-preview-open-weights',report:'llada3-air-self-spec-draft-verify-admission',note:'同模型的 Self-Spec、采样与验证准出'},
+ {event:'llada3-0-live-open-weights',report:'llada3-live-gguf-component-placement-duplex-gate',note:'官方衍生GGUF、本地单caller、真实tensor目录与400ms准出；并非原始SelfSpec或新基座'},
  {event:'magi-2-open-weights',report:'magi2-diffusion-serving-multimodal-gates',note:'Day-0 权重、音视频合格产出与冷启动'},
  {event:'minicpm-o-5-5-open-weights',report:'minicpm-o55-duplex-tool-session-contract',note:'同模型全双工 Session 与工具可靠性'},
  {event:'minicpm-o-5-5-api',report:'minicpm-o55-duplex-tool-session-contract',note:'同模型服务语义，不据此证明原厂 API 实现'},
