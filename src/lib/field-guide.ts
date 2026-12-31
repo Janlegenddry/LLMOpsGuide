@@ -2298,6 +2298,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#79191开放候选，作者4×B300单模型GSM8K与CPU UT，本站445个实际选择器/转换/CPU scale与tile复验；没有完整目标模型、H20/910或生产流量实测，也不保证所有质量任务改善。',
   },
 
+
+  {
+    id:'cpu-offload-prefix-self-eviction',short:'CPU KV 满载但连续前缀命中很低',symptom:'长请求或多轮对话将CPU KV offload写满，后续同prompt却在早期chunk miss，物理缓存利用率高但CPU copy重复、TTFT无改善。',question:'是正常容量不足/共享前缀分布、缓存身份不一致、最后tier自身驱逐造成前缀洞，还是临时pin/retry/secondary tier读回问题？',
+    first:'按固定模型、引擎版本、cache group、block/chunk/slot映射和真实CPU-only或多层拓扑，分开记录物理resident、每请求首miss前连续可达chunk、实际load/store/evict字节。先证明被逐出的是同一请求已经拥有的早位置，而非其它请求或不同cache key。',
+    evidence:[
+      {name:'真实层级及物理归属',look:'核对当前镜像与CPU offload backend、最后tier/secondary连接、KV group/slot粒度、prefill切块；同token前缀实际key和冷热。共享块出现并不必然表示连续可用。'},
+      {name:'前缀可达与策略选型',look:'以request与chunk position对齐store、evict victim、lookup首miss与后续仍驻留key、实际LRU/ARC T1/T2/lease；核对evict_before是否沿原策略遇自身key即停，不把停止写入理解为永久pin。'},
+      {name:'生命周期与服务收益',look:'同镜像/真实arrival/长短混合，分别CPU-only与multi-tier负控、跨请求热点、临时pin/retry、preempt/恢复；对齐完整请求、连续命中与CPU copy、实际TTFT/TPOT/goodput及灰度回滚。'},
+    ],
+    branches:[
+      {condition:'最后tier无secondary；同请求后续store驱逐自己早位置，导致lookup首miss后可见尾块不可达',next:'复查#79190的固定候选策略，隔离验证evict_before、cut_store、stores_ended、preempt及暂时pin重试。别跳过自身key驱逐其它请求热块；对齐全局session命中和实际copy。'},
+      {condition:'真实多层、不同key或暂时pin、缺乏逐位置证据',next:'优先核对缓存身份、secondary实际读回与真实ready/transfer；多层可能仍保存CPU被逐块。不能将单层候选推广到L3或把写停止应用到所有store。'},
+    ],
+    links:[
+      {stage:'原理',title:'#79190：最后tier自身驱逐与evict_before',href:'/radar/vllm-cpu-kv-offload-self-eviction-prefix/#report-mechanism',task:'播放前缀洞，切换LRU/ARC、slot目标、保护与停止key，观察正常顺序及部分回收。'},
+      {stage:'公开案例',title:'作者64-chunk CPU模拟与本站2200真实策略/裁剪状态',href:'/radar/vllm-cpu-kv-offload-self-eviction-prefix/#report-evidence',task:'区分连续前缀、copy chunks、实际CPU策略和缺失的GPU全链。'},
+      {stage:'动手验证',title:'多层负控、暂时pin与preempt生命周期',href:'/radar/vllm-cpu-kv-offload-self-eviction-prefix/#report-experiments',task:'在真实目标负载比较CPU-only和多层，固定首次缺口位置并核对完整服务。'},
+      {stage:'补充反例',title:'跨请求物理KV所有权及重复块',href:'/field-guide/#kv-identity',task:'排除cache身份、块映射或并发重复分配导致的假命中，不混为自身驱逐。'},
+    ],
+    quiz:{context:'作者64-chunk最后层CPU tier，128 chunk长prompt一次prefill旧连续命中0、候选64；作者模拟模型未跑GPU。CPU里有后续chunk并可能被其他请求复用。',question:'应该怎么验收候选？',choices:[
+      {label:'CPU cache达到100%就表明长prompt命中正常。',feedback:'物理驻留与连续可达前缀不是同一分母；首miss后尾块未必能用于同prompt。'},
+      {label:'按层级、位置及真实victim确认首miss原因，验证暂时pin、preempt、跨请求热点与完整服务，然后独立灰度回滚。',feedback:'正确。固定policy CPU代码及作者模拟不是目标GPU实际负载，必须分开验收。'},
+      {label:'所有L2/L3都禁掉后续store，保证当前请求不再被逐。',feedback:'secondary tier可能仍有被CPU驱逐的块，不能泛化单层候选；也不是永久pin。'},
+    ],correct:1},
+    boundary:'#79190开放候选，作者真实scheduler/connector/manager配模拟model、3166 CPU测试；本站2160固定LRU/ARC+40真实_cut_store合成状态，无完整manager/GPU/H20/910或生产负载。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
