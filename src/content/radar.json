@@ -290534,5 +290534,795 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-standalone-ar-mamba-draft-checkpoint-rollback",
+    "kind": "analysis",
+    "title": "vLLM Standalone AR 投机解码：Mamba/GDN 草稿状态为何必须回滚并压缩 step-0 输入？",
+    "summary": "OPEN #79324：B300作者 later-round acceptance 19%→100%/2%→70%；本站336 compact+8 gate+32实际CPU状态复制控制，完整模型与SLO另验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "投机解码",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "候选 #79324 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79324",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者B300真实 self-draft 后续轮acceptance对照；非吞吐基准。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始 #77096 OPEN issue",
+        "url": "https://github.com/vllm-project/vllm/issues/77096",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "RTX PRO6000 GDN drafter接受率下降、输出仍正确，涉及架构适配和prefix/graph限制。"
+        },
+        "publishedAt": "2026-12-23",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 StandaloneARSpeculator",
+        "url": "https://github.com/vllm-project/vllm/blob/140c2fbc8a1e9d797f59f5da4f36a2ce533fe51f/vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "按req state保存/恢复真实tensor，compact输入，draft attention关闭target spec配置。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base speculator",
+        "url": "https://github.com/vllm-project/vllm/blob/33e7ce744cee2aa5603aa451550c5b8e8d8067f1/vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "实际Triton kernel q_len+1：有效tokens、correction、reject padding，seq_len+1。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "正式 v0.36.0 speculator",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/worker/gpu/spec_decode/standalone_ar/speculator.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "固定release与base另比；未证候选已发布。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选回归 test",
+        "url": "https://github.com/vllm-project/vllm/blob/140c2fbc8a1e9d797f59f5da4f36a2ce533fe51f/tests/v1/e2e/spec_decode/draft_model/test_draft_model.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "2层随机初始化tiny Nemotron-H，4个40-token prompts，25greedy输出；eager/prefix off/async off。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "recurrent状态试探后应按请求恢复，compact只消费确认token与新correction。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者B300接受率改进与tiny模型输出一致，不证明吞吐。",
+        "sourceIndices": [
+          0,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "invalid-block flag人工残余可达性、目标设备实际服务与SLO仍待证。",
+        "sourceIndices": [
+          0,
+          2,
+          5
+        ]
+      }
+    ],
+    "questions": [
+      "为什么attention KV可以覆盖但recurrent state不行？",
+      "checkpoint为何在step0后保存？",
+      "为什么只看acceptance不等价吞吐？",
+      "invalid block 的 has-checkpoint flag 为什么需要额外证据？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者公开B300和RTX PRO6000独立数据；本站真实PyTorch CPU源函数与配置/块表stub，旧kernel标量解释，非GPU模型服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "Mamba/GDN 的 recurrent draft 应回滚试探状态，而不是仅覆盖废弃位置",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "vLLM #79324 OPEN，StandaloneARSpeculator method=draft_model。当drafter的recurrent层在多步试探中消费了后续被target拒绝的token，下一轮开始的conv/SSM state可能不是已确认前缀对应状态。旧step0还会重复消费上轮correction并写入被拒绝padding。候选为draft MambaSpec层每请求存checkpoint，在下一轮restore、仅喂accepted draft与新correction，step0之后再保存，避免下一轮错误状态。作者B300报告 later-round acceptance明显改善；这不是吞吐提升的证据，纯attention draft仍保持旧分支。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "acceptance差不一定意味着用户最终答案已错",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "自回归attention缓存可以按位置覆盖被拒绝条目，而recurrent状态是连续状态转移，每次输入都会改变累积state。Target verification理论上仍检查输出；错误draft state造成候选质量下降、更多verify轮次与成本，不一定直接造成最终token错误。原RTX PRO6000 issue Qwen3.5-0.8B self-draft需要架构保留patch、prefix caching off，作者观察eager batch1 acceptance0.66、batch4 0.62，对比restore≥0.98；输出保持正确。另graph init问题是独立限制。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "三处边界：模型配置、输入有效长度、状态所有权",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Recurrent draft state 不能像 position-indexed KV 一样靠覆盖被拒绝位置修正",
+              "caption": "草稿模型state按请求身份保存；实际GPU模型接受率证据独立于本站CPU张量和旧kernel标量解释。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "ck",
+                  "label": "上轮 step0 checkpoint",
+                  "detail": "已消耗 correction",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "draft",
+                  "label": "step1..K−1试探",
+                  "detail": "未确认的状态",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "verify",
+                  "label": "Target校验",
+                  "detail": "接受前缀 / 拒绝尾部",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "restore",
+                  "label": "下轮恢复checkpoint",
+                  "detail": "req slot → current block",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "compact",
+                  "label": "只喂已接受draft+新corr",
+                  "detail": "去重、去reject padding",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "save",
+                  "label": "step0后重新保存",
+                  "detail": "before speculative steps",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "bad",
+                  "label": "旧：消费拒绝尾部",
+                  "detail": "state不可按位置覆盖",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "真实请求终态",
+                  "detail": "输出与acceptance分开",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "ck",
+                  "to": "draft",
+                  "label": "试探"
+                },
+                {
+                  "from": "draft",
+                  "to": "verify",
+                  "label": "候选token"
+                },
+                {
+                  "from": "verify",
+                  "to": "bad",
+                  "label": "旧无回滚"
+                },
+                {
+                  "from": "verify",
+                  "to": "restore",
+                  "label": "候选回滚"
+                },
+                {
+                  "from": "restore",
+                  "to": "compact",
+                  "label": "恢复后输入"
+                },
+                {
+                  "from": "compact",
+                  "to": "save",
+                  "label": "更新已确认状态"
+                },
+                {
+                  "from": "save",
+                  "to": "new",
+                  "label": "下一轮/输出"
+                },
+                {
+                  "from": "bad",
+                  "to": "new",
+                  "label": "接受率可能降低"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "实际源码规则",
+              "columns": [
+                "阶段",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "draft backend",
+                    "继承target speculative_config",
+                    "检测draft MambaSpec，speculative_config=None"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "恢复checkpoint",
+                    "试探步骤后未恢复",
+                    "仅valid req且非first chunk且has_checkpoint；按当前group block0复制"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "step0输入",
+                    "q_len+1，包括上一correction与rejected padding",
+                    "valid=max(1,q_len−rej)；continuation跳首token，追加新corr，无reject pad"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "seq_lens",
+                    "实际旧kernel min(seq_len+1,max_len)",
+                    "新min(seq_len−rej+1,max_len)"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "checkpoint保存",
+                    "无",
+                    "step0后、unrolled步骤前保存，按req index"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "graph与pure attention",
+                    "原路径",
+                    "recurrent need_eager；pure attention保持原路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2
+              ],
+              "text": "checkpoint buffer按每个draft state tensor分配[max_num_reqs,*state shape]，实际开销与请求容量、层数、state dtype/shape相关；并非免费。head恢复时只复制block>=0；save却将所有valid req_state_indices置has_checkpoint，即便某个group没有有效block，理论上若后续同request映射到新block且continuation成立可能复制未初始化或旧checkpoint。本站用sentinel定值展示该边界，真实scheduler是否可达未证。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "B300真实acceptance和CPU张量控制必须分层",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "作者B300 SXM6 AC，FP32 self-draft greedy、K=3、16 sequential、eager/prefix off：NemotronH Mamba2+attention later-round accepted 0.57/3（19%，351轮）→3.00/3（100%，128轮）；pure Mamba2 0.05/3（2%，535轮）→2.09/3（70%，177轮）。分母轮次因前后策略变化，不能当同轮样本或服务吞吐。另tiny Nemotron-H两层随机初始化，4×40-token prompts，25 greedy outputs，prefix/async off、enforce_eager，作者回归 exact parity且 acceptance≥.95；不是正式大模型业务。"
+            },
+            {
+              "type": "table",
+              "caption": "作者独立真实实验",
+              "columns": [
+                "模型/任务",
+                "旧",
+                "候选",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "B300 NemotronH后续轮",
+                    "0.57/3，351轮",
+                    "3.00/3，128轮",
+                    "self-draft，非实际线上负载"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "B300 Mamba2后续轮",
+                    "0.05/3，535轮",
+                    "2.09/3，177轮",
+                    "仍非100%，不泛化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "tiny 4并发",
+                    "无spec greedy",
+                    "exact token parity，acceptance≥.95",
+                    "随机小模型，eager且prefix off"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "本站实际 AST提取head _prepare_mamba_prefill_inputs、_init/_ensure/_restore/_save_mamba_checkpoints和propose first chunk/continuation gate，以真实PyTorch2.8.0 CPU tensor与NumPy数组执行，block table/spec/static context为stub。336组compact控制（q_len1..6、各合法reject count、first/continuation、位置near cap与offset、单/混合batch、request index remap）；8组gate；32组状态copy（invalid block、current block remap、continuation、req顺序、两组draft state），4组人工sentinel残余复现。旧Triton kernel只做逐句标量解释，不执行GPU。"
+            },
+            {
+              "type": "table",
+              "caption": "固定CPU示例",
+              "columns": [
+                "输入",
+                "旧kernel标量解释",
+                "候选实际CPU函数"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "q_len4,reject2,cont，输入10,11,12,13；new corr93",
+                    "10,11,93,0,0",
+                    "11,93"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "positions2,3,4,5；seq=6",
+                    "2,3,4,5,6；seq7",
+                    "3,4；seq5"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "全拒绝 continuation q_len4/reject3",
+                    "上一corr、新corr、3 zeros",
+                    "只新corr"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "req slot2保存group block−1，后来remap至block0并继续",
+                    "无checkpoint路径",
+                    "flag已经true；人工sentinel残余"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "正确率、接受率、资源和速度是四条不同指标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5
+              ],
+              "text": "新recurrent路径CPU numpy读取和bool判断可能涉及同步；候选显式need_eager，额外checkpoint buffer与copy开销也需计量。不能以acceptance提升推断TPOT/吞吐同倍提升；有些模型draft条件可能不匹配，开启prefix caching、graph和async的可达性另验。应保留纯attention negative control。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "每轮回放把状态所有权、提交token和最终输出分开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "现场门禁",
+              "columns": [
+                "阶段",
+                "必须观察",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际模型路径",
+                    "精确vLLM、method=draft_model、draft架构MambaSpec与目标attention配置",
+                    "明确不是MTP/Eagle或普通attention"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "每轮输入与状态",
+                    "req index/block ID、has-checkpoint、新/续chunk、accepted/reject、step0输入与save时点",
+                    "只从已确认状态推进；无效block不依赖flag"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实业务",
+                    "目标模型同greedy或任务错误率、acceptance、reject分布，完整stream",
+                    "输出正确、不同batch形态和边界通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "资源/SLO",
+                    "checkpoint显存、copy/同步、graph/eager/prefix/async条件、TTFT/TPOT/goodput",
+                    "同目标硬件独立测与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小对照：全接受、部分拒绝、全拒绝、新request和slot复用",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验证矩阵",
+              "columns": [
+                "变化",
+                "负控",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "K3 accepted 0/1/2/3",
+                    "不消费reject与旧corr",
+                    "每轮compact IDs及位置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "request slot复用",
+                    "first chunk vs continuation",
+                    "reset flag与真实状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "block remap/invalid group",
+                    "实际current block vs缺失checkpoint",
+                    "按request身份，缺失不静默冒充"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "pure attention vs recurrent",
+                    "pure attention不走restore path",
+                    "保持原graph/zero-sync路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际目标设备",
+                    "eager/prefix off vs真实生产配置",
+                    "exact或容差正确性、acceptance、TPOT/goodput"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "本地张量复制不是实际模型通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据等级",
+              "columns": [
+                "已有",
+                "待验",
+                "放行"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "336 compact/8 gate/32 copy 实际CPU",
+                    "真实model runner、GPU kernel、异步 graph",
+                    "固定真实制品与真实请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "B300作者later-round acceptance",
+                    "H20/Ascend、不同draft与实际负载",
+                    "同模型同采样正确性与SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "人工invalid block sentinel",
+                    "真实scheduler是否可达",
+                    "若可达必须明确拒绝或重新初始化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选仍未合入；不要当成正式引擎通用修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "head 140c2fbc8a1e9d797f59f5da4f36a2ce533fe51f，base 33e7ce744cee2aa5603aa451550c5b8e8d8067f1，当前OPEN未merge。本站真实CPU torch函数但非vLLM实际引擎；无GPU/NPU/kernel真实执行，也不向用户H20或Ascend直接外推。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
