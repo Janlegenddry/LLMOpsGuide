@@ -3190,6 +3190,160 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#77825 OPEN，当前head作者CPU；本站70真实thread/合成GPU。旧H20-3e/H200结果不能视为当前版本或目标H20/910生产证明。"
   },
+  {
+    "id": "kv-preemption-spill-reuse",
+    "short": "CPU KV抢占写回：少量复用等大job",
+    "symptom": "抢占后TPOT抖动，下一步仅复用少量GPU block，却被大量CPU offload写回阻塞",
+    "question": "是空闲块不足，还是复用的块落入未完成大job、必须等待前序copy？",
+    "first": "固定实际引擎、模型和流量，记录victim block/owner、free queue、manager准入subset、下一step复用集合及每job提交完成；不能用KV命中率推断等待。",
+    "evidence": [
+      {
+        "name": "复用集合",
+        "look": "Core实际下一step分配、同step被覆写的urgent集合、null占位与hybrid groups。"
+      },
+      {
+        "name": "写回与fence",
+        "look": "prepare_store是否只调用一次、每job src/dst及fence、copy完成、真实带宽与等待。"
+      },
+      {
+        "name": "输出与业务",
+        "look": "完整回读/重算和前缀状态，重抢占负载下TTFT/TPOT/goodput、CPU metadata及回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "仅少量复用，等待却覆盖整次spill",
+        "next": "对照#79251 urgent先独立，其他按末token位置及8/16/32分job；核实ordinary None与empty set路径区别。"
+      },
+      {
+        "condition": "job已缩小，但完整输出或服务SLO仍异常",
+        "next": "验证真实GPU copy fence、CPU manager接受子集、状态回读和提交开销；不能把模拟块数当实测加速。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "CPU KV槽位租约与可用容量",
+        "href": "/field-guide/#cpu-kv-slot-lease-accounting",
+        "task": "区分可分配容量、pending与等待。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者真实scheduler/manager、模拟copy结果",
+        "href": "/radar/vllm-cpu-kv-preemption-spill-reuse-order-jobs/#report-evidence",
+        "task": "核对454/429/379→0的假设，非GPU实测。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "抢占分job与下一step复用",
+        "href": "/radar/vllm-cpu-kv-preemption-spill-reuse-order-jobs/#ksr-title",
+        "task": "切换urgent、group、block数，观察哪些数据真正需要等。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "CPU KV满载首miss与自驱逐",
+        "href": "/field-guide/#cpu-offload-prefix-self-eviction",
+        "task": "写回减少等待不等价于前缀可达或正确性。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：480块victim，下一step只复用4块，作者模拟copy下等待下降至0。",
+      "question": "能直接据此报线上TPOT提升？",
+      "choices": [
+        {
+          "label": "可以，等待块数下降就等于线上TPOT下降。",
+          "feedback": "模拟copy没有实际GPU fence和CPU排队。"
+        },
+        {
+          "label": "不能；先验证实际复用和copy终态，再对照完整输出及真实SLO。",
+          "feedback": "正确。只减少本次等待，不代表总copy字节或服务吞吐改善。"
+        },
+        {
+          "label": "可以取消所有fence。",
+          "feedback": "真实copy未完成时释放或覆写可能破坏KV。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79251 Draft；本站384组真实base/head Python方法，合成block表和subset。作者真实CPU scheduler/manager模拟copy；H20/910与实际SLO待验。"
+  },
+  {
+    "id": "gdn-kkt-numerical-gates",
+    "short": "GDN kernel：输出可重复却可能错",
+    "symptom": "同配置重复请求出现logprobs数值漂移、EOS异常或NaN；也可能每次输出相同却偏离参考",
+    "question": "实际执行了哪个kernel？是重复性、数值参考还是完整服务终态失败？",
+    "first": "先固定实际镜像/tag/patch、GPU/driver/Triton、模型、backend、autotune配置、输入和缓存初态；从同输入同配置重复，到独立reference，再到真实co-batch/完整stream。",
+    "evidence": [
+      {
+        "name": "运行身份",
+        "look": "实际GDN路径、tag与候选，BK/K/warps及shape；区分已合并beta后移与OPEN剪枝。"
+      },
+      {
+        "name": "重复与参考",
+        "look": "同条件多次；明确独立reference、误差容限、state；不同batch形态另测。"
+      },
+      {
+        "name": "业务准出",
+        "look": "复用既有质量suite，真实完整请求、TTFT/TPOT、灰度回滚；不以kernel基准代替服务。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "同条件结果不一致或出现NaN",
+        "next": "复核实际kernel配置与版本；H20旧#65385、H100 #67812和OPEN #65927不可混为同一版本。"
+      },
+      {
+        "condition": "结果逐bit相同但偏离独立reference",
+        "next": "仍不准出；检查精度、运算顺序与state，真实batch负控；中间差异也要看业务终态，不必反向推断必错。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "KV dtype静默精度回归",
+        "href": "/field-guide/#kv-bf16-silent-quality",
+        "task": "Ready、重复、数值正确性各有不同证据。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "H20/H100作者数值结果和tag边界",
+        "href": "/radar/vllm-gdn-kkt-repeatability-reference-serving-three-gates/#report-evidence",
+        "task": "对照不同作者/版本设备，不把小样本质量差当收益。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "独立参考与FP32舍入反例",
+        "href": "/radar/vllm-gdn-kkt-repeatability-reference-serving-three-gates/#gkd-title",
+        "task": "选择不同运算顺序，确定重复性不等于参考正确。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "FP8缩放与业务质量验收",
+        "href": "/field-guide/#glm54-fp8-scale-quality-gate",
+        "task": "在相同实际路径上绑定参考与业务终态。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：同一FP32加法顺序重复5次都得到0，独立数学reference为2^-24。",
+      "question": "如何准出？",
+      "choices": [
+        {
+          "label": "通过，因为五次逐bit相同。",
+          "feedback": "重复一致只证明固定条件稳定。"
+        },
+        {
+          "label": "不能通过reference门，定位误差；同时独立确认实际kernel路径和完整服务。",
+          "feedback": "正确。先约定容差，不能由重复性替代reference与业务验证。"
+        },
+        {
+          "label": "只看kernel吞吐提升就够了。",
+          "feedback": "吞吐不能证明输出正确或真实服务稳定。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#67812已合并beta后移、v0.36.0保留27配置；#65927 OPEN Hopper候选15；H20旧issue和H100作者实验分开。本站六排列真实CPU FP32，非GPU kernel测量。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

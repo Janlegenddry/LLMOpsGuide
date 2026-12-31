@@ -170,3 +170,5 @@ test("physical slot, lease and NIXL prep aliases are precise",()=>{assert.deepEq
 test('new fault signals resolve exactly and by category',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('freeze_gc','release'),['post-warmup-freeze-gc']);assert.deepEqual(ids('handle_float_kv_cache_compatibility','release'),['kv-bf16-silent-quality']);assert.deepEqual(ids('Triton graph OOM','performance'),['spec-triton-graph-headroom']);assert.deepEqual(ids('Triton graph OOM','cache'),[])});
 
 test('new transport and thread source signals',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('FatalTransferError','cache'),['moriio-write-terminal-peer']);assert.deepEqual(ids('UBatchAbortedError','performance'),['dbo-first-error-handoff']);assert.deepEqual(ids('UBatchAbortedError','cache'),[])});
+
+test('spill and numerical exact signal and category',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('select_chunks','cache'),['kv-preemption-spill-reuse']);assert.deepEqual(ids('GDN KKT','release'),['gdn-kkt-numerical-gates']);assert.deepEqual(ids('GDN KKT','cache'),[])});
