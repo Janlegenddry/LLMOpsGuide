@@ -283863,5 +283863,789 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-spec-decode-long-prefill-threshold-width-invariant",
+    "kind": "analysis",
+    "title": "Ascend MTP 调度稳定性：长 Prefill 阈值为何会截断投机宽度？等待/Running 与草稿 Slot 契约",
+    "summary": "OPEN #28160：v0.35.0rc1 Recompute断言、DyntraLB静默宽度不一致；候选区分prefill cap 与固定spec decode，后置缩短回退1 token。1148源片段控制、2856断言，真实NPU未验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "投机解码",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "当前候选 #28160 OPEN",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28160",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "当前b89b849ba作者291 CPU通过5跳过；不是默认scheduler。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始问题 #25699",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/25699",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "8eb7f08f component级Recompute复现，threshold2 K3。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "rc1 RecomputeScheduler",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/v0.35.0rc1/vllm_ascend/core/recompute_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "正式预发布tag旧cap与pad断言。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "rc1 DyntraLB",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/v0.35.0rc1/vllm_ascend/core/dyntra_lb_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "旧cap与draft declaration无等宽assert。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 RecomputeScheduler",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b89b849bae1527b1f2634d7c05efcc79f80c80f5/vllm_ascend/core/recompute_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "running/waiting guard及helper后fallback。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 DyntraLB",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b89b849bae1527b1f2634d7c05efcc79f80c80f5/vllm_ascend/core/dyntra_lb_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "相同guard，helper后fallback，增加assert。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base Recompute",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a25afc3a9b463e3deff33ec835ecde1c33b5e294/vllm_ascend/core/recompute_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "实际base旧片段。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base DyntraLB",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/a25afc3a9b463e3deff33ec835ecde1c33b5e294/vllm_ascend/core/dyntra_lb_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "实际base旧片段。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "上游 #74164",
+        "url": "https://github.com/vllm-project/vllm/pull/74164",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "OPEN 未合并；默认上游不是Ascend本候选覆盖。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定spec padding不应被long prefill门限裁掉；实际预算仍可限制。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选下游缩短后撤销padding，可避免最终width/draft mismatch。",
+        "sourceIndices": [
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "默认上游#74164仍OPEN；真实NPU及用户生产路径未验。",
+        "sourceIndices": [
+          0,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "为什么阈值2会导致K3崩溃？",
+      "DyntraLB为什么可能静默？",
+      "实际预算与prefill cap要怎样分开？",
+      "候选需要怎样验收真实服务？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "正式预发布tag与当前OPEN候选两个scheduler实际AST片段，配置及辅助clip stub；非真实引擎执行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "long_prefill_token_threshold 不是 MTP draft width 上限",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                8
+              ],
+              "text": "Ascend #28160 OPEN候选：两份自定义scheduler schedule()（Recompute、DyntraLB）将本来针对长prefill公平性的cap施加到已经padding的固定spec decode。K3、threshold2时waiting 1 token pad到4，却被截到2；Recompute断言失败，DyntraLB旧实现静默声明3 draft slots。候选跳过该cap，若后置encoder/clip仍截短padding则回退1 token、撤销草稿padding。默认threshold0不触发，真实常见4096/32768通常不适用；非默认scheduler不能外推。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "同是 num_new_tokens，可能代表不同的工作",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "真实等待分支为保持full CUDAGraph尺寸，在固定spec、无动态lookup、采样token>0、原始width1且当前没有prefill等前提下pad到1+K。预算不足可能等待而非降低padding。长prefill cap应该用于防止一个长prompt过多占用token预算，不是削减待校验draft。running pending drafts采用同样cap会drop草稿；真正token_budget/max_model_len等限制仍存在。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "先识别工作类型，再保证最终声明的 token width 一致",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "固定投机宽度的调度契约：padding 不是长 Prefill",
+              "caption": "仅Ascend Recompute/DyntraLB两个schedule拷贝；真实token budget、maxlen、Mamba、encoder仍可限制。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "request",
+                  "label": "waiting 1 token",
+                  "detail": "固定spec K3",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "pad",
+                  "label": "padding width=4",
+                  "detail": "1+K",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "old",
+                  "label": "旧long prefill cap=2",
+                  "detail": "pad flag仍为true",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "候选跳过prefill cap",
+                  "detail": "保持4",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "helper",
+                  "label": "encoder/clip缩短",
+                  "detail": "实际预算另验",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "assert",
+                  "label": "Recompute断言",
+                  "detail": "4≠2 engine crash",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "fallback",
+                  "label": "候选回退普通1",
+                  "detail": "无draft声明",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "running",
+                  "label": "running pending drafts",
+                  "detail": "旧trim，候选不受该cap",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "request",
+                  "to": "pad",
+                  "label": "padding"
+                },
+                {
+                  "from": "pad",
+                  "to": "old",
+                  "label": "旧"
+                },
+                {
+                  "from": "pad",
+                  "to": "new",
+                  "label": "候选"
+                },
+                {
+                  "from": "old",
+                  "to": "assert",
+                  "label": "use site"
+                },
+                {
+                  "from": "new",
+                  "to": "helper",
+                  "label": "后置"
+                },
+                {
+                  "from": "helper",
+                  "to": "fallback",
+                  "label": "非完整宽度"
+                },
+                {
+                  "from": "running",
+                  "to": "new",
+                  "label": "不同分支"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "真实分支对照",
+              "columns": [
+                "阶段",
+                "旧实现",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "waiting padding",
+                    "1+K后无条件threshold cap",
+                    "not pad_spec_decode才cap"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "running",
+                    "pending drafts也受threshold",
+                    "not request.spec_token_ids才cap"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "下游helper截短",
+                    "非Mamba路径可能保留pad flag",
+                    "若非完整1+K，改为1且pad=False；零长度走skip"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "最终use site",
+                    "Recompute assert；DyntraLB无assert",
+                    "两个均assert等宽并声明K个-1"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真正预算",
+                    "token/input budget、maxlen等仍可截断",
+                    "不保证任何场景固定宽度"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                8
+              ],
+              "text": "Mamba aligned split中的特殊恢复或一token回退仍存在，本候选新增的是非Mamba等其他helper之后的宽度门。默认上游Scheduler的#74164仍OPEN，当前两个Ascend分支不是默认上游修复。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实际旧 rc1 与当前候选源片段，作者 CPU 测试与本站边界分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "原问题8eb7f08f组件复现：K3、threshold0正常4 rows/3 slots，threshold2得到2 rows并断言失败。当前b89b849ba作者基于vLLM v0.36.0运行三份scheduler CPU测试291通过、5跳过；早期head另有1975通过36环境失败，不应把不同head混作当前全部通过。没有真实NPU或完整模型吞吐实测。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "本站提取base、head、v0.35.0rc1两个schedule()的真实padding、running/waiting cap、running budget min及draft slice、waiting最终use site与候选helper回退AST片段。模拟辅助clip，非完整scheduler/真实KV/encoder/执行器。1008 waiting参数组合、140 running组，2856断言；合成门包括threshold1（实际alignment1要求>1，不推荐配置），真实其他配置门需验。各旧版本Recompute84组断言、DyntraLB84组width/declared mismatch，候选在本控制均为0；不是生产故障率。"
+            },
+            {
+              "type": "table",
+              "caption": "源码控制 K3、threshold2、预算8",
+              "columns": [
+                "分支",
+                "旧rc1",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "waiting 无辅助截短",
+                    "Recompute width2断言；Dyntra width2声明3",
+                    "width4声明3"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "waiting helper截到2",
+                    "Recompute断言；Dyntra不等宽声明",
+                    "width1声明0，普通decode"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "running pending3",
+                    "width2，仅1 draft",
+                    "width4，3 drafts"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实预算只给2",
+                    "running仍可只调度2",
+                    "仍只调度2，不是阈值导致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "不是所有 clip 都该恢复为4",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "如果真正输入预算不足，强行恢复4会超过预算；如果后置helper使padding不完整且正长度，候选回到普通1 token而不是继续声明K个draft；保持有效性优先于CUDA图命中。真实部署应区别cap导致的损失、实际budget不足和正常回退，匹配模型和负载比较接受长度/TPOT、吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "运营排查：实际 scheduler 变体、阈值及 draft 声明",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离取证",
+              "columns": [
+                "阶段",
+                "证据",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际配置",
+                    "engine tag+真实scheduler类、K/dynamic spec、threshold、chunk配置",
+                    "threshold0反例；不要把默认scheduler当recompute"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "每步width",
+                    "request kind、pending drafts、padding flag、threshold前后及helper/预算后width",
+                    "检查最终width与draft declaration一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实执行",
+                    "graph shape、KV allocation、scheduler/worker/sampler完整终态",
+                    "不崩溃、不静默丢slot；缺预算正确回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "同长短请求混合、完成请求、TPOT、TTFT、goodput及回滚",
+                    "确认prefill cap仍公平，非泛化NPU收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "固定 threshold 和 draft 值的对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小测试",
+              "columns": [
+                "场景",
+                "变量",
+                "检查"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "waiting decode",
+                    "K3 t0/2/3/4，预算不足与足量",
+                    "width/draft slot契约"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "running pending",
+                    "K3 t2 与真预算2分别",
+                    "cap不裁稿，预算仍可裁"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "长prefill",
+                    "真实长prompt同轮mixed",
+                    "cap仍控制，公平性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "encoder/clip/Mamba/dynamic",
+                    "同真实目标路径，正短/零长",
+                    "正确回退1/等待，不声明缺失slots"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "CPU片段验证≠当前正式上线",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据矩阵",
+              "columns": [
+                "已有",
+                "未证",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者291 CPU＋本地1148组",
+                    "真实NPU完整服务",
+                    "目标镜像/调度器重测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "rc1两个代码拷贝",
+                    "默认上游行为修复",
+                    "核对#74164及实际tag"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "幅度与草稿条目",
+                    "GPU图、实际输出与性能",
+                    "同负载固定随机种子、完整终态及回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "当前OPEN非正式修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                8
+              ],
+              "text": "当前head b89b849bae1527b1f2634d7c05efcc79f80c80f5 base a25afc3a9b463e3deff33ec835ecde1c33b5e294。作者CPU测试针对指定实现，本站是实际AST片段+stub，不运行NPU、allocator、encoder、Mamba、完整调度或sampler。用户目标实际部署未验；不建议凭该候选直接改线上threshold或版本。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
