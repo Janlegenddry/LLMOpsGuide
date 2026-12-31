@@ -57,6 +57,11 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('MIA tool wait','cache'),['agent-tool-wait-prefetch']);
  assert.deepEqual(ids('MIA tool wait','release'),[]);
  assert.deepEqual(ids('answer_tokens=0','request'),['thinking-empty-answer']);
+ assert.deepEqual(ids('completion_tokens>0 no content','request'),['thinking-empty-answer']);
+ assert.deepEqual(ids('XTML EOF','request'),['stream-final-contract']);
+ assert.deepEqual(ids('XTML EOF','cache'),[]);
+ assert.deepEqual(ids('Kimi K3 空响应','request'),['stream-final-contract','thinking-empty-answer']);
+ assert.deepEqual(ids('Kimi K3.2 空响应','request'),[]);
  assert.deepEqual(ids('PLE short conv','cache'),['pd-replicated-checksum']);
  assert.deepEqual(ids('PD PP flush','cache'),['pd-pp-poll-flush']);
  assert.deepEqual(ids('910B SDMA','performance'),['ascend-moe-sdma-prefill']);

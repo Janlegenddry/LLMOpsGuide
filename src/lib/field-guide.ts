@@ -329,6 +329,12 @@ export const fieldPaths: FieldPath[] = [
         "title": "SGLang 流式交付与取消双门禁",
         "href": "/radar/sglang-stream-delivery-cancellation-gate/#report-acceptance",
         "task": "分别检查正常完成、取消结算、直连/网关；12月30日补充同一输出不同chunk下的工具与文本事件顺序、尾缀保真。"
+      },
+      {
+        "stage": "源码复验",
+        "title": "Kimi K3：XTML EOF 与空最终答复",
+        "href": "/radar/vllm-kimi-k3-empty-response-xtml-eof-gates/#report-acceptance",
+        "task": "先固定 K3 模板/解析器、tool_choice、include_reasoning及终态；分别验证公开正文、已提交工具参数完整性和隐私负控，结构标记或生成token计数不是有效答复。"
       }
     ],
     "quiz": {
@@ -1351,6 +1357,7 @@ export const fieldPaths: FieldPath[] = [
       {stage:'公开案例',title:'作者旧分支H200 empty answer probe',href:'/radar/sglang-thinking-answer-reserve-loop-guard-contract/#report-evidence',task:'核对14/16→0/16、GPU旧部署分支与当前CPU验证，保留ignore_eos非触发反例。'},
       {stage:'动手验证',title:'预算与闭合反例',href:'/radar/sglang-thinking-answer-reserve-loop-guard-contract/#report-experiments',task:'复算显式2000覆盖2048*默认动态1536、自然闭合以及不能触发的worker。'},
       {stage:'补充反例',title:'流式工具参数字面think所有权',href:'/radar/sglang-literal-think-tool-boundary-contract/#report-mechanism',task:'验证模型已经输出的有效正文是否被parser误分类，不能把解析bug与思考预算混为同一个问题。'},
+      {stage:'源码复验',title:'Kimi K3：生成token但没有公开答复',href:'/radar/vllm-kimi-k3-empty-response-xtml-eof-gates/#report-experiments',task:'用相同公开合成片段对比自动/禁用工具策略、流式/非流式和length/EOF；不把结构标记、隐藏思考或不完整工具当作业务答复。'},
     ],
     quiz:{context:'教学：max_new_tokens2048，默认reserve512；请求显式thinking_budget2000且无server hard cap。',question:'候选实际预算是多少？',choices:[
       {label:'1536，显式预算只能收紧。',feedback:'实际源码显式值优先，不一定只收紧动态预算。'},
