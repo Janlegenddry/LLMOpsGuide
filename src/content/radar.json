@@ -292124,5 +292124,693 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-renderer-prefix-token-cache-oversize-admission",
+    "kind": "analysis",
+    "title": "vLLM CPU Prefix Token Cache：单个超长 prompt 为什么挤掉已有缓存，如何限制 ID 预算？",
+    "summary": "OPEN #79318：作者 Qwen tokenizer 6000 ID 预算，8409 长请求旧版超限、候选拒绝写入但不拒绝请求；本站1152次真实BPE配对编码，GPU KV独立。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "KV Cache",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79318 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79318",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者 Qwen3-14B tokenizer 和单 RTX PRO5000 paired HTTP 测试，非生产吞吐。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 renderer prefix token cache",
+        "url": "https://github.com/vllm-project/vllm/blob/f271ef243627f4434b5d29702c8b0ec6828d6eae/vllm/renderers/prefix_token_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "超预算在插入前返回；LRU、digest、supersede、兼容性与初始全量校验。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base 实现",
+        "url": "https://github.com/vllm-project/vllm/blob/09601dcd04a1f2489a92a18db54674a3ae0f03ab/vllm/renderers/prefix_token_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "插入后回收但至少保留一条 entry，超预算可保留。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定测试",
+        "url": "https://github.com/vllm-project/vllm/blob/f271ef243627f4434b5d29702c8b0ec6828d6eae/tests/renderers/test_prefix_token_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "逐次验证预算、ID 相等以及超大请求不改变保留 ID 数。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者测试基线",
+        "url": "https://github.com/vllm-project/vllm/commit/b923a4fc25d95cab6e05ef895d439924e512ee72",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者全服务 Python 源码基线，v0.36.0 wheel native extensions。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "配置引入历史",
+        "url": "https://github.com/vllm-project/vllm/commit/75efa5ecc6eab8beb69d11018f8ae241d052be3d",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "可配置 token 预算和0禁用，不是 GPU KV Cache。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "CPU renderer token cache 预算不是 GPU KV Cache；超预算跳过插入不截断请求。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者真实Qwen paired测试下长短 follow-up TTFT有方向相反的变化，不是生产吞吐证明。",
+        "sourceIndices": [
+          0,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "待实际目标硬件、tokenizer、路由和高并发服务验收。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "CPU renderer cache与GPU prefix KV哪里不同？",
+      "为什么单个超大prompt可破坏LRU预算？",
+      "超长请求仍能完整返回IDs吗？",
+      "如何同时验预算、正确性和真实业务延迟？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者真实Qwen tokenizer/PRO5000单客户端 HTTP；本站 exact Python class + 真实BPE，非GPU或真实模型服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "一个长 prompt 为什么能挤掉整个 CPU token ID cache？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "vLLM #79318 OPEN：renderer 的 CPU prefix token cache 在旧逻辑中先插入新 entry，再按 LRU 删除但至少保留一条。若新 prompt 独占超过预算，旧 entries 被清空，新 prompt 仍超预算驻留。候选在完成 token IDs 计算与校验之后、插入之前判断 len(ids)>max_tokens，直接返回完整 IDs。作者 Qwen3-14B tokenizer 预算6000 IDs：先4209，后8409；旧保留8409，候选保留4209，输出 IDs 与禁用缓存一致。注意这里不是 GPU KV Cache。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "Renderer prefix token cache 与引擎 prefix KV Cache 不可混用",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                5
+              ],
+              "text": "renderer 缓存的是 CPU tokenizer 已编码整数 ID。在原始文本特殊 added-token 边界构建 rolling digest；新 prompt 命中最深的合法边界，拷贝可复用 ID，只让 tokenizer 编码后缀。GPU APC 则缓存模型各层 attention K/V，是否命中由引擎自身决定。默认 renderer 预算32 Mi IDs，源码 array(\"i\") 注释每 ID 4 字节，约128 MiB ID payload，不是整个进程内存上限：digest、list、metadata、临时编解码以及并发都另计。0 表示禁用。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "预算判断在计算结果之后、写入缓存之前",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "CPU renderer token ID cache 与 GPU prefix KV Cache 是两条独立链",
+              "caption": "配置约束的是 CPU 已保留 ID 数，不是限制上下文长度、GPU KV容量或进程RSS。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "text",
+                  "label": "渲染后的 prompt",
+                  "detail": "完整历史对话文本",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "cut",
+                  "label": "added token 边界",
+                  "detail": "rolling digest lookup",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "token",
+                  "label": "CPU tokenizer",
+                  "detail": "复用 ID + encode 后缀",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "verify",
+                  "label": "前8次 whole encode",
+                  "detail": "ID 不一致关闭",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "budget",
+                  "label": "预算 token IDs",
+                  "detail": "超预算不插入",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "lru",
+                  "label": "LRU / supersede",
+                  "detail": "仅保留合规 entry",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "engine",
+                  "label": "完整 token IDs",
+                  "detail": "GPU prefill / KV 独立",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "text",
+                  "to": "cut",
+                  "label": "CPU"
+                },
+                {
+                  "from": "cut",
+                  "to": "token",
+                  "label": "deepest cut"
+                },
+                {
+                  "from": "token",
+                  "to": "verify",
+                  "label": "完整 IDs"
+                },
+                {
+                  "from": "verify",
+                  "to": "budget",
+                  "label": "通过"
+                },
+                {
+                  "from": "budget",
+                  "to": "lru",
+                  "label": "可缓存"
+                },
+                {
+                  "from": "budget",
+                  "to": "engine",
+                  "label": "超预算亦返回"
+                },
+                {
+                  "from": "lru",
+                  "to": "engine",
+                  "label": "返回 IDs"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "固定源码关键分支",
+              "columns": [
+                "阶段",
+                "实际行为",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "maybe_create",
+                    "仅支持合法 raw added token 与 tokenizer 配置，0 关闭",
+                    "lstrip/rstrip/single_word 等拒绝；并非所有 renderer 都走该缓存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "lookup",
+                    "rolling digest 最深 cut，缓存 ID 拷贝，LRU hit move_to_end",
+                    "超预算请求也可能先更新已有 entry 的 LRU 顺序"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "编码与校验",
+                    "encode_batch_fast 后缀；初始8次 full encode 比对",
+                    "ID 不匹配会禁用缓存并返回 whole encode"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "超预算",
+                    "先完整计算 IDs，再跳过新 entry 写入",
+                    "不是拒绝请求/截断 prompt，也不限制瞬时编码内存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常插入",
+                    "supersede ≥90% 旧 entry 后回收，再 LRU 直到预算内",
+                    "不保证缓存一定命中；命中的是 CPU ID，非 GPU KV"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实 tokenizer / HTTP 对照与本站独立 CPU 源码执行",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "作者单 RTX PRO5000，Qwen3-14B BF16、decode CUDA Graph，Python b923a4f 源码 + v0.36.0 native wheel；普通 Qwen chat 在此版本绕过此缓存，作者启用 prompt embeds 并验证每请求 cache 调用。每轮四个顺序请求各32输出 token，报告128输出 token / 四个HTTP总时间中位数。88个配对请求输入/生成 IDs 和 GPU KV hit count 相同。长 follow-up 少复用8406 ID，暖 GPU KV 下 TTFT +6.64ms；短 follow-up 保留前缀，TTFT −3.40ms，10对均成立；冷 GPU KV +5.28/−2.54ms。此为单客户路径，不是吞吐压力测试。"
+            },
+            {
+              "type": "table",
+              "caption": "作者配对数据：仅此业务结构",
+              "columns": [
+                "预算 / GPU KV",
+                "配对轮",
+                "原 tok/s",
+                "候选 tok/s"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "默认33,554,432 / warm",
+                    "6",
+                    "39.180",
+                    "39.183"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "6000 / warm",
+                    "10",
+                    "39.058",
+                    "39.020"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "6000 / cold",
+                    "6",
+                    "18.242",
+                    "18.238"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "本站独立执行 exact base/head Python 完整 PrefixTokenCache 类及 maybe_create，真实 tokenizers 0.22.2 BPE + regex 2026.9.29、真实 hash/array/LRU，只有 vLLM logger 和 HF wrapper shim，统计 backend 实际批量与全量编码 chars；人工构造 ASCII prompt/added tokens。96组场景×6请求×2版本=1152次实际编码，全部 IDs 与真实 whole encode 逐项相等。旧168次保留 ID 数超预算，候选0次；16组两版本创建门禁（0、rstrip、split_special_tokens）符合预期。verify_left=0/8 是明确测试控制；直接调用 encode（合成短文本未走 MIN_CHARS=16384 的 applies 门槛），未运行实际 vLLM server、Qwen tokenizer 或 GPU。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "保住小请求的 CPU 缓存，不保证大请求 follow-up 更快",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "超预算 entry 不插入后，大请求下一轮可能需要重新编码更多字符，但短请求的缓存更稳定；作者成对数据恰有 TTFT 此消彼长。实际 RSS 仍取决于临时 ID、digest 与并发；若需要内存门禁，还要观测 renderer RSS、CPU encode 时间和请求混合分布。缓存计数不能替代 GPU KV hit、完整请求成功率、TPOT或SLO goodput。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "先确认到底命中的是哪层 cache",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "推理服务验收门禁",
+              "columns": [
+                "层",
+                "证据",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CPU renderer 路径",
+                    "引擎版本、tokenizer 类型、cache实际调用、max_tokens",
+                    "路径确实启用，不能只看启动参数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "缓存端约束",
+                    "保留 ID 数每次请求后不超预算、entry 与digest一致",
+                    "超预算返回完整 IDs，既有 entries 不被误清空"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "编码正确性",
+                    "禁用cache vs开启cache的完整 input IDs、生成 IDs",
+                    "覆盖多轮/特殊token、长输入与边界"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "生产",
+                    "混合短长请求 CPU 时间/RSS、TTFT P95/TPOT、GPU KV hit、goodput",
+                    "同流量/版本/并发配对，分层分析并保留回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "分开测 CPU tokenizer 与 GPU cache",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小实验",
+              "columns": [
+                "条件",
+                "观察",
+                "不应推断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0预算 vs正预算",
+                    "是否实际构建 CPU缓存",
+                    "不能推断GPU APC关闭"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "单prompt超预算",
+                    "完整ID、保留数量及后续small hit",
+                    "不能推断拒绝或截断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "A→B超长→B+→A+",
+                    "LRU、重编码 chars、TTFT成对",
+                    "字符量不等于实际延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "合法与不合法 added token",
+                    "maybe_create/初次校验",
+                    "不能推广所有tokenizer"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "warm/cold GPU KV 独立控制",
+                    "CPU与GPU时钟、相同真实请求",
+                    "不由CPU cache 推算吞吐"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "证据收敛：预算与正确性先于性能口号",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立证据级别",
+              "columns": [
+                "已有",
+                "未验证",
+                "判定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者真实Qwen tokenizer及单GPU HTTP paired",
+                    "高并发、多租户/H20/910",
+                    "真实工作负载验证后再推全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "本站1152次CPU真实BPE编码、16创建门禁",
+                    "真实模型tokenizer、异步竞争与实际RSS",
+                    "只证明固定源码测试条件"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者164 passed/8 deselected",
+                    "缺HF fixtures和完整 CI状态",
+                    "OPEN候选，不是正式版本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选与正式版本明确分离",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "固定 head f271ef243627f4434b5d29702c8b0ec6828d6eae，base 09601dcd04a1f2489a92a18db54674a3ae0f03ab。作者原始回归仅测试改动会保留2157>2000，修复后164 passed/8 deselected；缺HF fixture。本站没有在 H20、昇腾910、用户 AIGW 或真实模型服务执行；等待合入版本与目标工作负载验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
