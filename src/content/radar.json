@@ -253270,5 +253270,686 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pd-prefill-ready-result-before-launch",
+    "kind": "analysis",
+    "title": "SGLang #63346：Prefill 已算完，为什么 KV 还不发送？跨 Rank 就绪投票与 P/D 首响应",
+    "summary": "开放候选把已就绪的上一批结果提前处理。作者GB300 burst首响应240.6→149.2ms，吞吐不变，另有513-token Decode stall未解决。本站固定AST 256组合与5定向边界，分离stage等待、真实端到端SLO和生产准出。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "故障分析",
+      "服务调度",
+      "KV Cache"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63346 先处理就绪 Prefill 结果",
+        "url": "https://github.com/sgl-project/sglang/pull/63346",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "开放PR；作者两GB300节点1P1D、TP4/EP4、NCCL RMA插件实验；另有未解决513 token stall。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定旧 overlap loop",
+        "url": "https://github.com/sgl-project/sglang/blob/67f19a30b0c1d0c17b55734ad3fee5fe66bef886/python/sglang/srt/disaggregation/prefill.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "旧launch-first处理顺序和readiness MIN vote。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 overlap loop",
+        "url": "https://github.com/sgl-project/sglang/blob/d42e8414bc04abf212ad3a3524a0ea007741b43f/python/sglang/srt/disaggregation/prefill.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "候选在选batch后先处理可退休的pending，跳过后续重复处理。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 CPU测试",
+        "url": "https://github.com/sgl-project/sglang/blob/d42e8414bc04abf212ad3a3524a0ea007741b43f/test/registered/unit/disaggregation/test_prefill_result_polling.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "粗/细WAR barrier、完成/未完成copy及launch顺序的作者测试。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者实验依赖 NCCL RMA 插件",
+        "url": "https://github.com/sgl-project/sglang/pull/62650",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者服务实验基于该插件commit，不等于本PR在main独立部署实测。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定源码候选在支持条件且所有TP rank copy就绪时提前处理上一批，清空pending防止重复。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "等待KV post阶段可能影响burst首响应；作者GB300数据不是H20或实际生产收益。",
+        "sourceIndices": [
+          0,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "513-token stall原因、目标生产镜像及完整SLO未验证。",
+        "sourceIndices": [
+          0,
+          2,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "为何A已完成但KV post还没有发生？",
+      "TP MIN readiness怎样限制提前退休？",
+      "为何首响应改善不等同吞吐提升？",
+      "513-token stall应如何独立复验？"
+    ],
+    "related": [
+      {
+        "title": "现场排障路径",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "LPM负载估算与真实计算",
+        "path": "/radar/sglang-lpm-fresh-head-load-snapshot-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定base/head Python AST：完整单轮overlap Prefill loop及readiness/support helper、合成事件/队列/MIN spy，作者独立GB300数据，无本地GPU或生产测试。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "首响应早91ms，但吞吐没有增加",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "SGLang开放#63346针对P/D Prefill overlap：A已完成host copy，旧循环仍先执行下一批B forward，再处理A并提交KV。作者32请求burst单请求/forward，旧0/31次在下一forward前post KV，候选31/31。两GB300, 1P1D、各TP4/EP4、NCCL RMA plugin：burst最快TTFT 240.6→149.2ms，p50 1811→1751ms；全8 GPU输出220.4 tok/s/GPU不变。不是每个请求节省91ms。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "特别要保留作者未解决的513-token串行检索probe：两次新部署在Decode Event.synchronize卡住；旧另一个混长probe也卡，运行协议不同，不能归为同一根因，也不能说候选导致或解决此stall。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "Overlap不代表结果处理一定及时",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "GPU采样结束、host copy event就绪、scheduler处理结果、KV post、transfer ACK、Prefill资源释放、Decode接管是不同里程碑。旧循环在选batch并launch后处理 oldest；下一forward很长时，即使旧结果已可处理，未提交KV的窗口仍可能拉长。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者Nsight采样以同一host时钟记录部分阶段，独立于不录制的服务压测；采样结束不是实际copy_done.query()，ACK到释放仍可能与Decode重叠。不能直接加总中位数当端到端TTFT。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "不是看到本rank ready就可以先发送",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "P/D overlap：A的KV发送何时开始？",
+              "caption": "源代码时序与作者独立Nsight记录；图不代表统一设备时钟或真实测量时长。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "Prefill A",
+                  "detail": "GPU采样完成 + host copy",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "旧：Launch B",
+                  "detail": "长forward可挡住A的结果处理",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "old",
+                  "label": "处理 A / KV post",
+                  "detail": "约1个forward延迟",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "d",
+                  "label": "Decode A",
+                  "detail": "接收KV→首token",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "vote",
+                  "label": "候选：MIN vote",
+                  "detail": "DP=CP=1、非投机、非dLLM",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "early",
+                  "label": "提前处理 A",
+                  "detail": "copy all-ready、非continuing chunk",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "launch",
+                  "label": "Launch B",
+                  "detail": "下一批仍按原路径",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "pending",
+                  "label": "未就绪/continuing",
+                  "detail": "保留launch-first",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "旧顺序"
+                },
+                {
+                  "from": "b",
+                  "to": "old",
+                  "label": "结果处理"
+                },
+                {
+                  "from": "old",
+                  "to": "d",
+                  "label": "KV交接"
+                },
+                {
+                  "from": "a",
+                  "to": "vote",
+                  "label": "候选分支"
+                },
+                {
+                  "from": "vote",
+                  "to": "early",
+                  "label": "全rank ready"
+                },
+                {
+                  "from": "early",
+                  "to": "launch",
+                  "label": "只退休一次"
+                },
+                {
+                  "from": "early",
+                  "to": "d",
+                  "label": "提前post"
+                },
+                {
+                  "from": "vote",
+                  "to": "pending",
+                  "label": "未满足条件"
+                },
+                {
+                  "from": "pending",
+                  "to": "old",
+                  "label": "走原路径"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "候选入口 poll_before_launch = _supports_result_wait_polling() and attn_dp_size == 1。支持条件 CP=1、spec_algorithm.is_none()、is_generation、dllm_config is None。仅有next batch且pending存在、pending.batch.chunked_req is None时测试copy_done。原始readiness state为0未提交、1未完成、2完成；TP shard>1以CPU group MIN，0抛异常、1保留launch-first、2允许早处理。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "候选popleft后process_batch_result，pending=None；后面的通用结果等待/处理不会再处理该A。细WAR barrier在launch后、粗barrier在处理/transfer_poll之后；未就绪或continuing chunk仍走旧次序。仅抽取overlap Prefill loop，不意味着PP或Decode路径被修改。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者服务数据：拥挤首响应改善，ACK并未加速",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者：3轮中位数，8192未缓存输入、256输出；每轮3隔离+32 burst",
+              "columns": [
+                "配置",
+                "C1 p50 TTFT ms",
+                "C32 min TTFT ms",
+                "C32 p50 TTFT ms",
+                "C32 p50 TPOT ms",
+                "输出 tok/s/GPU"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "旧",
+                    "122.9",
+                    "240.6",
+                    "1811.0",
+                    "5.65",
+                    "220.4"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "仅P禁Overlap",
+                    "123.4",
+                    "134.6",
+                    "1763.9",
+                    "5.62",
+                    "221.7"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选",
+                    "122.5",
+                    "149.2",
+                    "1751.0",
+                    "5.60",
+                    "220.4"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者Nsight独立运行",
+              "columns": [
+                "阶段",
+                "旧 ms",
+                "候选 ms"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "末rank采样→首KV post",
+                    "121.37",
+                    "6.16"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "首→末rank KV post",
+                    "8.78",
+                    "0.27"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "最慢rank自己post→ACK",
+                    "2.19",
+                    "2.79"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "末ACK→Prefill释放",
+                    "126.62",
+                    "118.03"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "本站执行固定base/head完整 event_loop_overlap_disagg_prefill、实际support及readiness helper AST，但用合成事件、TP MIN mock、队列和处理spy，只运行一轮、关闭持续input/transfer/hicache polling。256组合中2组提前处理（粗/细barrier各1）；每组处理A仅一次、保留B深度，5个定向边界含未提交/TP1/非generation/dLLM。0态候选直接抛错是人工违反copy提交契约，旧模拟handler未做GPU同步，不可判真实旧链安全。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "早处理与下一批发射是竞争关系",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "TP>1会增加CPU collective；process A可能推迟B launch。旧到候选的吞吐相同，P禁Overlap反而最快首响应134.6ms；候选p50 TTFT比禁Overlap稍好。根据匹配workload的尾延迟、完整成功和有效吞吐决定，不把一个burst统计推广到持续负载。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "作者123 CPU tests、172 subtests、独立双进程Gloo readiness vote，以controlled copy events验证一致路径且只处理一次。但PR作者性能实验使用另一个具体提交a8f6ec36d69509aa41eed2b65b0e55be3d3827d4和NCCL RMA plugin，本站读取的最新head不同，测试覆盖与生产稳定性仍需独立验证。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "运维定位：采样结束后，KV post为何迟迟不出现",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "按request/attempt与prefill/decode role对齐：最后GPU采样、host ready、pending FIFO头、各TP rank MIN、next launch、KV post、ACK、释放和首token。若GPU sampling→post大而post→ACK小，重点检查scheduler结果退休，不要先判RDMA带宽。若post→ACK大再查网络/transfer；若完整输出失败/卡住，单独回放终态和Decode。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "保留相同版本、输入分布/chunk/spec/DP CP、网络插件、warmup缓存、burst与持续流量，分别看C1、C32 min/p50/p95 TTFT、TPOT、完成率、goodput、CPU vote与B launch间隔。加可取消/故障/retry和513 token case独立重复。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "四个对照：就绪分支、推进、真实流量、恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立验收矩阵",
+              "columns": [
+                "实验",
+                "负控",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "TP readiness",
+                    "本rank ready、peer pending；0态（仅隔离fixture）",
+                    "全rank一致、结果只消费一次、拒绝未提交"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "拓扑/序列",
+                    "DP>1、CP>1、spec、dLLM、continuing chunk、无next",
+                    "不早退、不丢结果与WAR顺序"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "匹配服务",
+                    "旧、P禁Overlap、候选；相同混长与burst",
+                    "stage时间线、p95 SLO、完整输出、goodput"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "稳定性",
+                    "513 token串行、长短混合、取消与重启",
+                    "实际故障定位、无遗漏、独立回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "当前证据不能将开放PR直接升生产",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "四门",
+              "columns": [
+                "门",
+                "目前证据",
+                "缺失"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "调度语义",
+                    "作者CPU/Gloo、本站固定AST合成分支",
+                    "真实设备copy/队列/锁与所有受支持配置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务完整",
+                    "作者105请求各256 tokens、8检索token精准",
+                    "513-token stall未解决及全面质量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务收益",
+                    "作者单负载GB300 burst中位数",
+                    "持续混长、尾部SLO、H20/910目标环境"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "交付回滚",
+                    "开放候选，CI进行中",
+                    "最终合并版本、独立影像和灰度恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "作者环境、固定源码、本站fixture必须分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "固定 base 67f19a30b0c1d0c17b55734ad3fee5fe66bef886，head d42e8414bc04abf212ad3a3524a0ea007741b43f。本站CPU spy将MIN替换为合成peer状态，无实际collective/传输/CUDA/引擎，保持单轮和关闭持续polling。作者实验依赖GB300插件，未验证H20/910；开放PR未证明生产上线或故障已解决。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
