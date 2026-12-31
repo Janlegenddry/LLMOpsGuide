@@ -292812,5 +292812,804 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-jinja-http400-prometheus-5xx-middleware-contract",
+    "kind": "analysis",
+    "title": "vLLM 稳定性指标陷阱：HTTP 400 为什么被 Prometheus 记成 5xx？Jinja 模板异常分桶",
+    "summary": "OPEN #79321：内外层 handler 边界让真实HTTP400错记5xx；本站506次 ASGI 实测，77次真实Jinja错桶纠正、真实5xx不变，生产未验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79321 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79321",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者 CPU-only real build_app 14项回归及 malformed template before/after；完整 renderer suite未在本地收集。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "问题 #79308",
+        "url": "https://github.com/vllm-project/vllm/issues/79308",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "HTTP400与Prometheus 5xx不一致。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base exception registration",
+        "url": "https://github.com/vllm-project/vllm/blob/33e7ce744cee2aa5603aa451550c5b8e8d8067f1/vllm/entrypoints/serve/exception_handling/register.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "TemplateError未注册；通用Exception位于ServerErrorMiddleware。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 candidate registration",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/vllm/entrypoints/serve/exception_handling/register.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "Jinja2 TemplateError注册到内部ExceptionMiddleware。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 create_error_response",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/vllm/entrypoints/serve/exception_handling/error_response.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "MRO类名TemplateError匹配400，其他真实server错误相应5xx。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 hf renderer",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/vllm/renderers/hf.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "resolve_chat_template_kwargs parse错误新增捕获与VLLMValidationError转换。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定真实 metrics instrumentator接入",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/vllm/entrypoints/serve/instrumentator/metrics.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "真实Instrumentator及Registry middleware配置。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定回归测试",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/tests/entrypoints/unit_tests/serve/exception_handling/test_http_status_metrics.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "HTTP状态、metric bucket双端检查。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定上游依赖约束",
+        "url": "https://github.com/vllm-project/vllm/blob/d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9/requirements/common.txt",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "FastAPI>=0.133,<0.137、Starlette>=1.0.1、instrumentator>=8.0.0。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "真实Jinja TemplateError 注册到内层后可以先得到正确HTTP400，再由指标中间件记录4xx。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "修复分桶不改变测试HTTP实际状态；真实5xx不变，同名非Jinja类是独立边界。",
+        "sourceIndices": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实网关、用户生产、流式业务完成语义和错误预算影响待验证。",
+        "sourceIndices": [
+          0,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "HTTP状态与Prometheus状态为什么可能不一致？",
+      "Jinja parse和render异常路径哪里不同？",
+      "怎样区分真正5xx与误计5xx？",
+      "如何设计发布前双端状态门禁？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者真实build_app候选CPU测试；本站固定异常源码+真实ASGI/registry/Jinja/Pydantic、HF和engine部分stub，非生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "HTTP400 与引擎 5xx 指标可能不一致，先检查 middleware 边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "vLLM #79321 OPEN：Jinja2 TemplateError 及子类被 create_error_response 映射为400，但旧版未在内层 ExceptionMiddleware 注册该类。异常穿过 PrometheusInstrumentatorMiddleware 时先记5xx，外层 ServerErrorMiddleware 再将其转为HTTP400。候选注册 TemplateError，另在 resolver 的 parse 错误转 VLLMValidationError。作者新增两个 metric tests，base 2 failed/12 passed，候选14 passed；不是服务器根因全部归客户端，也不是网关真实 SLO 立即改善。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "引擎指标、AIGW 实际响应和业务完成是三种不同证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                6
+              ],
+              "text": "raw TemplateError→400 的 error mapping 本已存在。若指标在外层 handler 转换前记录，则 HTTP400 和内部5xx同时合理地反映不同层的观察点，却不能直接拿内部bucket算服务器可用性。正确方式是同请求ID、同路由、同时间窗对齐 HTTP返回、Prometheus delta、error body code 和业务终态；服务端配置/模板发布错误也可能恰好返回400，不宜全归客户端。流式在首header发出后另有终态语义，本站本次仅非流式本地ASGI。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "两处修复：注册异常类，parse 异常显式转换",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "相同 HTTP400，为什么 Prometheus 却记为5xx？",
+              "caption": "内层 exception handler 与外层兜底 handler 的相对顺序决定指标何时、用哪个状态记录。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "req",
+                  "label": "请求 / chat template",
+                  "detail": "Jinja parse 或 render",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "route",
+                  "label": "Endpoint",
+                  "detail": "TemplateError",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "inner",
+                  "label": "内层 ExceptionMiddleware",
+                  "detail": "候选 TemplateError 已注册",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "metric",
+                  "label": "Prometheus 中间件",
+                  "detail": "记录看到的 status",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "outer",
+                  "label": "外层 ServerErrorMiddleware",
+                  "detail": "base raw exception fallback",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "wire",
+                  "label": "实际 HTTP / error JSON",
+                  "detail": "都可能是400",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "slo",
+                  "label": "SLO / 告警",
+                  "detail": "按实际bucket与wire对账",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req",
+                  "to": "route",
+                  "label": "输入"
+                },
+                {
+                  "from": "route",
+                  "to": "inner",
+                  "label": "候选捕获"
+                },
+                {
+                  "from": "inner",
+                  "to": "metric",
+                  "label": "400 response"
+                },
+                {
+                  "from": "route",
+                  "to": "metric",
+                  "label": "旧异常外抛"
+                },
+                {
+                  "from": "metric",
+                  "to": "outer",
+                  "label": "旧先记5xx"
+                },
+                {
+                  "from": "outer",
+                  "to": "wire",
+                  "label": "旧后返回400"
+                },
+                {
+                  "from": "inner",
+                  "to": "wire",
+                  "label": "400"
+                },
+                {
+                  "from": "metric",
+                  "to": "slo",
+                  "label": "metric"
+                },
+                {
+                  "from": "wire",
+                  "to": "slo",
+                  "label": "wire"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "真实异常路径",
+              "columns": [
+                "场景",
+                "base",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "直接 Jinja TemplateError/subclass",
+                    "外层fallback: 400 wire / 5xx metric",
+                    "内层捕获: 400 wire / 4xx metric"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "resolve_chat_template_kwargs parse",
+                    "在此前 try 外发生，raw TemplateSyntaxError/AssertionError",
+                    "新增捕获，再转VLLMValidationError，原因保留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "apply_chat_template render异常",
+                    "已有 try/except Exception 转VLLMValidationError",
+                    "保持原行为"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "RuntimeError/NotImplementedError",
+                    "真实500/501与5xx",
+                    "保持，不能误吞server error"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同类但名字叫TemplateError",
+                    "MRO名字命中400；不是真实jinja2类型",
+                    "仍走外层5xx，反例非真实Jinja子类"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "真实 middleware 和真实 Jinja 解析，独立排除假 5xx",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                7
+              ],
+              "text": "Issue #79308 作者在 main 770a0d5eab903ce8c34f7fd24334cb190dabae94 报告，启用 trust-request-chat-template 的 CPU render server，/v1/chat/completions、/v1/chat/completions/render、/tokenize 对非法 Jinja 模板均出现 HTTP400、metric 5xx；作者版本 FastAPI0.136.3/Starlette1.11.2/instrumentator8.1.1 与本站一致。PR 作者 CPU-only real build_app：两新增 probe routes 在未修复 main 下 HTTP400、Prometheus 5xx，改后14 passed/3 warnings；另 malformed template before raw/after VLLMValidationError。作者 Intel macOS torch2.2.2 shim 未能本地收集完整 test_hf.py，不能误称全仓通过。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                8
+              ],
+              "text": "本站执行固定 base/head register.py，实际共同 error response / handlers / metrics attach_router 及协议类提取，真实 FastAPI0.136.3、Starlette1.11.2、instrumentator8.1.1、prometheus-client0.27.0、Jinja2 3.1.6、httpx0.29 ASGITransport。另 AST提取真实 resolver/parse/safe_apply，HF显式template resolver、基础参数和 tokenizer wrapper 为stub（render内部实际Jinja）；engine state/launcher stub未触发。23路由×重复1/3/7×2版本=138条结果，506次真实ASGI请求、10条直接函数类型/原因对照。基线7种真实Jinja路径发生错桶且候选修复，另1种同名非Jinja合成反例仍错桶；HTTP和error.code未改变。"
+            },
+            {
+              "type": "table",
+              "caption": "故障密集的本地测试流量：绝非生产错误率",
+              "columns": [
+                "每版253请求",
+                "wire 2xx/4xx/5xx",
+                "metric 2xx/4xx/5xx",
+                "wire vs metric错桶"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "base",
+                    "22 / 198 / 33",
+                    "22 / 110 / 121",
+                    "88（7种真实Jinja+1合成反例）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选",
+                    "22 / 198 / 33",
+                    "22 / 187 / 44",
+                    "11（仅同名非Jinja反例）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "重复请求是人工故障流量，只能证明桶归类一致性。77次真实Jinja路径纠正不等于生产降低77次故障，更不等于业务成功率提高。真正 HTTP500/501 和成功控制均不变。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "修正指标桶不等于真实服务质量提升",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "不可把5xx下降直接归功于稳定性提升。先对比网关实际响应数据是否有同方向变化，按异常层级识别服务端模板配置回归、客户端不支持参数、真正engine故障。合成同名类表明候选只覆盖真实Jinja类型；未保证所有 create_error_response 的动态分类都已注册。需保持原始异常日志、路由和精细分类，同时避免敏感请求正文进入日志。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "发布前把 status contract 设计成 SRE 门禁",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "四组观测与准出",
+              "columns": [
+                "阶段",
+                "观察",
+                "验收反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "客户端/网关",
+                    "HTTP状态、error.code、请求ID与路由",
+                    "无效模板400不应被平台计作实际HTTP500"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "引擎 middleware",
+                    "同窗口http_requests_total delta、status bucket",
+                    "真实400→4xx且系统500→5xx；查重复计数"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "renderer",
+                    "parse vs render、异常类/原因、实际服务模板版本",
+                    "不能所有TemplateError均判为用户责任"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "发布",
+                    "同版本固定输入、网关+引擎成对、完整非流式终态",
+                    "真实5xx不消失；stream首header后单独验error/终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小低风险 replay：测试坏输入、坏配置与真正服务错误",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立反例矩阵",
+              "columns": [
+                "输入",
+                "预期",
+                "关注"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "模板语法不完整 / 未知filter",
+                    "400 wire +4xx metric",
+                    "parse阶段，候选包装异常"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实Jinja UndefinedError / subclass",
+                    "400+4xx",
+                    "直接抛与render内已有包装分开"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "同名非Jinja synthetic class",
+                    "400+5xx仍存",
+                    "类型注册与MRO名字fallback差异"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "RuntimeError、VLLMServerError、501",
+                    "真实5xx wire+5xx metric",
+                    "不可掩盖服务错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常请求、坏参数",
+                    "200+2xx/400+4xx",
+                    "基线不破坏，重复计数准确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "正确性、计数一致性和稳定收益分开验",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据与待验",
+              "columns": [
+                "已有",
+                "尚缺",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者14项官方候选测试",
+                    "完整 renderer suite本地收集、合入版本",
+                    "实际CI/固定镜像验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "本站506次真实ASGI + 10类类型对照",
+                    "完整vLLM server、真实HF tokenizer、GPU/stream/AIGW",
+                    "实际请求ID证据对账"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "中间件分桶不一致复现",
+                    "真实生产告警影响/错误预算",
+                    "同时间窗口对比wire、指标、业务终态，不编造收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "OPEN候选、非流式本地测试",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6,
+                8
+              ],
+              "text": "固定 head d5a11acd459fc774dcae59a0dee6e12cf3b2b2d9，base 33e7ce744cee2aa5603aa451550c5b8e8d8067f1。本地包符合上游约束，但使用 instrumentator8.1.1；未运行作者完整 build_app、实际模型或用户 H20/910/生产。真实 Jinja、FastAPI、中间件、Pydantic 协议和 registry 都已执行，路径 stub 的职责明确。等待实际发布版本及用户环境准出。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
