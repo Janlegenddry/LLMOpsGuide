@@ -2271,6 +2271,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63358 开放草稿；作者Mac CPU 210 tests+188 subtests通过、5既有失败、2跳过；本站600 matcher+8展开+72 scheduler+120广播执行实际函数但用合成phase/IPC/SHM/retirer spy；GPU、网络、真实引擎、H20/910生产服务未测。',
   },
 
+
+  {
+    id:'glm54-fp8-scale-quality-gate',short:'FP8模型正常生成但效果回归',symptom:'模型Ready、HTTP200、输出token仍正常，但更新镜像或量化格式后任务准确率下降，吞吐甚至看起来更好。',question:'是真实模型/采样变化，还是量化scale几何、元数据归一化、后端选择或权重转换发生了静默语义变化？',
+    first:'先固定模型权重revision、实际镜像和目标精确GPU、请求模板/采样/重放集；采集原始quantization_config、引擎resolved格式及weight_block_size、实际激活后端。先看质量结果，再比较满足质量与SLO的goodput，不把HTTP200、tok/s或后端可用当准确性证据。',
+    evidence:[
+      {name:'权重与真实格式',look:'核验固定checkpoint及config hash、实际张量scale dtype/shape/block；raw mxfp8与resolved fp8可能不是同一标签，1×32与128×128均可标E4M3但不是同一scale契约。确认配置与真实张量相符。'},
+      {name:'后端与转换路径',look:'收集各TP/EP rank实际选中的MoE后端、硬件能力、显式/auto选择；用真实scale检查FP32至UE8M0转换是否丢mantissa、tile是否重复而非恢复信息；复查候选gate与禁用/回退原因。'},
+      {name:'质量、服务及独立回滚',look:'同真实目标SKU、镜像、模型、采样、输入集、并发及结束条件做旧/候选A/B，记录完整输出、正确性、错误、TTFT/TPOT、goodput与输出长度分布；灰度与回滚独立验证，不能将作者4×B300结果外推H20/910。'},
+    ],
+    branches:[
+      {condition:'实际checkpoint是128×128 FP8，但错误选择仅接受1×32 scale契约的MegaMoE路径',next:'对照#79191候选选择器和真实scale字节，隔离复核auto/explicit行为与默认MoE回退；在目标设备独立重现质量、性能、资源和回滚，不用CPU门控证明GPU正确。'},
+      {condition:'格式与后端契约一致，或缺实际张量/选路证据',next:'保持未知，核对权重版本、转换/加载、采样模板与完整输出；逐步隔离变量并重跑有负例的质量回归集。单一GSM8K也不能代替线上任务验收。'},
+    ],
+    links:[
+      {stage:'原理',title:'#79191：raw/normalized格式与scale几何准入',href:'/radar/vllm-glm54-fp8-megamoe-scale-format-gate/#report-mechanism',task:'切换FP8 1×32、128×128、缺block与auto/explicit，观察FP32 scale尾数丢失。'},
+      {stage:'公开案例',title:'4×B300作者质量报告与445个CPU复验',href:'/radar/vllm-glm54-fp8-megamoe-scale-format-gate/#report-evidence',task:'区分GSM8K 68.1→92.9%、输出长度/速度变化与实际CPU选择器验证。'},
+      {stage:'动手验证',title:'真实量化格式与目标设备的质量准出矩阵',href:'/radar/vllm-glm54-fp8-megamoe-scale-format-gate/#report-experiments',task:'做真实checkpoint、rank后端、固定质量集、完整stream和SLO及回退测试。'},
+      {stage:'补充反例',title:'Padding TP共享专家也能产生静默数值偏差',href:'/field-guide/#padded-shared-expert-parity',task:'对比另一类不一定crash的数值错配，不能只依赖Ready与吞吐观察。'},
+    ],
+    quiz:{context:'作者4×B300 DP4 EP TP1相同serve flags，FP8模型MegaMoE旧路径GSM8K准确率68.1%，候选默认MoE回退92.9%，输出token/s下降且总输出长度不同。CPU复验仅覆盖固定选择器与scale。',question:'此时能否将候选直接晋级目标生产服务？',choices:[
+      {label:'旧路径tok/s高，优先保持旧路径，不必看准确率。',feedback:'错误答案的输出token并不等于合格goodput；质量违约应独立阻断。'},
+      {label:'核对目标权重scale格式、实际激活后端与SKU，在同负载上验质量、完整服务、性能及灰度回滚。',feedback:'正确。作者B300测评支持该案例，CPU测试只验证选择和数学，不证明目标生产服务。'},
+      {label:'FP8都是E4M3，候选在B300通过即可用于H20和910。',feedback:'E4M3标签不保证scale几何或后端一致，B300与H20/910不能直接外推。'},
+    ],correct:1},
+    boundary:'#79191开放候选，作者4×B300单模型GSM8K与CPU UT，本站445个实际选择器/转换/CPU scale与tile复验；没有完整目标模型、H20/910或生产流量实测，也不保证所有质量任务改善。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

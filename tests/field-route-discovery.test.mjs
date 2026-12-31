@@ -128,5 +128,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('job_1 job_10','request'),['abort-sibling-rid-identity']);
  assert.deepEqual(ids('group abort','request'),['abort-sibling-rid-identity']);
  assert.deepEqual(ids('matches_abort_group','cache'),[]);
+ assert.deepEqual(ids('GLM5.4 FP8','release'),['glm54-fp8-scale-quality-gate']);
+ assert.deepEqual(ids('weight_block_size','release'),['glm54-fp8-scale-quality-gate']);
+ assert.deepEqual(ids('UE8M0 mantissa','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
