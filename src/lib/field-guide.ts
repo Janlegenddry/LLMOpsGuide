@@ -3036,6 +3036,160 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#63432 OPEN，作者earlier H100验收和proxy记录；本站209 CPU数学，不运行GPU或承诺H20/910效果。"
   },
+  {
+    "id": "moriio-write-terminal-peer",
+    "short": "MoRIIO WRITE失败后D侧deferred",
+    "symptom": "空闲后一条WRITE出错，后续走Prefill的请求全在Decode deferred，直连D仍可用",
+    "question": "是P错误通知缺失、仍有WR访问目的块，还是旧peer的QP、MR/session在反复复用？",
+    "first": "固定实际P/D引擎与MoRI版本、同request/attempt/transfer id及目标rank、writer数；同步P端WRITE status/底层WR终态、D端请求状态与目的块owner，不能按超时直接回收。",
+    "evidence": [
+      {
+        "name": "跨层终态",
+        "look": "MoRI实际版本（#907）、全部WR终态，明确pending与Failed区别，留后续late-write证据。"
+      },
+      {
+        "name": "完成与通知",
+        "look": "writer PP/TP sender、expected writers、write_failed是否实际到达及D侧聚合、source ACK和目的块owner。"
+      },
+      {
+        "name": "会话与恢复",
+        "look": "真实peer base及DP/TP变种、MR/QP、六张cache、deregister及新握手、其它peer、完整请求/SLO。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "pending或旧MoRI只报告首个WR失败",
+        "next": "禁止根据timeout或旧Failed直接让D复用。核验真实WR停止栅栏，v1.2.6 #907只是公开版本能力；确认实际镜像和混版本。"
+      },
+      {
+        "condition": "确证WR停止，但D deferred且peer无法恢复",
+        "next": "查实际write_failed投递与全部writer齐套；核对精确peer缓存回收、v1.2.6 #1157底层reset及新MR/QP，保留健康peer负控和灰度回滚。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "P/D实际数据和控制交接",
+        "href": "/field-guide/#pd-handoff",
+        "task": "区分KV数据就绪、控制消息、D准入。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者MI300X/Pollara故障与MoRI正式版本",
+        "href": "/radar/vllm-moriio-write-terminal-failure-peer-recovery/#report-evidence",
+        "task": "核对空闲后故障、旧1.2.4、作者尚待完整soak。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "writer聚合、终态与peer缓存实验",
+        "href": "/radar/vllm-moriio-write-terminal-failure-peer-recovery/#mwr-title",
+        "task": "选择pending与failed，观察writer失败仍等全部报告；测试端口前缀碰撞。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "RDMA提交失败与credit退场",
+        "href": "/field-guide/#rdma-wr-credit-drain",
+        "task": "不要将上层状态计数直接等价底层WR终止。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：一条status Failed、另一条pending。D块已分配，P准备发write_failed后释放目的块。",
+      "question": "下一步？",
+      "choices": [
+        {
+          "label": "发送失败并立即释放D块。",
+          "feedback": "pending仍可能late write，旧MoRI Failed也可能提前。"
+        },
+        {
+          "label": "先证明全部WR不会再访问目的块，并核对底层版本；再按writer聚合通知。",
+          "feedback": "正确。不能跳过真实投递及所有writer应答。"
+        },
+        {
+          "label": "重启EPP就一定恢复。",
+          "feedback": "作者故障中EPP/Envoy重启无效，需定位P侧peer与D状态。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79250 Draft OPEN，作者MI300X/Pollara/mori1.2.4，完整3轮恢复/900s soak未结；本站190CPU控制对照，无真实RDMA。官方v1.2.6 #907/#1157分别核验。"
+  },
+  {
+    "id": "dbo-first-error-handoff",
+    "short": "DBO microbatch 异常后 join挂死",
+    "symptom": "启用双微批重叠，一个worker报OOM或expert compute异常，兄弟等待Event，caller join不返回",
+    "question": "是本地DBO接棒/启动barrier没有解除，还是已提交的跨rank collective/设备等待？",
+    "first": "固定实际引擎、microbatch/schedule、DP/EP/TP拓扑、首异常rank和线程栈；沿Event.wait、Barrier、finish join、已发collective与远端错误定位。先保留第一个异常而非只统计后续timeout。",
+    "evidence": [
+      {
+        "name": "本地控制",
+        "look": "首异常ubatch、共享first-error、等待Event/Barrier、线程退出、context注册与_pending_finish清理。"
+      },
+      {
+        "name": "跨rank与资源",
+        "look": "同一collective及所有参与rank，GPU/通信实际已发任务与超时、资源清理。"
+      },
+      {
+        "name": "端到端及复用",
+        "look": "客户端完整失败或结果、SLO、同runner下一轮、worker存活与回滚；本地退出不能代替远端。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "兄弟在CPU Event.wait，caller join无进展",
+        "next": "核对#77825共享abort、首错保护和startup barrier break；隔离实际模型前后yield失败及cleanup注入，检查同runner复用。"
+      },
+      {
+        "condition": "本地线程退出但其它rank仍在通信",
+        "next": "定位已发collective与transport timeout；候选仅本地CPU handoff，不能用本地错误回传判断全局安全停止。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "EP热rank及同步故障域",
+        "href": "/field-guide/#wide-ep-hot-rank",
+        "task": "分开微批控制、GPU计算和跨rank通信等待。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者不同head的H20-3e/H200故障复现",
+        "href": "/radar/vllm-dbo-microbatch-first-error-handoff-abort/#report-evidence",
+        "task": "当前CPU验证与旧head真机97测试分开；旧peer约101s仍超时。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "真实线程Event回放及同runner复用",
+        "href": "/radar/vllm-dbo-microbatch-first-error-handoff-abort/#dba-title",
+        "task": "切换微批0/1、startup、cleanup和yield次数，观察原cause以及复用。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "传输终态与peer恢复",
+        "href": "/radar/vllm-moriio-write-terminal-failure-peer-recovery/#report-mechanism",
+        "task": "本地控制释放和实际跨机传输停止是不同契约。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：本地first error已报告，远端rank仍在等待一个已发collective。",
+      "question": "可以认定服务已经完成无损恢复？",
+      "choices": [
+        {
+          "label": "可以，本地join返回等于整个DP/EP都结束。",
+          "feedback": "本地线程和远端已发通信独立。"
+        },
+        {
+          "label": "否，继续确认真实通信终态、资源清理、下一个完整请求和回滚。",
+          "feedback": "正确。first error和端到端恢复各验。"
+        },
+        {
+          "label": "只要增加重试就能证明安全。",
+          "feedback": "重试不保证原有通信停止或资源无残留。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#77825 OPEN，当前head作者CPU；本站70真实thread/合成GPU。旧H20-3e/H200结果不能视为当前版本或目标H20/910生产证明。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
