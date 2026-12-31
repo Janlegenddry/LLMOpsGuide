@@ -284647,5 +284647,829 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-prefix-cache-worker-scheduler-batch-invariance-sync",
+    "kind": "analysis",
+    "title": "vLLM 稳定性：Worker 已关闭 Prefix Cache，为什么 Scheduler 还在命中？Batch Invariance 与配置副本",
+    "summary": "OPEN #73250：实际L4重复prompt旧cached576且6/8序列变化，候选0命中且8/8一致；worker实际值同步、match显式关cache控制。160固定源码控制609断言，不外推H20/910。",
+    "publishedAt": "2026-12-10",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "候选 #73250 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/73250",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "作者L4真实重复请求与matched no-prefix control，早期MI355X测试；未合并。"
+        },
+        "publishedAt": "2026-12-10",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "正式 v0.36.0 MLA guard",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/model_executor/layers/attention/mla_attention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "TRITON_MLA/FLASHINFER batch invariance时worker cache disable，hybrid Mamba raise。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 Executor",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/vllm/v1/executor/abstract.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "core enabled且任意worker false时转为false并广播disable。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 WorkerBase",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/vllm/v1/worker/worker_base.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "读取和禁用本worker配置。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定核心初始化",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/vllm/v1/engine/core.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "profile/init cache前同步，随后初始化scheduler；异常启动清理。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 scheduler",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/vllm/v1/core/sched/scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "KVCacheManager enable_caching取cache_config.enable_prefix_caching；cache-aware admission也依赖。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 MLA guard 源码",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/vllm/model_executor/layers/attention/mla_attention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "真实两个backend条件；FLASHINFER在作者说明目前不声明batch invariance支持。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "正式 v0.36.0 Executor",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/executor/abstract.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "未出现候选同步方法。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base core",
+        "url": "https://github.com/vllm-project/vllm/blob/67984f11fcb851af104f67a1382d759c176c7a6a/vllm/v1/engine/core.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "没有同步调用；模型executor初始化后直接cache init。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选测试",
+        "url": "https://github.com/vllm-project/vllm/blob/65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e/tests/v1/determinism/test_batch_invariance.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "uni / mp 重复请求应无cache命中。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "worker guard与mp core配置副本不同，旧scheduler仍可cache命中。",
+        "sourceIndices": [
+          0,
+          1,
+          4,
+          5,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选在cache初始化前收集所有worker实际flag并一致禁用。",
+        "sourceIndices": [
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前head/真实目标卡、分布式与其他backend未证。",
+        "sourceIndices": [
+          0,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么worker警告与scheduler命中能同时出现？",
+      "单进程与多进程配置有何区别？",
+      "真实吞吐为何下降？",
+      "怎样验收可重复输出？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者L4真实报告与早期MI355X、正式v0.36及当前固定head源码AST/config/RPC stub分开。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "Prefix cache 命中变高，却可能破坏 Batch Invariance",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "vLLM #73250 OPEN：batch invariance+TRITON_MLA等情况下模型worker代码主动关闭prefix cache；uni单进程共用配置能够自然同步，mp/分布式独立配置的EngineCore仍开，scheduler继续命中。作者真实L4重复prompt变更token/logprobs，候选通过worker读取后集体关闭，真实输出一致。不是全部MLA backend都必须关闭；当前正式v0.36.0有MLA guard，但无该同步方法。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么用户配置值不能代替实际生效值",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "text": "MLAAttention条件为cache_config存在且enable、VLLM_BATCH_INVARIANT为真、backend TRITON_MLA或FLASHINFER；hybrid Mamba直接报错而非悄悄切换。作者说明FLASHINFER当前不声明batch invariant支持，实际可能不可达；不能混同FLASH_ATTN_MLA。mp executor单卡也有独立子进程，不需要TP2才会复现。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "先读取各 worker 实际值，再初始化 scheduler",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "worker 可以禁用 prefix cache，但 mp 的 scheduler 拿的是另一份配置",
+              "caption": "单进程共享对象不是多进程配置一致性证据；候选在初始化cache和scheduler之前同步。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ],
+              "nodes": [
+                {
+                  "id": "config",
+                  "label": "用户配置 prefix on",
+                  "detail": "尚未完成模型构建",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "worker",
+                  "label": "Worker加载模型",
+                  "detail": "backend检查",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "off",
+                  "label": "worker off",
+                  "detail": "batch invariance guard",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "core",
+                  "label": "EngineCore config",
+                  "detail": "mp独立副本",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "sync",
+                  "label": "候选collective RPC",
+                  "detail": "任一worker off→全off",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "sched",
+                  "label": "scheduler缓存管理",
+                  "detail": "按实际core config",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "error",
+                  "label": "旧命中但不稳定",
+                  "detail": "重复prompt drift",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "result",
+                  "label": "完整重复请求",
+                  "detail": "tokens/logprobs/SLO",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "config",
+                  "to": "worker",
+                  "label": "模型"
+                },
+                {
+                  "from": "config",
+                  "to": "core",
+                  "label": "副本"
+                },
+                {
+                  "from": "worker",
+                  "to": "off",
+                  "label": "guard"
+                },
+                {
+                  "from": "off",
+                  "to": "sync",
+                  "label": "readback"
+                },
+                {
+                  "from": "core",
+                  "to": "sync",
+                  "label": "候选"
+                },
+                {
+                  "from": "sync",
+                  "to": "sched",
+                  "label": "禁用一致"
+                },
+                {
+                  "from": "core",
+                  "to": "sched",
+                  "label": "旧未同步"
+                },
+                {
+                  "from": "sched",
+                  "to": "error",
+                  "label": "旧偏差"
+                },
+                {
+                  "from": "sched",
+                  "to": "result",
+                  "label": "验证"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "源码顺序",
+              "columns": [
+                "阶段",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "模型worker build",
+                    "各自guard可改副本",
+                    "guard不改"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "EngineCore初始化cache",
+                    "直接读layer config",
+                    "先sync_prefix_caching_from_workers"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "Executor",
+                    "无该同步",
+                    "core on且not all(worker true) → core off + collective disable"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "Scheduler",
+                    "KVCacheManager读取core cache_config",
+                    "读取已同步值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "core已off",
+                    "保持",
+                    "不发该查询，不代表其他配置均同步"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4
+              ],
+              "text": "候选只校正 prefix caching 这个配置；frontend自身config副本仍可能显示on，作者说明其有限读者，不做任意其他配置一致性保证。实际 collective_rpc异常在启动outer try处理，shutdown后重抛；不把部分成功视为全worker同步。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者 L4 真实输出、共享前缀吞吐对照和本站 AST 控制",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者单 NVIDIA L4，mp；vLLM dev1083、候选旧c92ec964/main06d3f129",
+              "columns": [
+                "指标",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "dummy重复prompt cached tokens",
+                    "448（应0）",
+                    "0；uni和mp均通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "DeepSeek-Coder-V2-Lite-Instruct-FP8 8个prompt，每个重复两次",
+                    "0→576 cached；6/8 token序列有差异，8/8各64步logprobs不同",
+                    "0→0；8/8 token一致，0/64 logprob变化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "2048 shared prefix C8 64 requests 输出tok/s",
+                    "97.20",
+                    "65.13"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实mean TTFT / TPOT",
+                    "571.19 / 74.49 ms",
+                    "1536.23 / 100.09 ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧版显式关prefix控制",
+                    "65.55 tok/s；1521.97 / 99.50 ms",
+                    "与候选约1%差距"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "前后吞吐下降主要因候选不再使用导致输出变化的命中路径，作者显式关闭prefix的旧版控制支持这一判断；不代表常规关闭cache应接受。早期MI355X reviewer mp同样448→0，非当前head/hardware复验。GSM8K flexible双方0.7582，strict 0.7400→0.7437，不能替代逐token一致性。作者engine core 77 pass1 skipped。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "本站提取实际MLA guard、WorkerBase getter/disable、Executor.sync_prefix_caching_from_workers真实方法和core初始化顺序AST；模拟共享与独立config、collective_rpc、backend和hybrid，160组/609断言。12组旧core与worker状态不一致，候选0；hybrid报错不进入scheduler。无模型、RPC真实进程、cache kernel、TP/PP或真实logprobs执行；任意FLASHINFER条件是合成。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "有效命中必须服从输出一致性的目标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                5,
+                6
+              ],
+              "text": "Batch invariance与cache性能可能有冲突，不应把低TTFT与高命中直接当同一正确请求的收益。若业务要求可重复输出，先核实际backend支持和生效配置，再在允许cache的路径做同输出对照。绝不能凭作者L4关闭缓存结果普遍关闭用户的H20/910或其它backend。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从生效配置追到业务正确性",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "目标环境取证",
+              "columns": [
+                "阶段",
+                "证据",
+                "判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实路径",
+                    "镜像/engine、worker类、executor mp/uni、actual attention backend、batch invariance",
+                    "不能仅看CLI"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "配置传播",
+                    "worker加载前后、每worker有效prefix、core查询/广播结果、scheduler实例里的enable_caching",
+                    "任一off要确认所有相关层一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实输出",
+                    "同prompt/seed冷热两次，cached_tokens、完整生成token/logprob和SSE终态",
+                    "符合真实业务期望"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务成本",
+                    "同输出口径吞吐、TTFT、TPOT，显式no-prefix正控及灰度回滚",
+                    "不以错误命中作为优化基线"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "单进程、独立进程和强制禁用三臂",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离验证",
+              "columns": [
+                "实验",
+                "对照",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "uni vs mp",
+                    "相同模型、batch invariant、backend",
+                    "worker/core/scheduler实际配置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "重复prompt",
+                    "同seed/temperature，完整64 token和top logprobs",
+                    "命中/输出一致性分别统计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "显式prefix off",
+                    "同流量与共享前缀长度",
+                    "性能损失与正确性归因"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "混合worker与hybrid",
+                    "实际TP/PP/backend可达，以及启动失败/rollback",
+                    "任一off同步，hybrid报错独立"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "前缀命中指标必须建立在同一服务正确性口径",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据等级",
+              "columns": [
+                "已有",
+                "未证",
+                "验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "L4作者真实重复",
+                    "当前head、目标卡和生产负载",
+                    "匹配环境完整请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "160真实方法/配置stub",
+                    "真实多进程/collective失败和模型执行",
+                    "目标镜像实际启动报告"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "显式no-prefix匹配对照",
+                    "其他backend和模型",
+                    "真实每一路径与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "OPEN 候选不代表正式版本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                7,
+                8
+              ],
+              "text": "当前HEAD 65aed380dcf173dc4f0d74ca3dd628f6c7e9c81e，base 67984f11fcb851af104f67a1382d759c176c7a6a；作者较早真实测试commit不是当前HEAD。v0.36.0存在guard但无该方法；后续正式release及适配需独立核对。本站未真实执行TP/PP、scheduler/engine、worker RPC或用户模型，不改生产配置。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
