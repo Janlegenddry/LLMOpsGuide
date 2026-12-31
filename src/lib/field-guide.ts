@@ -3652,6 +3652,237 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#28246 OPEN，作者310P3专属路径；本站96组CPU同步视图alias与截断，不是NPU/DMA，A2/A3/910与MTP/preemption待验。"
   },
+  {
+    "id": "nixl-file-span-restore",
+    "short": "NIXL FILE缓存短读",
+    "symptom": "HiCache L3 lookup命中，恢复后同prompt输出或投机接受率异常，主KV正常但sidecar短",
+    "question": "文件存在、长度足够、恢复完整三层证据是否混用？MHA和sidecar各需要什么组件？",
+    "first": "固定实际NIXL/SGLang版本、FILE provider、O_DIRECT及真实页格式，逐组件记录path身份、size和请求span；隔离冷重算对照。",
+    "evidence": [
+      {
+        "name": "真实布局与文件",
+        "look": "实际MHA K/V或MLA、Indexer/Mamba组件各span与实际长度，是否空、截断或同长度污染。"
+      },
+      {
+        "name": "实际READ",
+        "look": "lookup、transfer status、完整逻辑前缀、v2每transfer终态和真实metric，错误后未触及页。"
+      },
+      {
+        "name": "完整业务",
+        "look": "同prompt/seed冷热参考，输出与接受率、SSE结束、实际SLO和回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "非空短V仍lookup命中",
+        "next": "#55296候选读取前检查span，v1向下取到完整K/V页；不能跳过坏页。"
+      },
+      {
+        "condition": "主KV完整但sidecar短",
+        "next": "v2按单transfer检查全部组件，不等全多transfer原子；real FILE/NIXL和重算需目标实测。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "缓存身份与故障域",
+        "href": "/field-guide/#cache-failure-domain",
+        "task": "分开元数据、真实数据读、业务终态。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "B200 GLM-5.3 NIXL历史问题与候选",
+        "href": "/radar/sglang-nixl-file-short-read-logical-prefix-restore/#report-evidence",
+        "task": "作者曾有168007空Indexer文件，EAGLE接受2.24→1.24。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "NIXL短读的实际source控制",
+        "href": "/radar/sglang-nixl-file-short-read-logical-prefix-restore/#nfs-title",
+        "task": "改第二页V长度，观察命中3页但只恢复首个完整页。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "P/D state组件注册",
+        "href": "/field-guide/#pd-state-component-registration",
+        "task": "独立核对state各组件，而非只看KV主数据。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：3页MHA的第二页V少1B，lookup仍为3，旧transfer报成功。",
+      "question": "可以把三页全部标为恢复成功？",
+      "choices": [
+        {
+          "label": "可以，所有文件存在。",
+          "feedback": "正长度不代表span足量。"
+        },
+        {
+          "label": "不可以，v1只保留完整连续前缀；业务重算与实际完整状态另验。",
+          "feedback": "正确。长度检查不是内容checksum，v2单transfer还必须全部通过。"
+        },
+        {
+          "label": "只恢复最后一个有效页即可。",
+          "feedback": "KV前缀连续性要求不能跨越坏页。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#55296 OPEN；315组固定source与POSIX stub，没有真实NIXL/RDMA/GPU或并发文件覆盖；作者12真实FILE CPU回归和历史B200分开。"
+  },
+  {
+    "id": "parser-invocation-error-coverage",
+    "short": "工具解析 error 为零",
+    "symptom": "HTTP和stream看似成功，但结构化工具调用错误或回退文本；parser no_tool_call增加，error为0/缺失",
+    "question": "错误是否被具体parser内部捕获？counter按choice/delta而不是请求，正式版本是否注册error？",
+    "first": "锁定实际模型/服务镜像、parser、tool_choice、schema、stream模式。分开正常无工具、格式错误、外抛异常、内部捕获与最终响应证据。",
+    "evidence": [
+      {
+        "name": "实际版本与覆盖",
+        "look": "vLLM正式0.36指标语义、selector实际parser、error系列是否缺失；混合版本分层。"
+      },
+      {
+        "name": "调用边界",
+        "look": "解析invoke按choice/delta；内部日志/异常传递和返回False/None，正常文本及已知负控。"
+      },
+      {
+        "name": "业务终态",
+        "look": "最终完整JSON/schema、finish/stream关闭、实际工具执行或预期无工具；独立请求分母。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "no_tool_call增加但error series缺失",
+        "next": "v0.36正式源码把异常归no_tool_call；不要把缺series填0视作无异常。"
+      },
+      {
+        "condition": "新error为0但用户仍错",
+        "next": "真实Hermes内部catch后返回False；#79262关闭未合并。按每parser真实日志与业务回放，不能只更换指标。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "工具语法/名称与业务语义",
+        "href": "/field-guide/#tool-parser-name-grammar",
+        "task": "工具JSON合法不一定语义合法。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "真实源码、review与Hermes负控",
+        "href": "/radar/vllm-parser-error-observability-no-tool-call-coverage/#report-evidence",
+        "task": "拒绝未完整传播的error标签，正式版和候选明确分开。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "真实Prometheus计数器",
+        "href": "/radar/vllm-parser-error-observability-no-tool-call-coverage/#pec-title",
+        "task": "切换外抛、内部吞异常、未启用parser与delta次数。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "流终态",
+        "href": "/field-guide/#stream-final-contract",
+        "task": "HTTP200/首delta不等于完整请求成功。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：工具JSON坏了，Hermes记录内部日志后返回False；候选error依然0。",
+      "question": "是否可以评价请求成功？",
+      "choices": [
+        {
+          "label": "可以，error=0。",
+          "feedback": "内部捕获路径不进入外抛计数。"
+        },
+        {
+          "label": "不能；还要真实parser覆盖、独立日志、完整schema及请求终态。",
+          "feedback": "正确。调用次数分母与请求分母不同。"
+        },
+        {
+          "label": "用no_tool_call当错误率即可。",
+          "feedback": "正常无工具也会进入同counter。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79262 CLOSED/unmerged；实际v0.36.0、108组真实registry及12组Hermes非流式方法+stub；真实生产parser与网络stream未验。"
+  },
+  {
+    "id": "hybrid-cow-source-ownership",
+    "short": "共享前缀 CoW 复制量异常",
+    "symptom": "prefix hit较高但共享前缀读者TTFT慢、worker copy_多；Mamba reverse CoW目的不在当前表",
+    "question": "source可否重新证明owner，还是未知dest使整批回退？一轮旧证据是否误用于新请求？",
+    "first": "确认实际Ascend V2、native scheduler、prefix cache、单pool、PP1无KV transfer；记录同请求step的computed、grant、scratch列、真实CoW pair、布局、copy路径与完整输出。",
+    "evidence": [
+      {
+        "name": "source证据",
+        "look": "新入队未完成prefill、同请求精确computed续跑、无生成/抢占/重入；只保留一次。"
+      },
+      {
+        "name": "混合布局",
+        "look": "dest与source owner一致、依赖/重复dest/越界、shape/stride、page独立及提交次数；未知full。"
+      },
+      {
+        "name": "性能与输出",
+        "look": "实际device copy时间、同序及自然到达不同对照，首token/完整输出/GSM8K/TTFT/TPOT/goodput。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "一个reverse dest不见于调度表",
+        "next": "核对源是否来自前一步精确续跑，候选混合plan仍重新证明页独立；不应推断未知group。"
+      },
+      {
+        "condition": "copy_提交减少，但SLO不稳",
+        "next": "同调度/负载、设备copy持续时间、目标路径与自然到达输出变异；非匹配平均数不能证明收益。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "KV recurrent命中边界",
+        "href": "/field-guide/#kv-recurrent-hit-boundary",
+        "task": "区分状态归属、逻辑命中与完成。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者A3独立计时与固定顺序诊断",
+        "href": "/radar/ascend-shared-prefix-hybrid-cow-source-ownership-copy-plan/#report-evidence",
+        "task": "392 pairs中full202→24；48/48固定顺序，非自然到达。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "一次性源证据与mixed计划",
+        "href": "/radar/ascend-shared-prefix-hybrid-cow-source-ownership-copy-plan/#hco-title",
+        "task": "改变续跑边界和布局，未知full或拒绝计划。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "KV身份与布局",
+        "href": "/field-guide/#kv-identity",
+        "task": "实际数据布局和有效模型版本均要核对。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：前一轮新prefill存了source owner，但下一轮没有该请求；再下一轮同ID继续。",
+      "question": "可沿用旧source归属缩小copy吗？",
+      "choices": [
+        {
+          "label": "可以，只要请求ID相同。",
+          "feedback": "证据只对应紧邻的exact computed边界。"
+        },
+        {
+          "label": "不可以，空步即消费旧证据；没有当前归属时保留full或上游fallback。",
+          "feedback": "正确。仍需混合layout证明和正确性。"
+        },
+        {
+          "label": "只要prefix hit不变就可以。",
+          "feedback": "prefix hit不证明物理copy归属和内容。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#29521 OPEN，作者A3 TP2/EP2/PP1特定旧commit；503固定源码metadata stub，不执行真实NPU/torch复制。目标卡、PD/PP2未验。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
