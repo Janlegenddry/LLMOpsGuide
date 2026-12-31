@@ -257889,5 +257889,782 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-cpu-kv-offload-self-eviction-prefix",
+    "kind": "analysis",
+    "title": "vLLM #79190：CPU KV Cache 明明满了，长请求为什么把自己的前缀挤没了？",
+    "summary": "最后层CPU KV offload的自身驱逐造成首miss之后尾块不可达。候选evict_before保留原策略并停止写入；作者64-chunk模拟模型与本站2200项实际policy/裁剪CPU复验分开，GPU收益待实测。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79190 – 保留超大请求可达CPU前缀",
+        "url": "https://github.com/vllm-project/vllm/pull/79190",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "开放PR：作者模拟模型、真实scheduler/connector/CPU manager、无GPU。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "CPU offload 自驱逐问题 #67287",
+        "url": "https://github.com/vllm-project/vllm/issues/67287",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "相关问题入口；数值复核以PR中的作者说明为准。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 CPU manager",
+        "url": "https://github.com/vllm-project/vllm/blob/26546a74cb5b85f8fc1a685f957d7b15ffe044d5/vllm/v1/kv_offload/cpu/manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧evict与cut/retry路径。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 CPU manager",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/vllm/v1/kv_offload/cpu/manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "keep_request_prefix、evict_before、stores_ended、preempt reset。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 LRU policy",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/vllm/v1/kv_offload/cpu/policies/lru.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "按eviction顺序遇保护前缀即停止；不跳过后驱逐他者。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 ARC policy",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/vllm/v1/kv_offload/cpu/policies/arc.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "_select_victims(stop_at)沿原策略顺序返回部分候选，保留近期和频繁复用块。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 manager tests",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/tests/v1/kv_offload/cpu/test_manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "覆盖slot倍率、暂时pin重试、preempt、ARC已复用块。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 scheduler tests",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/tests/v1/kv_connector/unit/offloading_connector/test_scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "真实connector/scheduler相关测试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "CPU spec 启用边界",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/vllm/v1/kv_offload/cpu/spec.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "最后一层CPU manager设置keep_request_prefix，secondary tier路径不变。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "真实 eviction index",
+        "url": "https://github.com/vllm-project/vllm/blob/a168e9294d0a0eeda38f8e3f148670035c218048/vllm/v1/kv_offload/cpu/policies/eviction_index.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "固定base/head字节一致；本站加载实际policy及index。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 LRU",
+        "url": "https://github.com/vllm-project/vllm/blob/26546a74cb5b85f8fc1a685f957d7b15ffe044d5/vllm/v1/kv_offload/cpu/policies/lru.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧atomic evict。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 ARC",
+        "url": "https://github.com/vllm-project/vllm/blob/26546a74cb5b85f8fc1a685f957d7b15ffe044d5/vllm/v1/kv_offload/cpu/policies/arc.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧atomic evict。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "最后tier中后续chunk驱逐较早chunk会造成物理驻留与连续可达命中脱钩。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选沿原LRU/ARC顺序遇当前请求key停止，在空间不足时裁剪并结束offer而非跳过自身驱逐他者。",
+        "sourceIndices": [
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标GPU真实模型、secondary拓扑与服务收益未验。",
+        "sourceIndices": [
+          0,
+          7,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "CPU驻留为何不等于可达连续前缀？",
+      "evict_before为什么不跳过自身继续驱逐？",
+      "临时pin和preempt怎么处理？",
+      "如何在实际L2/L3中验收？"
+    ],
+    "related": [
+      {
+        "title": "请求级KV物理所有权",
+        "path": "/radar/autoregressive-kv-cache-request-ownership-vllm-sglang/"
+      },
+      {
+        "title": "现场排查路线",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开固定源码及作者CPU模拟；独立执行真实LRU/ARC、EvictionIndex、_cut_store，使用合成请求及状态，不含真实GPU或完整manager。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "占用率高不等于可达前缀长：禁止长请求无效驱逐自己",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "最后一层CPU KV offload没有secondary tier，长请求写入自身后续chunk可能逐出自己的前面chunk。后续lookup从chunk 0顺序起步，遇首个miss即停：剩余的尾块占CPU内存、复制带宽，却不形成连续可达命中。作者#79190提出遇到自身key停止原eviction序列、只提交能容纳的最早位置，并结束本轮后续store。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7
+              ],
+              "text": "作者64-chunk CPU tier、100/128/200 chunk长prompt，候选命中64；旧单次prefill为28/0/0，分32 chunks为32，分8为56。真实scheduler、connector、CPU manager搭配模拟模型，无GPU；未证明实际TTFT或H20/910收益。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "“块仍在”与“可从0连续命中”是两种指标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "KV block是有顺序的状态：后缀不能单独充当从0开始的可用前缀。传统LRU以最近访问排序，ARC同时维护近期T1、频繁T2及ghost history；当这些顺序遇到当前request key，跳过它继续逐出其他请求的热块也可能破坏全局命中。"
+            },
+            {
+              "type": "table",
+              "caption": "作者64 chunk CPU tier结果",
+              "columns": [
+                "Prompt chunks",
+                "Prefill方式",
+                "旧连续命中",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "100",
+                    "一次",
+                    "28",
+                    "64"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "128或200",
+                    "一次",
+                    "0",
+                    "64"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "100/128/200",
+                    "32 chunks/步",
+                    "32",
+                    "64"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "100/128/200",
+                    "8 chunks/步",
+                    "56",
+                    "64"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "沿原策略选victim，遇自身前缀key即停，不越过它驱逐他者",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "为什么 CPU cache 满了，却不能命中连续前缀？",
+              "caption": "真实候选policy和manager边界；动画以小容量CPU教学fixture说明，不是GPU业务表现。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6,
+                8
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "长请求 A",
+                  "detail": "按位置提交KV chunks",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cpu",
+                  "label": "CPU 可用槽位",
+                  "detail": "最后tier，容量不足",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "old",
+                  "label": "旧 policy.evict",
+                  "detail": "选中自身前缀或尾块",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "hole",
+                  "label": "后续lookup",
+                  "detail": "从0连续搜，遇洞停止",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "evict_before",
+                  "detail": "按原顺序遇自身key停止",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "clip",
+                  "label": "_cut_store",
+                  "detail": "保留低position，停止再次offer",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "preempt",
+                  "label": "preempt",
+                  "detail": "下一次整段重新offer",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "retry",
+                  "label": "其他transfer pin",
+                  "detail": "临时不足仍保留retry",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "cpu",
+                  "label": "store"
+                },
+                {
+                  "from": "cpu",
+                  "to": "old",
+                  "label": "旧"
+                },
+                {
+                  "from": "old",
+                  "to": "hole",
+                  "label": "占用≠可达"
+                },
+                {
+                  "from": "cpu",
+                  "to": "new",
+                  "label": "候选"
+                },
+                {
+                  "from": "new",
+                  "to": "clip",
+                  "label": "空闲槽位裁剪"
+                },
+                {
+                  "from": "clip",
+                  "to": "preempt",
+                  "label": "重新运行"
+                },
+                {
+                  "from": "new",
+                  "to": "retry",
+                  "label": "区分临时pin"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                5
+              ],
+              "text": "候选Manager在keep_request_prefix且非drain时调用policy.evict_before(state.seen_keys, n, extended)，LRU按原evictable order扫描，ARC沿_select_victims与tail-first策略，当遇stop_at立即返回已选块。这里不是永久给当前请求全部块加pin，也不是任意放弃低优先级他者。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                6,
+                8
+              ],
+              "text": "若部分eviction后实际free不足，_cut_store按位置与group slot成本裁剪写入，清空keys_to_retry并置stores_ended。其他请求的进行中transfer造成暂时不足，先走原cut/retry；preempted_req_ids清除stores_ended，下一运行再次offer完整前缀。Drain与有secondary tier并不等价此规则。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "真实固定CPU策略2200项复验 + 作者端到端CPU模拟",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                9,
+                10,
+                11
+              ],
+              "text": "本站读取固定base/head的真实LRU/ARC类、共享字节一致的EvictionIndex，使用synthetic ChunkStatus与请求对象，测试2策略×4布局×10目标slot×9 stop条件×3保护条件=2160。候选 常规evict与旧evict完全一致；evict_before在1274项返回不同集合，含旧atomic不足None而候选部分evict。另执行实际_cut_store 40组混合slot/group/已有head的裁剪。没有完整CPU manager、CUDA、GPU或真实KV tensor。"
+            },
+            {
+              "type": "table",
+              "caption": "作者实际CPU模拟，不能解释为生产性能",
+              "columns": [
+                "情形",
+                "基线",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "四请求128 chunks，同时每步32；tier76",
+                    "连续可达44/76",
+                    "76/76（copied 512→304 chunks）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "ARC多轮，容量120/250",
+                    "4.7% / 14.2%",
+                    "4.5% / 13.8%（作者认为噪声内）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "ARC多轮，容量500/800",
+                    "44.2% / 87.7%",
+                    "46.4% / 88.4%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "4万块满tier LRU，store32",
+                    "74 µs",
+                    "79 µs"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7
+              ],
+              "text": "作者报告3166项Linux CPU测试通过，未跑GPU模型。本站矩阵是独立固定policy执行，未重现其真实scheduler与connector完整流程。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "保住最早可达状态，而不是简单增加CPU内存或无限保护",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5,
+                8
+              ],
+              "text": "最后tier的early stop可减少无效复制；多层时secondary tier可能仍保存CPU驱逐块，不能擅自截断整段写。ARC候选遇当前请求先停，避免越过自身chunk清掉被其他请求复用的T2；代价可能是当前请求少写、复杂场景机会成本与小额CPU开销。实际收益取决于请求形状、容量和跨请求共享。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "现场先对齐每请求最早miss、物理驻留与CPU copy流量",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                8
+              ],
+              "text": "固定模型、KV group/缓存block与chunk映射、引擎镜像、offload backend、CPU与secondary拓扑、Prefill chunk大小；按脱敏请求及position对齐store/retry/eviction、首个miss、实际加载字节、CPU内存利用。分别看整段连续可达命中与物理resident，不以高水位等价高命中。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7,
+                8
+              ],
+              "text": "用同真实arrival与长短混合，比较基线/候选单层、多层负控、同请求超容量、跨请求热点、临时pin、preempt及异常恢复；记录CPU copy bytes、H2D、实际TTFT p95、完整终态与goodput。不要从作者模拟模型直接外推H20/昇腾。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "固定形状重放，确认“不再写”没有吞掉可重试的写",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实验矩阵",
+              "columns": [
+                "场景",
+                "对照",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "自身超容量",
+                    "64/100/128/200与prefill分段",
+                    "首miss前连续prefix与实际写入、无自驱逐"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "ARC跨请求热点",
+                    "T1/T2、他者reuse、stop-at",
+                    "不跳过自身key强逐他者；全局session命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "生命周期",
+                    "pin、retry、preemption",
+                    "临时不足可重试，preempt清标记，完整终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "拓扑",
+                    "单层CPU vs secondary tier",
+                    "第二层命中、实际I/O及独立兼容性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：真实拓扑、前缀可达、完整生命周期、同负载收益",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据缺口",
+              "columns": [
+                "门",
+                "已有",
+                "待验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "拓扑",
+                    "源码CPU-only启用",
+                    "目标镜像/实际L2/L3链路"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "策略",
+                    "实际policy与cut_store矩阵",
+                    "完整manager、group/transfer/secondary"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "作者CPU模拟与测试",
+                    "实际GPU完整请求与正确性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "收益",
+                    "作者连续命中与复制数",
+                    "真实TTFT/TPOT/goodput、灰度回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "这是开放候选，不是正式版或线上收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                6,
+                7
+              ],
+              "text": "固定base 26546a74cb5b85f8fc1a685f957d7b15ffe044d5 与head a168e9294d0a0eeda38f8e3f148670035c218048。作者对照报告另写main 3c89af6a32，不等同本站PR base commit；实际源码/fixture与作者数字独立标注。无目标GPU、引擎完整负载、设备copy或P/D验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
