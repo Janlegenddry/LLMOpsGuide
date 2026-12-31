@@ -261068,5 +261068,832 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pd-decode-shm-poll-admission-contract",
+    "kind": "analysis",
+    "title": "SGLang #63362：P/D Decode 等 KV 的最后 1ms，为何本机共享内存比 Gloo 更快？",
+    "summary": "metadata gate后TP MIN，local SHM 32状态/轮、512上限、513先检查再Gloo。作者GB300 poll→admission 1.217→0.257ms，吞吐变化在噪声；本站360控制组、32资格、6异长与4线程tag回绕10轮，真实GPU/网络需验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63362 local decode KV readiness",
+        "url": "https://github.com/sgl-project/sglang/pull/63362",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "OPEN候选，作者GB300真实配对和CPU4rank probe，吞吐0.4%处于噪声。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧PD poll utils",
+        "url": "https://github.com/sgl-project/sglang/blob/53c6433b0412b5fca7e63bb97c88b408ba8b4bb3/python/sglang/srt/disaggregation/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "metadata gate后Gloo MIN；无decode本地exchange。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选PD poll utils",
+        "url": "https://github.com/sgl-project/sglang/blob/3568cf16b545104418aae08dadd9fb6d45d4a3d1/python/sglang/srt/disaggregation/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "实际_apply_metadata_gate、_reduce_decode_polls与poll_and_all_reduce; width33/32*16; empty提前return。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "SHM tag exchange固定源码",
+        "url": "https://github.com/sgl-project/sglang/blob/3568cf16b545104418aae08dadd9fb6d45d4a3d1/python/sglang/srt/managers/scheduler_components/shm_tag_exchange.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "23-bit tag、40-bit值、double buffer、所有参与rank的顺序；get_shm_exchange eligibility。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "KVPoll真实枚举",
+        "url": "https://github.com/sgl-project/sglang/blob/3568cf16b545104418aae08dadd9fb6d45d4a3d1/python/sglang/srt/disaggregation/base/conn.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "Failed0、Bootstrapping1、WaitingForInput2、Transferring3、Success4。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者使用的out-of-tree传输候选 #62650",
+        "url": "https://github.com/sgl-project/sglang/pull/62650",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者decode叠加 runtime diff 的背景，不能把本次测量当main独立端到端。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者匹配的prefill候选 #63346",
+        "url": "https://github.com/sgl-project/sglang/pull/63346",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "两侧实验prefill保持同build，非SGLang正式发布。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定候选保留metadata gate，以本机SHM进行≤512状态MIN，513以上首次长度检查后Gloo。",
+        "sourceIndices": [
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者GB300 poll到admission明显下降而吞吐变化在噪声内；本站固定控制和tag回绕为CPU合成验证。",
+        "sourceIndices": [
+          0,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实进程的同序/空队列契约、目标H20/910、异常恢复和线上SLO未验。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          5,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "ACK已到为什么还没进入Decode waiting queue？",
+      "32/33与512/513分别触发几轮？",
+      "为什么等长不代表同请求顺序？",
+      "如何区分admission时延与服务吞吐收益？"
+    ],
+    "related": [
+      {
+        "title": "P/D状态组件提前拒绝",
+        "path": "/radar/sglang-nixl-pd-state-component-registration-gate/"
+      },
+      {
+        "title": "P/D就绪与实际post间隔",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "推理RSI证据门",
+        "path": "/rsi/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定公开SGLang utils、KVPoll、ShmTagExchange实际控制函数及真实tag方法，合成poll/metadata/exchange/Gloo spy，ctypes table四线程；作者GB300实测单独归因。没有真实OS SHM、网络或GPU。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "本机TP的CPU共识可缩短Decode admission，不直接提高GPU吞吐",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "SGLang #63362 针对PD Decode轮询transfer、metadata gate后每个pending请求要跨attention TP取MIN的CPU集体操作。候选同主机复用已有scheduler SHM tag exchange，独立kind=pd，32状态/轮，≤512最多16轮；>512先一次长度检查再Gloo，无可用exchange则原路径。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                6
+              ],
+              "text": "作者两GB300 host、P TP4/EP4、D TP4/EP4，NCCL RMA，C32 poll→admission中位1.217→0.257ms（降约79%），ACK→admission3.58→2.86ms（降约20%），p95 6.38→4.71ms；TTFT1745.1→1726.1ms、TPOT5.538→5.451ms。吞吐222.1→222.9tok/s/GPU约+0.4%，在基线波动内，作者不主张吞吐提升。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "本站实际控制函数360组（4 rank各执行）、6组异长控制、32组exchange资格，以及10轮真实ShmTagExchange allgather方法跨23-bit回绕（4线程共用ctypes表）。未执行真实Gloo、OS共享内存创建、跨进程、GPU或生产。非空长度不等会显式报错，但空队列提前返回；一致的队列顺序与相同poll调用仍必须由上游协议保证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "传输完成之后的 CPU poll→waiting queue 是一段独立可优化时延",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "P侧传输ACK、D local poll状态、bootstrap_room metadata到达、attention TP各rank是否同时ready、waiting queue插入、batch selection与首个生成token不是一个时刻。KVPoll真实枚举依次Failed0、Bootstrapping1、WaitingForInput2、Transferring3、Success4，因此MIN让任一rank未到Success时不能提前准入。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "候选只在decode_reqs与metadata_buffers同时存在时走optimized路径：_apply_metadata_gate对真实请求把Success且bootstrap_room仍0降为Transferring；fake transfer豁免。其他poll调用继续原Gloo；不能把Prefill、staging、PP或DCP共识都说成被替换。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "固定33槽位、tag double-buffer、32/33/512/513边界与长度约定",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "P侧 ACK 已到，不代表 D 的 TP 共识和等待队列准入完成",
+              "caption": "固定真实控制分支＋合成transport、共享ctypes table；不是实际Gloo或GPU。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "nodes": [
+                {
+                  "id": "poll",
+                  "label": "Decode pending",
+                  "detail": "rank逐请求poll",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "meta",
+                  "label": "metadata gate",
+                  "detail": "未到 → Success降为Transferring",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "gloo",
+                  "label": "旧 Gloo MIN",
+                  "detail": "所有rank同步状态",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "wait",
+                  "label": "Waiting queue",
+                  "detail": "全rank同一位置ready才准入",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "shm",
+                  "label": "候选 local SHM",
+                  "detail": "kind=pd,width33; 每轮32",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "min",
+                  "label": "逐位置MIN",
+                  "detail": "同长度、同顺序、tag及padding",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "limit",
+                  "label": ">512",
+                  "detail": "一次length check后Gloo",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "empty",
+                  "label": "空队列",
+                  "detail": "不进入exchange；各rank须同序约定",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "poll",
+                  "to": "meta",
+                  "label": "先gate"
+                },
+                {
+                  "from": "meta",
+                  "to": "gloo",
+                  "label": "旧/禁用或跨主机"
+                },
+                {
+                  "from": "gloo",
+                  "to": "wait",
+                  "label": "MIN"
+                },
+                {
+                  "from": "meta",
+                  "to": "shm",
+                  "label": "本机候选"
+                },
+                {
+                  "from": "shm",
+                  "to": "min",
+                  "label": "≤512"
+                },
+                {
+                  "from": "min",
+                  "to": "wait",
+                  "label": "MIN"
+                },
+                {
+                  "from": "shm",
+                  "to": "limit",
+                  "label": "513+"
+                },
+                {
+                  "from": "limit",
+                  "to": "gloo",
+                  "label": "fallback"
+                },
+                {
+                  "from": "meta",
+                  "to": "empty",
+                  "label": "n=0"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "每次row=[n,*chunk]+zeros，令width=33（1长度＋32状态）。每rank都覆盖所有槽位；tag exchange以seq parity双缓冲，23-bit tag＋40-bit值；读者逐元素核对tag，保证同序进度下旧slot不会误当新值。长度检查在每轮之后、下一轮和Gloo fallback之前。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "n<=512执行ceil(n/32)次SHM，513及更大只先一轮长度检查再Gloo；exchange不可用保持原Gloo。n=0直接return甚至不取exchange。两个非空rank长度不一致会报错，但某rank0、另一个非空时不能靠该判断自动解决，且长度相同不表示request顺序/身份相同。实际线程/跨进程异常还需独立验证。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "独立源码复验：状态最小值、实际tag方法与边界控制；作者设备收益分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "本站固定读取utils.py、KVPoll与shm_tag_exchange。360组12长度×5状态模式×2可用条件×3 gate模式，每组4 rank执行实际poll/gate/reduce函数，使用合成poller/metadata、allgather row spy与Gloo MIN spy；结果与期望MIN一致。32组get_shm_exchange实际函数用synthetic env、同机判定与构造spy，只有启用/非sleep/多rank/同机成立的2个条件（multihost环境flag变化不影响默认调用）选择local。"
+            },
+            {
+              "type": "table",
+              "caption": "实际函数（metadata-delay模式，local可用）",
+              "columns": [
+                "pending",
+                "exchange轮",
+                "Gloo次数",
+                "最后padding",
+                "结果示例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0",
+                    "0",
+                    "0",
+                    "无",
+                    "空返回"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "1",
+                    "1",
+                    "0",
+                    "31",
+                    "Transferring"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "32",
+                    "1",
+                    "0",
+                    "0",
+                    "2个Transferring/30个Success"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "33",
+                    "2",
+                    "0",
+                    "31",
+                    "2/31"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "512",
+                    "16",
+                    "0",
+                    "0",
+                    "2/510"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "513",
+                    "1",
+                    "1",
+                    "0",
+                    "2/511"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "另以真实ShmTagExchange._store/_wait_rows/allgather方法，4线程rank共享synthetic ctypes table，初始化seq=2^23−3并预填上一轮tag。10个队列长度序列（1/32/33/512/1/513/31/64/0/1）跨tag回绕，MIN正确且当前parity全部槽位tag正确。不是实际OS共享内存、跨进程原子性或真实dist测试；>512 Gloo依旧spy。6组异长控制均区分非空显式长度拒绝、混合0/非空返回不一致；对后者只人为spy缺席者，不声称分布式死锁已复现。"
+            },
+            {
+              "type": "table",
+              "caption": "作者GB300 CPU四rank probe：合并同一状态行的时间（µs）",
+              "columns": [
+                "pending",
+                "Gloo",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1",
+                    "311",
+                    "18"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "32",
+                    "907",
+                    "20"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "33",
+                    "862",
+                    "38"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "64",
+                    "888",
+                    "39"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "128",
+                    "906",
+                    "80"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "256",
+                    "922",
+                    "160"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "512",
+                    "948",
+                    "312"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "513",
+                    "929",
+                    "989"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5,
+                6
+              ],
+              "text": "作者现有测试200pass/3skip是在早期固定commit，真实服务使用out-of-tree decode runtime diff（#62650 522d5d2746），prefill同#63346 a8f6ec36d6。fresh workers、warmup与三次请求重复；8/8并发8K retrieval检查，两组105请求输出长度符合；完整模型质量/其它transport未验。额外burst48完成，47活跃arrival poll→admission0.271ms，无配对baseline。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "小CPU同步快了，不意味着整个推理step按相同比例缩短",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "SHM避免小包Gloo开销，32槽位分块限制padding，>512仍有首次检查开销，作者513行989µs反高于Gloo929µs。大队列、跨机、睡眠rank、同序失约、tag回绕、namespace不可见、控制线程异常都应单独验证。不能把poll admission相对下降79%应用到整个TTFT。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者 C32 decode iteration near arrivals5.466→5.409ms，C1 TTFT121.4→118.8ms，C32吞吐仅0.4%，说明缩短控制面小段对总服务的上限由其在关键路径的占比决定。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "沿同一request/attempt/rank时间线拆ACK到首token",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "先收真实P/D版本、模型、TP/PP/DCP、host placement、scheduler SHM开关和sleep-on-idle、kind=pd实际启用日志、每rank pending队列的有序ID/长度（脱敏），metadata gate、poll开始、MIN返回、waiting queue准入、batch selection及首token。对齐最慢rank而非平均值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "同真实版本/负载、同host拓扑及cache状态对比baseline/candidate，记录32/33/512/513与空队列、跨机fallback，检测rank order/长度偏差与异常恢复；分开poll→admission、ACK→admission、TTFT/TPOT/完整终态与SLO goodput。实际H20和910的系统延迟、SHM namespace、CPU资源与Gloo行为需目标环境复验。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "性能与协议约定要分别验：等长不等于同request序列",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "真实目标验收矩阵",
+              "columns": [
+                "场景",
+                "负控",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "状态正确",
+                    "局部Success但metadata延迟、Failed、fake",
+                    "逐位置MIN及实际request ID、完整输出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "队列边界",
+                    "0、1、32/33、512/513、等长不同顺序、异长",
+                    "tag/padding、实际gate、统一poll顺序、Gloo回退与告警"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "执行环境",
+                    "singleton、同机、跨机、sleep、namespace及tag wrap",
+                    "实际kind=pd启用，合法回退，异常超时恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务收益",
+                    "同模型、负载、cache、TP/host、设备、并发",
+                    "配对poll/ACK→admission、TTFT/TPOT、goodput、灰度回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：真实队列契约、状态一致、关键段收益、可恢复部署",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前证据与缺失",
+              "columns": [
+                "门",
+                "已有",
+                "缺失"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "控制分支",
+                    "360函数状态，32 eligibility，6异长spy",
+                    "实际4rank进程相同队列/顺序与真实故障"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "tag传输",
+                    "10轮真实方法4线程ctypes回绕",
+                    "OS共享内存进程、真实Gloo、namespace及恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实服务",
+                    "作者GB300匹配实验",
+                    "目标H20/910、其他transport/混合流量、全质量SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "交付",
+                    "固定OPEN候选",
+                    "正式版本、真实灰度/rollback"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "不把本地微基准冒充实际线上指标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "固定base 53c6433b0412b5fca7e63bb97c88b408ba8b4bb3 与head 3568cf16b545104418aae08dadd9fb6d45d4a3d1。作者GB300叠加out-of-tree build及匹配prefill，正常输出长度/部分retrieval并非完整模型质量评测。本站实际控制逻辑与4线程ctypes tag只验证Local方法边界，未启动真实SGLang/NCCL/Gloo或RDMA；混合空/非空未实测分布式停顿，不宣称故障已证实或已修复。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
