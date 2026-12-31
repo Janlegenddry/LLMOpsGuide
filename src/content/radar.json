@@ -286392,5 +286392,773 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-mooncake-push-empty-component-zero-byte-write",
+    "kind": "analysis",
+    "title": "Ascend P/D Mooncake Push：为什么零宽 RoPE 不该发零字节 WRITE？双端长度与事件契约",
+    "summary": "OPEN #29374：合法两端0跳过、单侧0先拒绝、异TP按slice比较；1444组真实NumPy源码控制3224断言。作者早期TCP实际接受旧0 entry，NPU/模型未验。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "NPU/昇腾",
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "当前候选 #29374 OPEN",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29374",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者CPU focused tests、早期两host真实TCP accepted zero entries；无本地NPU/HIXL/HCCL模型E2E。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 Mooncake Push worker",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6e97ff3ff6e9e2c8800f2784fa8e1ff178444b08/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "both-zero skip，one-sided zero fail before head slicing；_execute_layer_transfer先event synchronize再实际WRITE。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base worker",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1fc0e3e3d793fcbd9172083b04440cc4f7e9dc2d/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "旧路径在计算元件长度后可能生成0-byte WRITE或divide by zero。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 coalesce helper",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6e97ff3ff6e9e2c8800f2784fa8e1ff178444b08/vllm_ascend/distributed/kv_transfer/kv_p2p/mooncake/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "同页相邻组件、两端相邻、stride一致才合并；0-length旧不合并。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选回归测试",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/6e97ff3ff6e9e2c8800f2784fa8e1ff178444b08/tests/ut/distributed/kv_transfer/kv_p2p/mooncake/test_push_sending.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "uint64>2^63地址、empty_rope/all_empty、精确length和单侧0头。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "PR实际差异",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/29374/files",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "生产变更仅5行，单元测试和release note。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "双端合法空跳过但单端空报错，跨TP应按slice后的长度比较。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "全空仍同步producer event，无实际WRITE，旧TCP真实接受0 entries。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前head目标NPU/HIXL/HCCL、真实输出及请求终态未由本站验证。",
+        "sourceIndices": [
+          0,
+          1,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "什么时候0长度是合法组件？",
+      "为什么不能把单侧0也静默跳过？",
+      "跨TP原始长度不同为何不一定有错？",
+      "全空为何仍要同步event？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开当前head/base实际数组计算及真实NumPy，event/engine/validation/metadata stub；作者TCP早期实际结果独立。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "零字节 RoPE 不等于坏数据，但两端必须都为空",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "Ascend #29374 OPEN：MLA可能有实块但零宽RoPE组件，两端都0时旧Push worker仍为每块构造0-byte WRITE；若某transport拒绝零字节可能使包含真实KV的整批失败。候选在slice/coalesce前跳过双方0，若仅一端0则明确报P/D cache slice lengths differ；非0按各自head数切分后才比长度。全空组件仍同步event，若无真实range则不发WRITE。作者真实TCP接受了旧0 entry，不能把可能失败说成其已复现transport错误。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "metadata有组件，不意味着存在可传输字节",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "P/D layerwise Push实际根据layer元数据里的base address、block_len、block_stride、block_shape和block IDs计算地址列；MLA/SlidingWindowMLA或CircularBuffer、匹配NHD走whole，其它attention按heads slice。异构TP时P和D原始block_len可以不同，切分后的每头len必须一致。地址是uint64，不能把高位指针用JS浮点比较。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "在构建字节向量之前先验证双方真实组件",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "合法空组件与单侧缺失不同；先判定长度，再构建传输列",
+              "caption": "仅layerwise Mooncake Push attention路径，Mamba/transform另行处理；全空时仍同步producer event。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "meta",
+                  "label": "P/D组件元数据",
+                  "detail": "base/stride/len/shape",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "both",
+                  "label": "两端len都0",
+                  "detail": "合法空组件",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "one",
+                  "label": "只有一端len0",
+                  "detail": "身份不匹配",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "slice",
+                  "label": "两端非0",
+                  "detail": "按head slice后比length",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "event",
+                  "label": "event synchronize",
+                  "detail": "无WRITE也完成等待",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "fail",
+                  "label": "返回明确错误",
+                  "detail": "避免0除法或错误传输",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "write",
+                  "label": "实际WRITE",
+                  "detail": "数组/legacy，同地址序",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "done",
+                  "label": "上层range/终态",
+                  "detail": "不以ret=0代替请求",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "meta",
+                  "to": "both",
+                  "label": "0/0"
+                },
+                {
+                  "from": "meta",
+                  "to": "one",
+                  "label": "0/非0"
+                },
+                {
+                  "from": "meta",
+                  "to": "slice",
+                  "label": "非0/非0"
+                },
+                {
+                  "from": "both",
+                  "to": "event",
+                  "label": "跳过组件"
+                },
+                {
+                  "from": "one",
+                  "to": "fail",
+                  "label": "拒绝"
+                },
+                {
+                  "from": "slice",
+                  "to": "write",
+                  "label": "slice相等"
+                },
+                {
+                  "from": "slice",
+                  "to": "fail",
+                  "label": "不匹配"
+                },
+                {
+                  "from": "event",
+                  "to": "write",
+                  "label": "有正范围"
+                },
+                {
+                  "from": "write",
+                  "to": "done",
+                  "label": "终态"
+                },
+                {
+                  "from": "event",
+                  "to": "done",
+                  "label": "全空无WRITE"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "真实源码路由",
+              "columns": [
+                "条件",
+                "旧行为",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "双方0",
+                    "可能产生0-byte entry；slice时zero heads有除0风险",
+                    "continue，完全不生成该component"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "单方0",
+                    "可能除0或之后发现长度不同",
+                    "先报P/D cache slice lengths differ"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "双方非0",
+                    "slice后校验",
+                    "保持原实现，合法跨TP原始长度不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "全部空/无block",
+                    "event同步；有0 entries时仍写",
+                    "event同步后src.size==0，无WRITE"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "有效ranges",
+                    "legacy/list或native array",
+                    "同规则，元数据顺序与coalesce保持"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "不是把所有异常组件都跳过：单侧0是协议/布局不一致，必须阻断。候选只保护empty/one-sided zero进入除法，非零长度却zero heads等无效metadata仍可能失败，不能宣称所有布局错误均被修复。实际_execute_layer_transfer对异常返回字符串；上层future收集才更新sent_tokens或error，DONE请求终态另验。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实TCP与独立NumPy地址控制",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "作者早期两宿主TCP验证（非当前head，device event mock）：5个permute block pairs，每条40960 B，stride81920 B，旧另5个0 entry；候选删除0 entry，双方ret0、实际204800 B相同且guard bytes不变。这个结果证明了坏WRITE列表，不证明真实TCP拒绝或NPU错误。作者10个focused CPU测试通过（早期65c99c94），Mooncake suite1650、sending271分别另一host；当前NPU只交CI，HIXL/HCCL、模型E2E未本地运行。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "本站提取实际 _build_attention_transfer_arrays、_execute_layer_transfer、LayerTransferRequest.get_byte_ranges与coalesce函数，以真实NumPy2.2.6生成数组，engine/事件/metadata/legacy调用与validation wrapper为stub。1440组（whole/slice/coalesce/NHD及NHD mismatch、6种shape、4头条件、3 block排列、2 API、accept/reject零字节mock），另4组高uint64地址检查，共3224断言。旧产生720个0条目，候选0；合成任意非零长度但0头等不合法metadata仍有除0（144组），非真实故障率。"
+            },
+            {
+              "type": "table",
+              "caption": "代表性固定源码控制",
+              "columns": [
+                "输入",
+                "旧 base",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "whole MLA [16,0] 两端相同，3 permuted blocks；strict stub",
+                    "6 entries: [16,16,16,0,0,0]；ret−7",
+                    "3 entries，48B，成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "whole [0,0] 两端相同",
+                    "event后6个0 entries",
+                    "仅event，无WRITE"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "slice 单侧0且该侧0 heads",
+                    "ZeroDivisionError",
+                    "明确长度错误，未发WRITE"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "raw 16B/2头 vs 8B/1头",
+                    "slice每头8B",
+                    "相同的8B range，允许"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "地址高于2^63 synthetic",
+                    "真实NumPy uint64地址",
+                    "有效地址与长度保持，展示为十进制字符串"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "跳过合法空数据不是吞吐优化证据",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "不能看到WRITE条目减少就推测RDMA、HIXL或SLO收益。真实native backend对0 entry语义不同，原TCP接受旧列表。需要同真实量化模型的组件布局、地址和P/D TP混配仿真、有效输出，判断component是否确实为0，与故障恢复分别核验。全空仍保留event同步语义来保证生命周期；不直接改线上配置。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "按 P/D 每组件证据而非单一状态验收",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离取证",
+              "columns": [
+                "层",
+                "观察",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "模型和layout",
+                    "版本权重、组件length/stride/shape、P/D实际TP与head切分；MLA RoPE/NHD/whole路径",
+                    "两端身份和格式一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际数组",
+                    "base address、block IDs、slice后每head长度；0条目和相邻合并；高位uint64",
+                    "合法空跳过，单侧0阻断；有数据byte精确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "event和传输",
+                    "producer event、实际engine调用、ret终态、guard bytes、source生命周期",
+                    "不读未就绪数据；全空正常事件完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "请求业务",
+                    "真正跨peer目标读取、完整冷算对照、TTFT/TPOT/错误率/回滚",
+                    "目标真实transport、完整DONE/请求终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "用最小反例覆盖 both-zero、one-sided、跨TP以及真实错误",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实验矩阵",
+              "columns": [
+                "输入",
+                "正负控",
+                "检查"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "mixed valid/empty",
+                    "同P/D组件长度与块顺序",
+                    "仅正range，实际地址/guard bytes一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "all empty / block list空",
+                    "producer event仍等待",
+                    "0次WRITE，正常上层结算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "单侧0、零头",
+                    "真实配置或构造负控",
+                    "明确信息，未除法/未发WRITE"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际跨TP不同len",
+                    "切片前后原始metadata",
+                    "仅比较有效slice长度，nonzero实际传输"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实transport失败",
+                    "发送前后实际completion错误",
+                    "请求终态、资源清理和回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "数组格式正确 ≠ 实际 P/D 推理正确",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据等级",
+              "columns": [
+                "已有",
+                "未证",
+                "目标"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1444组源码+NumPy/stub",
+                    "真实P/D engine传输和event",
+                    "同目标NPU、HIXL/HCCL或RDMA独立验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者两host TCP早期",
+                    "实际拒绝0 entry或当前head",
+                    "相同backend故障与正常正控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者CPU测试",
+                    "模型语义、完整DONE及SLO",
+                    "真实模型冷热对照，灰度与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "OPEN候选与生产部署分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "text": "当前 head 6e97ff3ff6e9e2c8800f2784fa8e1ff178444b08 base 1fc0e3e3d793fcbd9172083b04440cc4f7e9dc2d。作者早期TCP和CPU结果不等价当前NPU/HCCL验收。本站NumPy/AST控制未运行Mooncake库、device event、真实P/D模型或网络；用户H20/Ascend910部署实际模式待验。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
