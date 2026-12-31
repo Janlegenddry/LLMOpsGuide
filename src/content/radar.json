@@ -261895,5 +261895,774 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-pd-rebootstrap-prompt-cache-accounting",
+    "kind": "analysis",
+    "title": "SGLang #63357：Decode 回撤后，为什么 Prompt Cache Hit Rate 会突然归零甚至超过100%？",
+    "summary": "PD重bootstrap复用prompt+output[:-1]不能覆写原始prompt用量。真实固定1152状态、384有效resume保留计数、96个旧>prompt在候选清除，同时验证first与room异常边界；是统计正确性修复，不是GPU缓存性能收益。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "PD 分离",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63357：decode rebootstrap保持prompt缓存计数",
+        "url": "https://github.com/sgl-project/sglang/pull/63357",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "开放draft，作者原12→0，Mac CPU151 tests+480 subtests；未测GPU或服务。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧DecodeTransferQueue commit",
+        "url": "https://github.com/sgl-project/sglang/blob/53c6433b0412b5fca7e63bb97c88b408ba8b4bb3/python/sglang/srt/disaggregation/decode.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "每次handoff无条件覆盖cached_tokens与already_computed及三层。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选DecodeTransferQueue commit",
+        "url": "https://github.com/sgl-project/sglang/blob/13a96614bd217608819b5ddde04e2e927b74da46/python/sglang/srt/disaggregation/decode.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "仅首handoff写这五字段，rebootstrap保留原输出；MM/spec metadata仍消费；room guard在前。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原生Req回撤、rebootstrap payload及L3统计",
+        "url": "https://github.com/sgl-project/sglang/blob/13a96614bd217608819b5ddde04e2e927b74da46/python/sglang/srt/managers/req.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "reset_for_retract保留缓存计数，retracted_stain=True，already_computed=0；payload prompt+output[:-1]。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Prepare for prebuilt",
+        "url": "https://github.com/sgl-project/sglang/blob/13a96614bd217608819b5ddde04e2e927b74da46/python/sglang/srt/disaggregation/decode_schedule_batch_mixin.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "首次以max(0,pre_len-already_computed)累加各层；stained不再累加。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "预分配长度",
+        "url": "https://github.com/sgl-project/sglang/blob/13a96614bd217608819b5ddde04e2e927b74da46/python/sglang/srt/mem_cache/decode_prealloc.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "pre_alloc_fill_len=prompt+max(output_len-1,0)，最后output id是pending decode input。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "真实新增wire测试",
+        "url": "https://github.com/sgl-project/sglang/blob/13a96614bd217608819b5ddde04e2e927b74da46/test/registered/unit/disaggregation/test_disaggregation_wire.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "rebootstrap原输出[5,6]，cache12 (6/4/2)，already_computed0，保留sampling mask与customized_info。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Neuron下游cache计数补丁",
+        "url": "https://github.com/sgl-project/sglang-neuron/blob/67e85823762ed9a80ccfed19e8f5e28cdddb620f/sglang_neuron/sglang_patches/pd_rebootstrap_cached_tokens.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project / sglang-neuron",
+          "status": "attributed",
+          "note": "旧下游wrapper保存/恢复五字段，与上游首commit条件不同。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "当前候选五字段仅首次commit初始化，重bootstrap保持原始prompt hit及回撤already_computed。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "本站1152实际控制/计数方法状态，384有效resume保留字段；96个旧越界恢复案例修复，刻意非法首metadata仍不由此修复校验。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实缓存性能、线上usage与监控聚合及目标硬件收益未验。",
+        "sourceIndices": [
+          0,
+          2,
+          4,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为何重bootstrap后的命中能超过原始prompt长度？",
+      "already_computed为什么回撤时清0但cache count保留？",
+      "首次D侧追加复用如何不重复？",
+      "线上监控应怎样区分真实缓存利用与用量口径？"
+    ],
+    "related": [
+      {
+        "title": "P/D NIXL状态注册",
+        "path": "/radar/sglang-nixl-pd-state-component-registration-gate/"
+      },
+      {
+        "title": "CPU KV连续前缀",
+        "path": "/radar/vllm-cpu-kv-offload-self-eviction-prefix/"
+      },
+      {
+        "title": "现场排查路径",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开固定commit/reset/prebuilt计数AST段和Neuron实际wrapper；合成metadata tensors, request、transport和handoff token stub，真实字段值、语义分支和副作用计数，无GPU、缓存系统、服务或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "同一个请求发生回撤重算，不能把后来prefix cache命中冒充原始prompt命中",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                5,
+                7
+              ],
+              "text": "SGLang #63357修复PD Decode retract→rebootstrap的缓存计数漂移。原始请求已有输出，重新Prefill会使用原prompt+已生成output[:-1]，最后一个output id仍是Decode待处理输入。于是新Prefill命中可能因flush变0，也可能命中本请求自己生成的output，超过原prompt长度。旧_commit_transfer_to_req每次覆写cached_tokens、device/host/storage三层及already_computed，破坏原始请求用量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "候选仅在首次提交handoff token时初始化这五字段；resume保留此前的原始prompt缓存计数与回撤游标。本站实际固定方法1152组，768个成功分支中384次resume全部存在五字段差异且候选保持12 (6/4/2) / already_computed0；96个成功resume旧reported cached_tokens>原prompt，候选0个。无实际GPU缓存性能测量。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "Prompt usage、实际compute reuse、cache residency是三种不同统计",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "对一个prompt67 tokens且原始命中12的请求，首轮prompt命中率12/67=17.91%；已输出16 token后rebootstrap送入67+15=82 tokens。若P侧这82都能复用，表示本轮重建KV工作量的复用，不表示原始prompt 82/67=122.39%的命中。也不能把flush后的0计回原始12。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                7
+              ],
+              "text": "已生成结果保持，不把rebootstrap的fresh sampled handoff token再插入输出。原始cache计数含首次P报及可能的首次D-side additional reuse；候选不是冻结真实cache池，也不是改物理缓存命中率。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "第一次handoff与恢复handoff分支的字段所有权",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Prompt 命中计数与重新计算 prefix 的复用量，是不同口径",
+              "caption": "固定真实commit、reset、prebuilt计数分支与合成metadata；不代表GPU/真实缓存系统。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "首次 Prefill",
+                  "detail": "prompt缓存命中12 (6/4/2)",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "d",
+                  "label": "首次handoff",
+                  "detail": "写计数+already_computed",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "out",
+                  "label": "Decode已生成",
+                  "detail": "原输出保持，最后id待下一步",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "retract",
+                  "label": "retract",
+                  "detail": "保留计数，stain=true，already=0",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "rep",
+                  "label": "重新Prefill",
+                  "detail": "prompt + output[:-1] 的新hit",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "old",
+                  "label": "旧 resume commit",
+                  "detail": "覆写原prompt hit及三层/游标",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "候选 resume",
+                  "detail": "保持五字段、MM/spec继续读",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "prebuilt",
+                  "label": "prepare_for_prebuilt",
+                  "detail": "stained不重复累加",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "d",
+                  "label": "metadata"
+                },
+                {
+                  "from": "d",
+                  "to": "out",
+                  "label": "首commit"
+                },
+                {
+                  "from": "out",
+                  "to": "retract",
+                  "label": "回撤"
+                },
+                {
+                  "from": "retract",
+                  "to": "rep",
+                  "label": "再bootstrap"
+                },
+                {
+                  "from": "rep",
+                  "to": "old",
+                  "label": "旧"
+                },
+                {
+                  "from": "rep",
+                  "to": "new",
+                  "label": "候选"
+                },
+                {
+                  "from": "new",
+                  "to": "prebuilt",
+                  "label": "decode恢复"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4
+              ],
+              "text": "实际Req.reset_for_retract保留cached_tokens及各层，但设置retracted_stain=True、already_computed=0。prepare_for_prebuilt只对未stained请求增加max(0,pre_len-already_computed)；按storage范围和host tail做三层分解，防止首轮P/D重复计算。stained恢复不再追加。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                5,
+                6
+              ],
+              "text": "候选把五字段初始化移进non-rebootstrap分支且在commit_handoff_token之后。rebootstrap断言output_ids非空、丢掉P fresh token，仍消费slot4–6的MM计数与spec metadata、检查bootstrap_room、clear receiver并记waiting entry。实际Req.build_rebootstrap_payload有TODO不携带MM输入/embeds、此类请求被abort，所以不能根据MM计数消费声称多模态rebootstrap已支持。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                7
+              ],
+              "text": "Neuron旧下游wrapper在resume先保存5字段、执行旧commit再恢复；与当前上游改在首commit写字段的实现不同。二者必须分版本看，不能直接把下游patch说成上游已合入。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "真实固定方法1152组合：cache计数与输出/metadata边界独立检查",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "本站执行实际DecodeTransferQueue._commit_transfer_to_req、Req.reset_for_retract、pre_alloc_fill_len、fulfilled_storage_hit_len和实际prepare_for_prebuilt计数AST段。3 prompt长度×2 retained output数×2 first/resume×4 hypothetical P fresh hits×3 bootstrap_room×2 spec×2 fake×2 rich metadata=1152；transport/metadata tensor、checksum、cache恢复、commit token与其它状态操作用spy/等构对象。逐组old/head输出、MM/spec字段、abort与callback/receiver事件、已有customized_info/mask rows及首commit参数一致。"
+            },
+            {
+              "type": "table",
+              "caption": "固定源代码实际结果（原cached12=6/4/2，prompt67）",
+              "columns": [
+                "场景",
+                "旧 total/device/host/storage/already",
+                "候选五字段",
+                "输出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "resume，flush fresh0",
+                    "0/0/0/0/0",
+                    "12/6/4/2/0",
+                    "保留[5,6]"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "resume，16 outputs，fresh82",
+                    "82/41/27/14/82",
+                    "12/6/4/2/0",
+                    "保留16个id"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "首次 fresh12，D可复用pre_len16",
+                    "commit12/6/4/2/12；after16/6/8/2/67",
+                    "同旧",
+                    "仅提交首101"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "非法room0/错room，非fake",
+                    "原字段不变，abort",
+                    "同旧",
+                    "未额外提交"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                6
+              ],
+              "text": "1152组包含384 abort（非fake room0及错room），768有效；其中384有效resume的候选五字段全部保持原值，旧96个expanded fresh超过prompt，候选0。96个刻意不合法的首次expanded metadata仍超过prompt（旧新一致）：该修复不是所有cache metadata的全局范围校验。实际metadata/传输、真实Torch、cache分配和业务输出正确性未跑。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7
+              ],
+              "text": "作者原回归用prompt67及已输出[5,6]，原cache12/device6/host4/storage2/zero cursor，新metadata0，保留旧输出及原sampling mask rows。作者Mac CPU151项pass+480 subtests；draft CI未跑，未测GPU/E2E。本站另执行Neuron wrapper6组（first/resume×3 fresh counts）仅保存/恢复这5字段。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "指标更准确与缓存性能优化是不同工作",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                7
+              ],
+              "text": "修复计数会改变某些恢复请求的reported cache-hit率与usage归因；它本身不提高实际prefill命中、存储命中或TPS，也不能证明GPU重算减少。计算线上收益要分别统计首次prompt reuse、rebootstrap实际重算工作量、重试/回撤频度、真实层级I/O与请求终态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                6
+              ],
+              "text": "如果first handoff的cache metadata本身错误，仍需边界校验、room/attempt和版本对齐；候选不会自动补齐整个指标系统。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "线上看见cache hit下降/超过100%，先排除请求生命周期统计漂移",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "固定镜像/模型/tokenizer/prompt定义与实际stat字段，按request/attempt关联首次P报cached_tokens、D追加复用、retract时间、输出长度、rebootstrap的P输入长度与分层cached metadata、room、实际total/device/host/storage及already_computed；分开原始usage口径和每个 attempt真实compute reuse。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                6
+              ],
+              "text": "用配对流量复验retract+resume、flush、长输出/多轮回撤、不同D cache层、metadata room异常、真实完整输出。先量化缓存计数/分母偏差，再量化实际Prefill/Decode/网络、TTFT/TPOT、goodput和GPU/CPU工作量，不因report级hit变化宣称收益。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "四个可区分的时间点：首commit、首prebuilt、reset、resume commit",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "正式验证矩阵",
+              "columns": [
+                "场景",
+                "负控",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "首次计数",
+                    "P hit/ D复用不同，D pre_len小于P hit",
+                    "cached总数与三级合计、不重复/负扣减"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "重新bootstrap",
+                    "flush 0、旧hit、prompt+output复用、重复回撤",
+                    "原始usage稳定；实际recompute hit单独计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "语义与身份",
+                    "实际output id、room错配、spec/MM metadata与不支持模态",
+                    "完整stream、正确receiver释放、非法room拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务部署",
+                    "目标模型、SGLang镜像与加速卡/真实KV pool",
+                    "无虚假的cache收益；配对质量、SLO、灰度回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：第一次命中语义、重试归属、完整业务、真实收益",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前证据与待验",
+              "columns": [
+                "门",
+                "已有",
+                "待验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "计数",
+                    "固定实际5字段、1152组合",
+                    "生产usage与监控聚合、真实层缓存metadata"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "生命周期",
+                    "真实reset/prebuilt AST，作者回归",
+                    "多次回撤、多rank/room、真实rebootstrap协议"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "语义",
+                    "输出/MM/spec/receiver spy一致",
+                    "真实Torch、cache、sampling、完整响应及不支持的MM路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "收益/版本",
+                    "作者CPU测试，无服务benchmark",
+                    "目标设备/正式合入、真实配对SLO及回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "不是已合入的模型服务收益，不能向目标硬件外推",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "固定base 53c6433b0412b5fca7e63bb97c88b408ba8b4bb3 与head 13a96614bd217608819b5ddde04e2e927b74da46。作者draft CPU151 tests/480 subtests，未跑accelerator/E2E。本站CPU真实源码控制+等构metadata tensor+stub transfer与commit，未真正运行SGLang或L1/L2/L3 KV缓存，未发真实请求、部署或测H20/910。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
