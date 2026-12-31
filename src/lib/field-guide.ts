@@ -2325,6 +2325,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#79190开放候选，作者真实scheduler/connector/manager配模拟model、3166 CPU测试；本站2160固定LRU/ARC+40真实_cut_store合成状态，无完整manager/GPU/H20/910或生产负载。',
   },
 
+
+  {
+    id:'spec-draft-target-pairing-modality',short:'投机草稿加载成功但效果异常或跨模态不可用',symptom:'更换draft量化或模型版本，服务正常启动、接受率下降、实际draft未启用，文本表现与视觉/全双工请求不一致。',question:'实际目标和draft tokenizer、hidden/tap/Markov/conf格式是否匹配？真实请求模态是否在草稿支持范围内？还是已匹配但验证成本过高？',
+    first:'先固定target、draft及视觉projector各自revision/权重OID、实际加载器、架构、词表与完整tokenizer序列/checksum、tap/张量形状、实际启用日志；核对text/vision/duplex路由及训练block上限，不能从目标支持某模态推断草稿也支持。',
+    evidence:[
+      {name:'Artifact与真实配对',look:'实际目标/草稿/视觉投影GGUF或HF权重身份、token/merge/type/chat template/特殊ID、hidden/taps和Markov/conf头形状；元数据相同是必要证据但不证明全量tensor或运行时路径。'},
+      {name:'模态与真实启用',look:'引擎commit/loader实际识别、投机算法、目标层与草稿block上限；文本/图像/tool/duplex完整请求的真实路径，不支持模式拒绝或独立无草稿回退；VL-only草稿不适用于Duplex。'},
+      {name:'质量、验证成本及独立回滚',look:'同target/模板/采样/真实负载/SKU，比较无draft与适配draft各量化；输出正确性/分布、完整stream、实际accept length、draft/verify wall、p95 TTFT/TPOT、SLO goodput，灰度/回滚独立证明。文件大小不是VRAM。'},
+    ],
+    branches:[
+      {condition:'词表、tap、Markov/conf或视觉projector不一致，或请求进入草稿明确不支持的模态',next:'先隔离错配，验证精确artifact与路由、加载及回退，不能单靠下降draft token上限掩盖身份问题；不支持的Duplex独立不启用VL-only草稿。'},
+      {condition:'固定身份、模态与实际backend均已对齐，但accept length/性能波动',next:'进一步拆解实际draft/verify/调度与正确性；同负载比较每轮提交token率，不把模型卡accept length算成量化后真实加速。'},
+    ],
+    links:[
+      {stage:'原理',title:'MiniCPM-o 5.5 DSpark真实GGUF配对实验',href:'/radar/minicpm-o55-dspark-gguf-target-pairing/#report-mechanism',task:'观察目标40层、5个tap、草稿5层、Markov/conf及模态禁入。'},
+      {stage:'公开案例',title:'三GGUF文件头与共同tokenizer10字段逐项证据',href:'/radar/minicpm-o55-dspark-gguf-target-pairing/#report-evidence',task:'比对token/merge完整序列hash、真实张量描述及模型卡accept length的边界。'},
+      {stage:'动手验证',title:'真实配对、模态负例、SLO和灰度矩阵',href:'/radar/minicpm-o55-dspark-gguf-target-pairing/#report-experiments',task:'核对目标引擎和SKU，区分Q4/Q8草稿、BF16和实际验证成本，固定同请求。'},
+      {stage:'补充反例',title:'MTP draft权重缺失时目标仍能正常生成',href:'/field-guide/#mtp-draft-weight-ready',task:'排除草稿实际头权重漏载、版本不一致或错误loader，而非只看Ready。'},
+    ],
+    quiz:{context:'MiniCPM-o 5.5目标Q4_K_M与Q8_0草稿10项共同tokenizer字段相同，实际tap/头形状匹配，但VL-only草稿明确不支持Duplex；作者accept length表没有匹配每个量化的实测。',question:'是否可以认定目标所有模态均支持该量化草稿？',choices:[
+      {label:'词表相同即可给所有模态启用draft。',feedback:'词表相同不等于模态、权重、实际执行路径或全双工状态契约一致。'},
+      {label:'固定配对与实际加载，按文本/视觉/Duplex分别验；Duplex不用VL-only草稿，真实正确性及收益独立准出。',feedback:'正确。实际文件头是强身份依据，但不证明整个运行时或GPU支持。'},
+      {label:'文件更小、block15，所以每轮至少提交15 token且一定更快。',feedback:'block15是上限，不是接受长度或实际收益；draft与verify耗时均需实测。'},
+    ],correct:1},
+    boundary:'OpenBMB公开固定GGUF三文件HTTP206完整header/描述，10共同tokenizer字段一致；无完整权重加载、真实GPU或H20/910服务实测。原始BF16模型卡SGLang-Omni/vLLM示例不是GGUF适配证据。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
