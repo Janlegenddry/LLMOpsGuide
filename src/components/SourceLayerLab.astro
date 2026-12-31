@@ -13,16 +13,17 @@ const delta=(a:number,b:number)=>((a/b-1)*100).toFixed(2)+'%';
 <div class="sll-bars">{['Base 1','候选','Base 2'].map((l,i)=><div><span>{l}</span><div class="sll-track"><i data-sll-bar={i} style={'width:'+((b[i+2]/Math.max(...b.slice(2)))*100)+'%'}></i></div><b data-sll-value={i}>{b[i+2].toFixed(2)}</b></div>)}</div><p class="sll-unit">output tok/s （含队列与两阶段）· 条长相对于所选点最大值</p><div class="sll-deltas"><span>vs B1 <b data-sll-delta="0">{delta(b[3],b[2])}</b></span><span>vs B2 <b data-sll-delta="1">{delta(b[3],b[4])}</b></span></div><p data-sll-bnote>该点第一个基线含约 7.15 秒 JIT，禁止选择性声称翻倍；候选比第二基线略慢。</p><p class="sll-warning">作者同首token的336条中仅候选第二token不同35条，任务级accuracy未完成；cleanup警告63/129/91。当前不具备晋级证据。</p></section>
 </section>
 <script>
+import { viewportReplay } from "../lib/viewport-replay";
 import f from '../lib/source-layer-fixture.json';
 const r=document.querySelector<HTMLElement>('[data-sll]');
 if(r){
 const q=(k:string)=>r.querySelector<HTMLElement>('[data-sll-'+k+']')!,get=(k:string)=>(q(k) as HTMLSelectElement).value;
 const slot=(i:number)=>{const s=document.createElement('span');s.textContent='KV '+i;return s};
-let timer:number|undefined,phase=0;
+let phase=0;
 function paintPhase(){r!.dataset.phase=String(phase);for(const el of r!.querySelectorAll<HTMLElement>('[data-sll-phase]'))el.dataset.active=String(Number(el.dataset.sllPhase)===phase);}
 function paint(){const x=f.cases.find(x=>x.mode===get('mode'))!,early=x.early.flat();r!.dataset.early=early.join(',');r!.dataset.final=x.final.join(',');r!.dataset.hook=String(x.hook);q('writer="19"').replaceChildren(...early.filter(i=>i===0||i===4).map(slot));q('writer="7"').replaceChildren(...early.filter(i=>i===2).map(slot));q('final').replaceChildren(...x.final.map(slot));for(let i=0;i<6;i++){const el=q('ledger="'+i+'"');el.className=x.final.includes(i)?'final':'early';el.querySelector('small')!.textContent=x.final.includes(i)?'最终':'提前';}q('summary').textContent='提前 '+early.length+' / 最终 '+x.final.length;q('hook').textContent='hook='+x.hook;phase=0;paintPhase();}
 function bench(){const b=f.bench.find(x=>x[0]===+get('length')&&x[1]===+get('concurrency'))!;const m=Math.max(...b.slice(2));for(let i=0;i<3;i++){q('bar="'+i+'"').style.width=(b[i+2]/m*100)+'%';q('value="'+i+'"').textContent=b[i+2].toFixed(2)}q('delta="0"').textContent=((b[3]/b[2]-1)*100).toFixed(2)+'%';q('delta="1"').textContent=((b[3]/b[4]-1)*100).toFixed(2)+'%';q('bnote').textContent=b[0]===2048&&b[1]===8?'该点第一个基线含约 7.15 秒 JIT，禁止选择性声称翻倍；候选比第二基线略慢。':'单轮 B1/C/B2；小差异需要重复、正确性与SLO-qualified goodput独立证明。';r!.dataset.point=b.slice(0,2).join(',');}
-q('controls').hidden=false;q('bcontrols').hidden=false;q('mode').addEventListener('change',paint);q('length').addEventListener('change',bench);q('concurrency').addEventListener('change',bench);q('play').addEventListener('click',()=>{if(timer!==undefined){window.clearInterval(timer);timer=undefined;q('play').textContent='播放执行顺序 ▶';q('play').setAttribute('aria-pressed','false');}else{q('play').textContent='暂停 ⏸';q('play').setAttribute('aria-pressed','true');timer=window.setInterval(()=>{phase=(phase+1)%4;paintPhase()},650)}});paint();bench();
+q('controls').hidden=false;q('bcontrols').hidden=false;q('mode').addEventListener('change',paint);q('length').addEventListener('change',bench);q('concurrency').addEventListener('change',bench);const replay=viewportReplay({root:r,motion:r.querySelector<HTMLElement>('.sll-lanes')!,button:q('play'),advance:()=>{phase=(phase+1)%4;paintPhase()},playLabel:'播放执行顺序 ▶',interval:650});paint();bench();
 }
 </script>
 <style is:inline>

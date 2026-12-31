@@ -6,7 +6,7 @@ export function viewportReplay({
   advance: () => void; playLabel: string; interval?: number;
 }) {
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let wanted = !preference.matches, manual = false, materialVisible = false, buttonVisible = false, pageActive = true;
+  let wanted = !preference.matches, manual = false, explicitHold = false, materialVisible = false, buttonVisible = false, pageActive = true;
   let timer: number | undefined;
   const sync = () => {
     const running = wanted && pageActive && !document.hidden && (materialVisible || (manual && buttonVisible));
@@ -17,9 +17,9 @@ export function viewportReplay({
     if (running && timer === undefined) timer = window.setInterval(advance, interval);
     else if (!running && timer !== undefined) { window.clearInterval(timer); timer = undefined; }
   };
-  const hold = () => { wanted = false; manual = false; sync(); };
-  const click = () => { wanted = !wanted; manual = wanted; sync(); };
-  const preferenceChanged = () => { wanted = !preference.matches; manual = false; sync(); };
+  const hold = () => { wanted = false; manual = false; explicitHold = true; sync(); };
+  const click = () => { wanted = !wanted; manual = wanted; explicitHold = !wanted; sync(); };
+  const preferenceChanged = () => { wanted = !preference.matches && !explicitHold; manual = false; sync(); };
   const hide = () => { pageActive = false; sync(); };
   const show = () => { pageActive = true; sync(); };
   const isVisible = (element: HTMLElement) => {
