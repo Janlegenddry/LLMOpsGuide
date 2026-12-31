@@ -2407,6 +2407,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63362开放候选；作者GB300两host P/D matched out-of-tree backend，局部admission改善，吞吐+0.4%处于噪声。本站360控制组、32资格、6异长、真实tag方法4线程10步，无实际Gloo/OS跨进程SHM/GPU或H20/910。',
   },
 
+
+  {
+    id:'pd-rebootstrap-cache-accounting',short:'P/D回撤恢复后Prompt Cache命中异常',symptom:'同请求发生retract/rebootstrap后，usage里的cached_tokens突然归0或大于原输入token数，L1/L2/L3命中指标变化而实际服务cache复用可能未变。',question:'原始prompt命中被恢复attempt的计算复用覆写？首次P/D重复计量？还是监控聚合、真实cache identity或miss变化？',
+    first:'按固定模型/镜像及同request/attempt，核对原prompt长度、首P reported total/device/host/storage、首D prebuilt追加、retract时输出长度与already_computed/reset、恢复P输入的prompt+output[:-1]与fresh counts、D resume commit、最终usage及指标分母。先证实统计漂移而非物理缓存性能变化。',
+    evidence:[
+      {name:'原始计数和分母',look:'同请求首P cache metadata的total/三级、原始prompt长度、首次D额外reuse/pre_len/ already_computed，最终原始usage对齐；区别恢复时的计算prefix长度与真实L1/L2/L3命中。'},
+      {name:'回撤与真实handoff',look:'retract次数、retracted_stain、已有output ids、恢复prefill token序列和fresh hit、bootstrap_room identity、resume commit是否保留首次五字段；区分合法fake、room错配、MM/spec与实际模态支持。'},
+      {name:'完整服务与独立收益',look:'真实目标版本/卡型、flush/多轮回撤/长输出、真实分层缓存和指标聚合分母；完整输出、正确性、恢复时间、TTFT/TPOT/goodput和实际计算/I/O。计数修复不等于节省卡或TPS提升，灰度回滚独立。'},
+    ],
+    branches:[
+      {condition:'同一request旧original prompt count被rebootstrap fresh metadata覆写，尤其flush归0或超过原prompt',next:'复查#63357固定source首handoff与resume分支、reset和prebuilt计数；以同请求恢复复验原始usage，同时另记录实际recompute cache reuse。'},
+      {condition:'首metadata本身非法，或没有回撤、真实物理miss/身份或聚合异常',next:'核对真实first count、cache key/state、层级资源/eviction与指标分母；该resume修复不做全局metadata范围校验，也不代表真实缓存性能改善。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63357：原始prompt缓存计数 vs rebootstrap新hit',href:'/radar/sglang-pd-rebootstrap-prompt-cache-accounting/#report-mechanism',task:'选择first/resume、flush/expanded、输出长度、room与spec/fake，观察五字段和输出。'},
+      {stage:'公开案例',title:'固定真实方法1152组，384有效resume保持原计数',href:'/radar/sglang-pd-rebootstrap-prompt-cache-accounting/#report-evidence',task:'复验12/67与82/67分母、首次D-side追加分层、非法首次metadata不在修复范围。'},
+      {stage:'动手验证',title:'真实首次、reset、resume与分层用量验收',href:'/radar/sglang-pd-rebootstrap-prompt-cache-accounting/#report-experiments',task:'固定真实模型和KV pool/流量，完整请求、真实cache I/O及usage指标分开对照。'},
+      {stage:'补充反例',title:'CPU KV物理驻留不等于连续可达前缀',href:'/field-guide/#cpu-offload-prefix-self-eviction',task:'排除真实prefix miss与统计歧义，不把reported hit偏差直接当缓存性能。'},
+    ],
+    quiz:{context:'原prompt67、首次cached12(6/4/2)，已生成16后rebootstrap P输入82且fresh全命中。旧reported82/67，候选仍12/67。作者与本站均为CPU控制证据。',question:'此时如何理解cache命中率变化？',choices:[
+      {label:'真实缓存命中从122%下降到17.91%，说明优化降低性能。',feedback:'原始prompt usage分母是67，恢复计算的82是另一轮prefix复用；reported计数修复不代表性能下降。'},
+      {label:'单独测原始prompt用量和恢复计算实际复用，核对三级、room/attempt及完整业务，再判断真实缓存与SLO收益。',feedback:'正确。候选修复这一种覆写来源，首metadata或其它聚合错误仍需单独排查。'},
+      {label:'只要候选usage不超过prompt，即证明全部KV物理数据正确和TPS提升。',feedback:'使用量统计与实际数据正确性/性能是独立验收，不能相互替代。'},
+    ],correct:1},
+    boundary:'#63357开放draft，作者CPU151 tests+480 subtests；本站1152真实控制/计数状态与6 Neuron wrapper，metadata/commit/transport用spy，无实际L1/L2/L3、GPU/H20/910或生产流量。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

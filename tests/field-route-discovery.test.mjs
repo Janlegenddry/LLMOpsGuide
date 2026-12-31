@@ -146,5 +146,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('ACK admission','cache'),['pd-decode-local-poll-admission']);
  assert.deepEqual(ids('SGLANG_OPT_SCHEDULER_SHM_SYNC','cache'),['pd-decode-local-poll-admission']);
  assert.deepEqual(ids('513 Gloo fallback','release'),[]);
+ assert.deepEqual(ids('rebootstrap cached_tokens','cache'),['pd-rebootstrap-cache-accounting']);
+ assert.deepEqual(ids('retracted_stain','cache'),['pd-rebootstrap-cache-accounting']);
+ assert.deepEqual(ids('already_computed reset','release'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
