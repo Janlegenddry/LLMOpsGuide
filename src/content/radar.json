@@ -275005,5 +275005,849 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-cpu-kv-preemption-spill-reuse-order-jobs",
+    "kind": "analysis",
+    "title": "vLLM CPU KV 抢占写回：为什么复用4块要等379块？按Core复用顺序分job",
+    "summary": "Draft OPEN #79251：作者真实调度/模拟copy，480块victim下一step等待454/429/379→0；固定Python 384对验证urgent、8/16/32后台切分、accepted/fence/null，非真实GPU性能。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79251 Draft OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79251",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "作者真实CPU scheduler/manager、模拟copy，抢占spill等待与成本。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 store candidates",
+        "url": "https://github.com/sohom-cs/vllm/blob/9b6f29ef39140f56e867e579ddd026823a782d49/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler/store_triggers/candidates.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "显式empty/None、accepted索引、urgent、指数后台切分、每job fence。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base store candidates",
+        "url": "https://github.com/vllm-project/vllm/blob/c314ea5e6cf09bdc389a86412c08f918126a1fa3/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler/store_triggers/candidates.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧urgent/background最多两部分，空write candidates不split。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Core free 顺序固定版本",
+        "url": "https://github.com/sohom-cs/vllm/blob/9b6f29ef39140f56e867e579ddd026823a782d49/vllm/v1/core/kv_cache_coordinator.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "普通group reverse；hybrid按末端token位置跨group合并。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "on_preemption实际调用",
+        "url": "https://github.com/sohom-cs/vllm/blob/9b6f29ef39140f56e867e579ddd026823a782d49/vllm/distributed/kv_transfer/kv_connector/v1/offloading/scheduler/store_triggers/on_preemption.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "单次prepare_store、accepted subset、keys retry不重offer、传sink的write_candidate_block_ids。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者复用顺序单测",
+        "url": "https://github.com/sohom-cs/vllm/blob/9b6f29ef39140f56e867e579ddd026823a782d49/tests/v1/kv_connector/unit/offloading_connector/test_preemption_offload.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "真实Core free queue、full和hybrid job sizes与首个flush关联。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者架构说明",
+        "url": "https://github.com/sohom-cs/vllm/blob/9b6f29ef39140f56e867e579ddd026823a782d49/vllm/v1/kv_offload/ARCHITECTURE.md",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "store trigger 与后端独立。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "前序 #76091",
+        "url": "https://github.com/vllm-project/vllm/pull/76091",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "同一步覆写冲突先分urgent。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "FS触发独立候选 #79158",
+        "url": "https://github.com/vllm-project/vllm/pull/79158",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "FS支持on_preemption需独立改动，当前不能直接外推。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "另一种age排序候选 #77192",
+        "url": "https://github.com/vllm-project/vllm/pull/77192",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "作者说明同一store可兼容另一种按age切分，合并顺序待验。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "候选保留单次manager准入、urgent独立、后台按跨group复用位置排序8/16/32切分。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者模拟copy等待块下降，本站真实CPU 384对方法控制，非真实性能。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实跨group复用/fence/worker copy、FS依赖及目标硬件SLO待验。",
+        "sourceIndices": [
+          0,
+          3,
+          5,
+          8,
+          9
+        ]
+      }
+    ],
+    "questions": [
+      "为何只复用4块也等大job？",
+      "为什么显式empty比None不同？",
+      "为何后台按token position而不是物理block号？",
+      "怎样同时验证copy等待与prefix正确？"
+    ],
+    "related": [
+      {
+        "title": "CPU KV slot和lease退场",
+        "path": "/radar/vllm-cpu-kv-deferred-slot-empty-lease-lifecycle/"
+      },
+      {
+        "title": "分层提升和消费结果",
+        "path": "/radar/vllm-kv-tiering-promotion-outcome-accounting/"
+      },
+      {
+        "title": "稳定性故障地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者真实scheduler/CPUManager + 模拟copy、本站固定源码base/head Python 384合成对照；无实际worker copy/GPU/生产SLO。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "为什么只复用4个GPU块，却要等数百个块全部写回CPU？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                7
+              ],
+              "text": "vLLM #79251 Draft OPEN针对on_preemption CPU KV offload：前序#76091将同一步覆写冲突先独立urgent，后台剩余仍是一个大job。下一step拿到其中任何块都要等整job及前序工作，可能让所有运行中的请求一起停。候选按Core复用顺序将后台切成8/16/32…小job，减少阻塞粒度，不减少应复制总字节。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5
+              ],
+              "text": "作者真实scheduler与CPU manager、模拟copy，480块victim中下一步拿4块，copy25/50/100块/step时旧等454/429/379、候选0。本站实际固定base/head Python方法384对、合成manager接受列表/目标spec和sink，验证accepted、块位序、null/fence及跨group后台顺序；无实际GPU或IO。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "单次准入与多job执行是不同层",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "抢占触发根据实际可存块候选，调用prepare_store一次，由manager返回可接受subset；未接受或keys_to_retry并非下一次重复offer。此后切job不改变当次CPU容量准入；不能为了顺序重做manager准入导致早期prefix丢失。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "Core普通group将trim null head后的表反向释放；hybrid跨group按块末token位置倒序，避免先逐出整个group使全局prefix不可读。真实当前free queue仍是依据；若复用策略变化，排序可能不再最佳，但按块关联的fence仍独立。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "urgent先完成，后台按复用优先级指数扩展",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "CPU Offload抢占：把下一步将复用的块排在较小的job前面",
+              "caption": "不减少总copy字节或改变manager准入，只缩小每次等待关联的job及前序工作；仍需实际worker copy与fencing正确。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "spill",
+                  "label": "抢占 victim",
+                  "detail": "computed KV候选",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "admit",
+                  "label": "prepare_store 一次",
+                  "detail": "manager subset",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "urgent",
+                  "label": "同一步被覆写",
+                  "detail": "urgent先独立job",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "background",
+                  "label": "后台块",
+                  "detail": "按末token位置降序",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "chunks",
+                  "label": "8 / 16 / 32 …",
+                  "detail": "各组位置跨组合并",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "fence",
+                  "label": "每job block fence",
+                  "detail": "null占位不fence",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "reuse",
+                  "label": "Core下一step复用",
+                  "detail": "仅等该job及前面jobs",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "correct",
+                  "label": "验收完整写/读",
+                  "detail": "保留prefix/状态与SLO",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "spill",
+                  "to": "admit",
+                  "label": "offer一次"
+                },
+                {
+                  "from": "admit",
+                  "to": "urgent",
+                  "label": "交集非null"
+                },
+                {
+                  "from": "admit",
+                  "to": "background",
+                  "label": "余下accepted"
+                },
+                {
+                  "from": "background",
+                  "to": "chunks",
+                  "label": "按复用顺序"
+                },
+                {
+                  "from": "urgent",
+                  "to": "reuse",
+                  "label": "当前step flush"
+                },
+                {
+                  "from": "chunks",
+                  "to": "fence",
+                  "label": "独立job"
+                },
+                {
+                  "from": "fence",
+                  "to": "reuse",
+                  "label": "下一步按块等待"
+                },
+                {
+                  "from": "reuse",
+                  "to": "correct",
+                  "label": "实际服务验收"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4
+              ],
+              "text": "固定base can_split要求write candidates非空且支持select_chunks，urgent与background均存在时仅分两job；固定head用None作为普通trigger标记，显式空集合仍代表preemption，可对后台切分。manager接受列表保持首个索引并去重，未选chunk不copy；urgent是实际source非0 block与same-step write set相交，剩余按position倒序跨group排序，先8再16、32、64…；每job内部索引再排序以保持原目标spec顺序。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "实际_emit_store_job对每group构造src ids、group_sizes和block_indices，记录live_suffix_start；null块为0保留在copy逻辑位以保持偏移，但不fence；依据group.frees_running_blocks分即时/延迟fence。每job用select_chunks对应manager的已接受索引，非select-capable spec保持单job。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "真实on_preemption传sink.write_candidate_block_ids；Core hybrid free排序依据实际group_block_sizes。若所有块urgent仍一个job；后台只有≤8也只有一个；其它触发None或spec不支持select_chunks不拆。等该块job及FIFO之前工作并非不等copy；慢copy仍可能造成延迟。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "可分别验证调度等待、实际IO与生产SLO",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者真实scheduler + CPU manager、模拟copy，下step复用4块",
+              "columns": [
+                "复制块/step",
+                "main需等块数",
+                "候选需等块数"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "25",
+                    "454",
+                    "0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "50",
+                    "429",
+                    "0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "100",
+                    "379",
+                    "0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "作者假定Qwen2.5-7B每64-token块3.7MB、step 15ms，100块/step近25GB/s，379块约56ms；这是模拟推算，而非GPU测量。另256块/4copy每step，旧一次最长251，候选最多56；240 chunks的build_connector_meta作者报多0.1–0.2ms。CPU suite 3262 pass/65 skip，未跑GPU。"
+            },
+            {
+              "type": "table",
+              "caption": "真实固定方法base/head 384对的示例（合成subset和block表）",
+              "columns": [
+                "参数",
+                "base job chunk数",
+                "候选 job chunk数"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "64 一组，empty preemption set",
+                    "64",
+                    "8,16,32,8"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "64 一组，1 urgent",
+                    "1,63",
+                    "1,8,16,32,7"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "128 两组，empty preemption set",
+                    "128",
+                    "8,16,32,64,8"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "25 一组，empty",
+                    "25",
+                    "8,16,1"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "普通trigger None或不支持select",
+                    "单job",
+                    "单job"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                5
+              ],
+              "text": "本地实际执行add_store_job与_emit_store_job 384对：4长度×1/2 group×1/2 blocks/chunk×all/subset/reverse manager列表×None/empty/one urgent/all×支持或不支持select；验证accepted set无丢/重复、source/dst key配对、non-null即时+延迟fence守恒、events/live suffix一致、background跨job位置降序。没有真实manager/scheduler/worker；作者实际Core测试full [8,16,32,8]、hybrid [8,16,32,26]，不能将本站合成128组当作者hybrid形状。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                8
+              ],
+              "text": "作者另测32线程本地文件3.7MB/file，12次中位256块最长step wait389→22ms，64块79→38ms；FSOffloadingSpec支持该触发依赖#79158；不是Gpu copy或现有FS正式部署的结果。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "更多小job与更少等待之间的取舍",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "减小前几job的粒度可以让最早复用块更快安全覆盖，却增加metadata构建、submission和potential scheduling overhead。指数增长控制长尾job数量，不保证所有工作负载更快；慢copy仍要等、核心free顺序变化会削弱效果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                5,
+                9
+              ],
+              "text": "原始accepted、prefix可达性、SWA/COW、真实src/dst spec布局与null占位不能被改坏；不允许用更少fence换时延。另一按age切分候选#77192可能相互作用，不能假定自动兼容，需重新验证排序和正确性。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "有cache利用率也可能出现同步等待，应定位具体job",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "现场对齐",
+              "columns": [
+                "阶段",
+                "证据",
+                "下一判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "抢占与复用",
+                    "request、victim block/owner、真实free queue与下一step复用、accepted subset",
+                    "区分容量不足或等待待copy job"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "IO与fence",
+                    "每job src/dst/indices/null/即时及延迟fence，提交/完成与flush id，actual copy GB/s",
+                    "不把copy理论带宽当实时值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "回读正确性",
+                    "同请求重算或load命中，prefix连续、hybrid state与完整输出",
+                    "不以更小wait代替数值/身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务和恢复",
+                    "固定模型、目标卡和真实重抢占负载，TTFT/TPOT/goodput、CPU metadata、安全回滚",
+                    "候选非正式发布"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "控制变量真实验证抢占spill粒度",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离复验矩阵",
+              "columns": [
+                "变量",
+                "观察",
+                "判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "empty/部分urgent/全urgent、8/9/24/25/64chunks",
+                    "job尺寸、准确block→job映射及正确dst",
+                    "小job不漏块"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "hybrid异group token positions、null占位/manager subset",
+                    "实际free queue、fenced vs deferred、CPU prefix可达",
+                    "位置排序不是硬编码物理block id"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "慢/快真实copy、连续抢占与reuse",
+                    "实际等待、正常请求完成、CPU metadata开销",
+                    "不以模拟等待代替SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "普通触发、无selection spec和FS依赖",
+                    "单job兼容、真实版本/回滚",
+                    "实际后端支持才启用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "三层证据独立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收状态",
+              "columns": [
+                "层级",
+                "已有",
+                "下一关"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际Python方法",
+                    "384对控制验证",
+                    "真实scheduler/worker版本、fence及时序"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者虚拟copy与CPU调度",
+                    "块等待显著缩小、metadata略增",
+                    "真实GPU/NPU、带宽、CI与后端FS独立支持"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务服务",
+                    "无本站线上数据",
+                    "实际负载、完整输出、SLO与恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    4,
+                    5,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选与排序边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                8,
+                9
+              ],
+              "text": "固定head 9b6f29ef39140f56e867e579ddd026823a782d49；base c314ea5e6cf09bdc389a86412c08f918126a1fa3。Draft OPEN；本站真实CPU methods、synthetic manager/sink，没有真实copy、GPU、生产。FS及age候选独立；需在实际Core复用顺序变化后复验。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
