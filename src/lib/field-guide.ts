@@ -10,8 +10,8 @@ export type FieldPath = {
 };
 export const fieldPaths: FieldPath[] = [
   {
-    id:'ttft',short:'首字变慢',symptom:'TTFT 变高，GPU 却不忙',question:'等待是在网关、Prefill 调度、缓存读回，还是返回链路？',
-    first:'先固定一个请求 ID 与一个客户端时钟；把服务端各阶段用同一关联键对齐，不能直接拼接不同机器的未校准时间戳。',
+    id:'ttft',short:'首字变慢',symptom:'TTFT 变高，GPU 利用率没有明显变化',question:'等待是在网关、Prefill 调度、缓存读回，还是返回链路？',
+    first:'先固定同一个请求/attempt ID 与客户端时钟；服务端使用关联后的各本地阶段时长，不直接拼接跨机时间戳，也不从独立P95相减推导某阶段。对照实际引擎版本计时边界。',
     evidence:[
       {name:'客户端',look:'发出请求、首个有用输出、最终终止；心跳或空 chunk 不作为首个有用输出。'},
       {name:'路由与准入',look:'网关等待、选中实例、请求分发 / 引擎接收入队；并发和输入长度分布是否改变。'},
@@ -19,7 +19,7 @@ export const fieldPaths: FieldPath[] = [
     ],
     branches:[
       {condition:'引擎接收之前的耗时拉长',next:'先查网关准入、路由或预处理的 Trace。仅有客户端 TTFT 不能给队列定因。'},
-      {condition:'已接收但尚未生成首个输出',next:'分开看引擎排队、Prefill、KV 读回和流式交付；GPU 平均利用率低不等于没有阻塞。'},
+      {condition:'已接收但尚未生成首个输出',next:'分开看引擎排队、Prefill、KV 读回和流式交付；GPU 利用率不等于算力占比或请求关键路径；vLLM v0.36.0 的 prefill 计时从首次调度到首token，含此前抢占，不能据此断言 kernel 变慢。'},
     ],
     links:[
       {stage:'原理',title:'Metrics、Logs 与 Traces',href:'/observability/three-pillars/',task:'列出同一请求贯穿三类信号的关联键，区分现象与根因。'},

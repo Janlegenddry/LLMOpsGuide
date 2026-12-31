@@ -27,7 +27,7 @@ const aliases: Record<string,string[]> = {
   'nixl-prepare-sampling-population':['make_prepped_xfer','nixl_prepare_time_seconds','NIXL prepare','Post included Xfer','prepare count vs xfer','descriptor preparation'],
   'ascend-rc2-ready-contract':['Ascend rc2 MRoPE','_rope_buffers','MegaMoE DP guard','grouped wo_a','FRACTAL_NZ 首请求'],
   'agent-guard-decision-contract':['SingGuard','guardrail logprobs','A/B概率','dual_order seat','agent guard 扇出'],
-  ttft:['首token','首字时延','首包慢','GPU低利用率','DEP rank 等待','Equal-Time Prefill','collective 等待'],
+  ttft:['首token','首字时延','首包慢','GPU低利用率','GPU利用率不变','DEP rank 等待','Equal-Time Prefill','collective 等待','scheduled_ts','prefill P95','边际分位数','首token前抢占'],
   'abort-sibling-rid-identity':['job_1 job_10','group abort','取消误伤','matches_abort_group','rid前缀','AbortConsumedReq','exact_match取消'],
   'hicache-writeback-registration-boundary':['HiCache staged writeback','cudaHostRegister','staged_write_back.cuh','registration chunk','Host registration跨界','_staged_batches','D2H合并越区'],
   'pd-proxy-bootstrap-readiness':['Proxy health503','Mooncake proxy bootstrap','稀疏rank','empty registration map','prefiller_cycle','P健康代理未就绪'],
