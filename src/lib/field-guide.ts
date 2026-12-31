@@ -2163,6 +2163,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63346 开放PR，作者GB300+NCCL RMA plugin特定服务实验；本站256个单步loop AST合成copy/peer/队列及5边界，无GPU/collective/网络。不能推断H20/910、生产根因、吞吐收益或513-token stall已修复。',
   },
 
+
+  {
+    id:'engram-prefill-scratch-oom',short:'长 Prefill Engram 临时显存溢出',symptom:'模型已Ready，resident Engram表与KV缓存看似仍有余量，长输入或多个长请求同批执行Prefill时在_owned_rows去量化或gate的FP32中间量OOM。',question:'是常驻权重/KV不够、DP全局lookup scratch瞬时峰值，还是本rank gate投影、图/allocator workspace叠加耗尽显存？',
+    first:'固定模型版本、精确卡SKU与镜像，先按首个OOM的rank和栈拆阶段。记录OOM前后每rank新token数、global_dp_buffer_len、hash列和宽度、gate hc_mult/hidden size、quant dtype与真实lookup backend，关联allocated/reserved曲线、常驻权重/KV与执行时间。同一sku不同core数不直接混测。',
+    evidence:[
+      {name:'独立字节预算',look:'lookup 全局行数×hash列×宽度×dtype字节；gate 本地行数×hc_mult×hidden size×dtype字节；记最终BF16输出、FP32多份临时、cat、graph workspace与allocator保留。单张量尺寸不等整体峰值。'},
+      {name:'真实负载与首个栈',look:'同一rank/step分辨_owned_rows lookup还是 gate、KV 分配或图捕获；分别记录长短prompt、cache hit后实际新token、DP全局行和本rank、allocator峰值与释放时点。不是仅看request最长上下文。'},
+      {name:'精度、容量与服务',look:'相同镜像/sku/resident table及warmup，对比旧/仅gate/双分块的allocator allocated/reserved；跨65536和16384及尾1行，真实owner/collective与全宽BF16校验、完整生成/取消/重试，匹配负载p95 TTFT/TPOT/goodput。'},
+    ],
+    branches:[
+      {condition:'栈位于Engram lookup/gate且观察到与全局/本地token行数一致的临时峰值',next:'在隔离真实目标NPU复核 #63338 的适用分支与真实allocator曲线，区分减少单个scratch和总峰值；保持最终BF16、真实EP batch、collective与语义，独立测是否解决目标负载OOM。'},
+      {condition:'首个OOM来自KV分配/启动或常驻权重、workspace/其他竞争，或峰值不能对齐',next:'先过对应KV生命周期、启动故障域或图buffer证据，不应直接调低cache、序列长度、DP或切换量化。缺同rank/step栈及内存构成，归因未知。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63338：全局 lookup 与本地 gate 的两类 scratch 阈值',href:'/radar/sglang-npu-engram-bounded-scratch-long-prefill/#report-mechanism',task:'切换DP、lookup/gate行数、设备标签及尾1行，观察独立临时字节与保留BF16。'},
+      {stage:'公开案例',title:'作者950DT isolated allocator与本站低维BF16数学',href:'/radar/sglang-npu-engram-bounded-scratch-long-prefill/#report-evidence',task:'区分单个FP32张量6→1.5GiB与实际作者峰值，查看CPU低维数学与合成lookup的限制。'},
+      {stage:'动手验证',title:'实际整机峰值、模型精度与完整负载验收矩阵',href:'/radar/sglang-npu-engram-bounded-scratch-long-prefill/#report-experiments',task:'保持硬件精确SKU、真实cache与global行数，分开旧/仅gate/双分块，观察容量和业务结果。'},
+      {stage:'补充反例',title:'运行中 Decode KV 回收也是不同的 OOM 根因',href:'/field-guide/#running-kv-reclaim',task:'对照KV对象的生命周期；不要把所有运行中OOM归因临时张量。'},
+    ],
+    quiz:{context:'作者DP8×32768新token，24 hash列×256宽。单FP32 lookup旧6GiB、候选每片1.5GiB，最终3GiB BF16仍保留。作者集成其他PR；本站只有固定AST、合成lookup及CPU低维gate数学。',question:'哪条结论有证据？',choices:[
+      {label:'整个服务显存峰值降低75%，可以直接提高线上context。',feedback:'75%是单个FP32临时量的相对缩小，不是allocator峰值；常驻、其他临时和业务SLO仍需验。'},
+      {label:'形状算术证明候选限制了单个临时张量；实际设备峰值/精度/吞吐需要独立匹配实验。',feedback:'正确。保持最终输出、真实collective和批次，再测allocated/reserved、完整业务及回滚。'},
+      {label:'作者多PR吞吐提升就是Engram单patch收益，H20/910也适用。',feedback:'作者后续tiled/single两臂Engram相同，不能归因该patch；不同SKU和硬件须重新验证。'},
+    ],correct:1},
+    boundary:'#63338 开放草稿PR；作者950DT 32-core，不外推其他SKU。本站42 lookup合成spy及40真实CPU低维BF16 gate；无实际NPU、真实模型权重、通信和显存峰值。现有证据不代表线上准出。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
