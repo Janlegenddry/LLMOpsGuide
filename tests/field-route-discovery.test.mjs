@@ -113,5 +113,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('LPM负载','cache'),['lpm-fresh-head-load']);
  assert.deepEqual(ids('129 requests','cache'),['lpm-fresh-head-load']);
  assert.deepEqual(ids('num_waiting_uncached_tokens','release'),[]);
+ assert.deepEqual(ids('KV post晚','cache'),['pd-ready-result-post-gap']);
+ assert.deepEqual(ids('copy_done MIN','cache'),['pd-ready-result-post-gap']);
+ assert.deepEqual(ids('ready-first','release'),['ready-first-request']);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

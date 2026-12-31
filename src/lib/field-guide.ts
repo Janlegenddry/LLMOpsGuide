@@ -2136,6 +2136,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63345 开放 PR；本站选取固定提交原始 Python AST，以合成 ranker、cache/request 和 storage 复核。不是完整 engine、真实 Radix cache 或线上 replay；未证明 H20/910、router 或吞吐/延迟收益。',
   },
 
+
+  {
+    id:'pd-ready-result-post-gap',short:'P 算完后 KV post 仍很晚',symptom:'P/D 服务中 Prefill A 的GPU采样已经结束，但它的KV发送迟迟未提交；下一批B可能已经launch，D端仍在等首token。',question:'是结果退休排在下一批 forward 后、host copy尚未全rank就绪，还是已经post后的网络传输/Decode问题？',
+    first:'先把同request/attempt、P和D对应rank的采样结束、host copy ready、A入FIFO/退休、B launch、KV post/ACK、D接管及stream终态串起来。跨机时钟须有对齐依据；作者单一host Nsight时间线不能直接用作所有节点的统一时钟。若没看到post，先别把问题归因RDMA。',
+    evidence:[
+      {name:'Post 前等待',look:'同一请求所有TP rank的copy event、MIN vote、pending FIFO队首、A continuing chunk、DP/CP/spec/dLLM、B launch和处理A的时刻。确认实际镜像版本、overlap及WAR barrier路径，有无真实CPU等待。'},
+      {name:'Post 后与 Decode',look:'按rank记录post→ACK、ACK→释放、D端buffer接收与接管、首token和完整输出。区分网络变慢、旧结果未退休、D端Event.synchronize卡住；P侧ACK并不证明D完全生成。'},
+      {name:'独立验收负控',look:'同版本、网络插件、输入长度与并发，比较旧/仅P禁Overlap/候选；TP MIN有peer pending、continuing chunk等不早退；混合长度、513-token串行、取消和warmup分别回放，完整成功、p95 TTFT/TPOT、goodput及B发射延迟。'},
+    ],
+    branches:[
+      {condition:'对齐证据表明上一批全rank copy已完成，但实际post排在下一批长forward之后，post→ACK小',next:'在隔离同镜像核对 #63346 选batch后提前退休的适用矩阵。实际CPU vote成本、B发射延迟、每个结果只处理一次和服务SLO共同验收；不能根据作者burst首响应一项直接上线。'},
+      {condition:'copy未完成/peer未就绪，或post→ACK时间大，或D端Event.synchronize停滞，或时间戳不能对齐',next:'分别进入结果就绪、传输或Decode终态诊断，保持生产不变。作者513-token串行stall没有第二个batch触发候选分支，尚无共同根因；不要把所有P/D故障归给同一PR。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63346：P/D ready-first 结果退休与 TP MIN vote',href:'/radar/sglang-pd-prefill-ready-result-before-launch/#report-mechanism',task:'切换peer pending、continuing chunk、DP/CP与WAR fence，观察旧/新事件顺序。'},
+      {stage:'公开案例',title:'作者 GB300 的 burst 首响应与分阶段 Nsight',href:'/radar/sglang-pd-prefill-ready-result-before-launch/#report-evidence',task:'分开比较 min TTFT、p50、吞吐与采样→post，不把多个阶段中位数相加。'},
+      {stage:'动手验证',title:'跨rank readiness、完整业务终态与回滚矩阵',href:'/radar/sglang-pd-prefill-ready-result-before-launch/#report-experiments',task:'在匹配负载和真实设备复核只退休一次，保持513-token stall独立，记录B发射延迟。'},
+      {stage:'补充反例',title:'D端接管后仍可能因 metadata/SWA 清理产生 step wall 抖动',href:'/field-guide/#pd-commit-swa-step-wall',task:'区分P侧尚未post和D已接管后的调度耗时，不混用两阶段证据。'},
+    ],
+    quiz:{context:'作者GB300 C32 burst 最快首响应240.6→149.2ms；吞吐均220.4 tok/s/GPU。Nsight末采样→首KV post 121.37→6.16ms，post→ACK没有缩短。另有新的513-token串行Decode stall尚无根因。',question:'什么结论符合现有证据？',choices:[
+      {label:'新的RDMA实现更快，所有请求TTFT均减少91ms。',feedback:'post→ACK未改善；91ms是burst最小TTFT差，不是每个请求，也未证明网络变快。'},
+      {label:'作者工作负载的主要改善出现在KV post之前；需真实目标卡和完整SLO、独立stall回放再决策。',feedback:'正确。先把时间线和分支适用性复现，完整输出、混合负载、B发射和恢复都要验。'},
+      {label:'513-token stall必然由该候选引入，回滚肯定能解决。',feedback:'作者旧/新probe协议不同，且串行case没有下一批触发早处理；因果和回滚收益均未知。'},
+    ],correct:1},
+    boundary:'#63346 开放PR，作者GB300+NCCL RMA plugin特定服务实验；本站256个单步loop AST合成copy/peer/队列及5边界，无GPU/collective/网络。不能推断H20/910、生产根因、吞吐收益或513-token stall已修复。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
