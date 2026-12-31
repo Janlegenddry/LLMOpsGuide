@@ -122,5 +122,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('q_b_proj','release'),['hyv4-projected-mla-init']);
  assert.deepEqual(ids('backend cache scope','release'),['hyv4-projected-mla-init']);
  assert.deepEqual(ids('HYV4Backend','cache'),[]);
+ assert.deepEqual(ids('950DT 28核','release'),['a5-core-wheel-topology']);
+ assert.deepEqual(ids('L0 mesh flag','release'),['a5-core-wheel-topology']);
+ assert.deepEqual(ids('9572 EP','request'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

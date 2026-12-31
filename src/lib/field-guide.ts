@@ -2217,6 +2217,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#29531 开放PR，作者910B2 dummy/单dense真实权重，未验证原910B3及完整78层MoE。本站选定真实AST与CPU codec/page/MQA/capture guard，mock platform/metadata和受控Context，无NPU、实际ACL Graph、生产race证据。',
   },
 
+
+  {
+    id:'a5-core-wheel-topology',short:'950DT 28核算子回退或 EP 不一致',symptom:'950DT 9572、9582、9592 混合部署，服务Ready但MegaMHC、MegaMoE、FlashMLA Wo或Engram host offload未激活，或者EP rank拒绝组内grid。',question:'是具体卡的Cube core数、实际加载的wheel能力、EP组32-block/28-native grid不一致，还是DeepEP L0/CLOS物理域或JIT形态问题？',
+    first:'按实际rank采集SKU、Cube core count、OS架构、CANN/torch-npu/镜像及wheel来源、真实module flags、EP组成员和物理拓扑；不要只看卡名或同为A5。逐条读回MegaMHC、MegaMoE、FlashMLA Wo与Engram host offload实际选择，区分native和标准/UVA回退。',
+    evidence:[
+      {name:'设备与wheel身份',look:'9572 28 core、9582 32、9592 36；明确实际加载DeepGEMM及_C与experimental supported flags、profile和版本pins。core未知/Wo属性失败时guard可能允许，不能当实测支持。不要从SKU猜HBM规格。'},
+      {name:'EP all-rank与DeepEP物理域',look:'真实各rank core count和CPU group allgather/组生命周期；28/32或28/36不能混，32/36共享grid，unknown被过滤但有warning。L0 capability仅绕过CLOS预查；实际同节点、host storage、scaleout=1、scaleup=world和offload落点仍须核验。'},
+      {name:'冷启与完整服务',look:'真实A4W4 max_tokens边界（0/33/64/128），dry-run恢复、同步与CPU barrier、冷/热编译日志；实际GPU/NPU backend与fallback记录、完整业务输出、p95 TTFT/TPOT和goodput，取消/故障恢复及独立回滚。'},
+    ],
+    branches:[
+      {condition:'有同rank证据表明28与32/36混EP，或28所需wheel flag未导出，或实际域不满足',next:'标记未通过该native能力门，不强行启用。隔离真实目标SKU、wheel与同构组，并核实标准/UVA回退是否符合业务SLO；不以服务HTTP200替代原始能力证明。'},
+      {condition:'所有能力门显示允许但实际backend不明确、unknown rank、冷启卡住或服务结果不完整',next:'沿真实operator/JIT/native消费与EP group生命周期查证；L0 flag不等于域明确，cold JIT零miss不等于所有负载，仍需真实请求与rank日志。缺证据时保持未知，不推全。'},
+    ],
+    links:[
+      {stage:'原理',title:'#29530：950DT 28/32/36 core 与 wheel、拓扑 guard',href:'/radar/ascend-950dt-28-core-wheel-topology-capability/#report-mechanism',task:'切换真实core标签的合成EP组和wheel flag，核对两类grid和L0域。'},
+      {stage:'公开案例',title:'作者8×9572与本站292固定AST边界',href:'/radar/ascend-950dt-28-core-wheel-topology-capability/#report-evidence',task:'区分作者实际服务与合成CPU gates，注意无稳态吞吐和未发布wheel pins。'},
+      {stage:'动手验证',title:'目标SKU与wheel身份、冷启及真实SLO实验矩阵',href:'/radar/ascend-950dt-28-core-wheel-topology-capability/#report-experiments',task:'实际能力回读、mixed/unknown、JIT错误恢复、真实host offload与完整业务。'},
+      {stage:'补充反例',title:'六类加速卡SKU证据：精确型号不可混用',href:'/radar/accelerator-sku-evidence-h20-910c-950pr-dt/#report-evidence',task:'按公开精确SKU证据核对规格；不能以核数或型号名称代替真实HBM容量/带宽。'},
+    ],
+    quiz:{context:'作者8×9572真实单流/6并发通过。固定AST两rank28+32拒绝，28+unknown允许但warn，支持L0 flag且域不满足仍回退。新wheel pins仍待定。',question:'哪条是可验证的运维判断？',choices:[
+      {label:'既然所有卡为950DT，混EP没问题，服务Ready就是算子native运行。',feedback:'混28/32 grid被拒绝；Ready可能由标准/UVA路径提供，不能当native已启用。'},
+      {label:'每rank验证核数、实际wheel flags、EP grid和物理域，确认真实backend、运行结果和回滚再准出。',feedback:'正确。未知状态要单独留证，真实SKU/wheel/拓扑与完整请求均有独立门。'},
+      {label:'有L0 flag就可跨物理域使用Engram host storage，不再需要域检查。',feedback:'只跳过layer1 CLOS预检查，单物理域仍是硬条件，域不足必须回退。'},
+    ],correct:1},
+    boundary:'#29530 开放草稿，作者9572 8卡特定镜像/硬件，p6/deep-gemm-pod p4 wheel pins待定。本站实际AST 292个合成core/wheel/EP/域/kernel spy，未执行NPU、真实通信或完整模型；无通用吞吐/SLO证明。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
