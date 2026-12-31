@@ -283063,5 +283063,805 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-mamba-continuation-absolute-page-qsa-alignment",
+    "kind": "analysis",
+    "title": "SGLang Mamba 续跑：为什么内存 Fit 后还要按绝对页截断？QSA LCM 与等待边界",
+    "summary": "OPEN DRAFT #63486：非DCP checkpoint续跑绝对页边界、零进展等待与QSA LCM。4022组实际源码/stub算术，10838断言；正长度整页与模型正确性/持续进展分开。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "草稿 #63486",
+        "url": "https://github.com/sgl-project/sglang/pull/63486",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "OPEN DRAFT，作者仅编译和lint，等待真实硬件、模型和分布式验证。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 prefill plan",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/mem_cache/prefill_plan.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "continuation_length 在memory fit后绝对page floor，final chunk保持。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "base prefill plan",
+        "url": "https://github.com/sgl-project/sglang/blob/6c72b02e581f7a0fa975baadfb2323b413ec9b89/python/sglang/srt/mem_cache/prefill_plan.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "continuation_length 仅grid/软preferred。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 admission",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "真实fit wrapper；block scheduling不给prefix_len；new_len<=0等待。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 scheduler QSA LCM",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/managers/scheduler.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "QSA compress_ratio合并已有对齐，随后Mamba grid与chunk启动校验。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 runtime_context checkpoint grid",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/runtime_context.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "checkpoint_grid=lcm(mamba_cache_chunk_size(),实际tree_page)。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "base admission",
+        "url": "https://github.com/sgl-project/sglang/blob/6c72b02e581f7a0fa975baadfb2323b413ec9b89/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "fit之后不传prefix_len/alignment。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 prefill checkpoint 选择",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/mem_cache/prefill_checkpoint.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "non-DCP prefill_checkpoint_boundary(prefix,extend,grid)，若不足grid返回None；真实 state kernel 未运行。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 RadixKey 页裁剪",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/mem_cache/radix_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "page_aligned按key长度floor页，普通list长度stub对照。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 unified cache 插入",
+        "url": "https://github.com/sgl-project/sglang/blob/81af122cf052c9d30681444ece210ac85b4386fa/python/sglang/srt/mem_cache/unified_radix_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "真实插入前component floor与radix_key.page_aligned，后续Mamba state层另验。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "内存fit后候选用绝对prefix+length向下取页边界，非正长度等待。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "QSA compression alignment与已有网格LCM，但独立合成prefix可能仍不满足length alignment。",
+        "sourceIndices": [
+          1,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实Mamba checkpoint、可达性、模型输出与目标硬件/分布式未验。",
+        "sourceIndices": [
+          0,
+          1,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "真实prefix-relative checkpoint选择与普通页裁剪可在合成off-grid前缀出现不同深度；不足grid不会产生checkpoint。",
+        "sourceIndices": [
+          7,
+          8,
+          9
+        ]
+      }
+    ],
+    "questions": [
+      "相对chunk对齐为什么不够？",
+      "何时等待而非零token执行？",
+      "QSA LCM为什么仍需真实路径核验？",
+      "如何验收状态key与冷计算？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开draft head/base源码实际算术和分支，配置/allocator/profile stub；无模型/GPU与真实分布式。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "memory fit 后获得一个正数，不意味着可以发布相同深度的状态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "SGLang #63486 OPEN DRAFT：被内存预算进一步截短的 Mamba 续跑可能使下一阶段从页中间开始；作者指出 prefix-relative extra-buffer checkpoint 与向下取整的缓存key可能不一致。候选在真实fit后对绝对结束位置按页取整，无法达到正长度则等待；最后一块和不适用的路径保持原逻辑。同时把QSA压缩组与已有对齐用LCM合并。未进行真实硬件或模型验证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "当前 chunk 长度不是绝对缓存位置",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "假设 page_size=8，已处理prefix=11，memory fit只给7个token。旧preferred grid=1可返回7，使end=18不在page边界。候选先按alignment=4取4，再floor绝对15到8，长度非正则等待；若fit给12，绝对23向下到16，本次返回5。例子是任意合成参数，用于边界控制而非真实调度可达性证明。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                5
+              ],
+              "text": "runtime_context的mamba_checkpoint_grid以真实tree page和mamba cache chunk size求LCM，DCP可能扩大实际tree page。非DCP extra-buffer、支持Mamba且tree启用等条件才可能启动新的page-aligned continuation分支。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                7,
+                8,
+                9
+              ],
+              "text": "固定源码进一步显示：non-DCP prefill checkpoint 的普通分支使用 prefix+floor(extend/grid)*grid，若 extend<grid 则不产生 checkpoint；RadixKey.page_aligned 按实际 key 长度向下裁页，unified cache插入前还执行component floor。独立按普通key长度做72组真实两函数控制（144断言，24组合的合成checkpoint深度和页裁剪长度不同）。例如 prefix11、extend8、grid8、page8：checkpoint 19，简单key裁剪16；若续跑仅5，则不产生完整grid checkpoint。该对照不是实际整条 unified insert 或状态kernel，不证明实际输出错误。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "后置绝对页校验；不能跳过条件或忽略等待",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "先满足内存预算，再检查绝对缓存页，而不是只对本次 token 数取整",
+              "caption": "仅符合非DCP Mamba checkpoint条件、非block scheduling的截断续跑；对齐正确不自动证明状态值或可持续进展。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "prefix",
+                  "label": "已计算prefix",
+                  "detail": "绝对token位置",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "limit",
+                  "label": "调度请求chunk",
+                  "detail": "grid preference",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fit",
+                  "label": "memory budget.fit",
+                  "detail": "真实内存截断",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "old",
+                  "label": "旧长度对齐",
+                  "detail": "可能绝对端点偏离",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "new",
+                  "label": "候选绝对page floor",
+                  "detail": "prefix+length",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "zero",
+                  "label": "无正长度",
+                  "detail": "本轮等待",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "final",
+                  "label": "最后剩余chunk",
+                  "detail": "保留完整余量",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "state",
+                  "label": "缓存状态/键边界",
+                  "detail": "另验真实checkpoint",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "prefix",
+                  "to": "limit",
+                  "label": "排队"
+                },
+                {
+                  "from": "limit",
+                  "to": "fit",
+                  "label": "再fit"
+                },
+                {
+                  "from": "fit",
+                  "to": "old",
+                  "label": "原处理"
+                },
+                {
+                  "from": "fit",
+                  "to": "new",
+                  "label": "草稿"
+                },
+                {
+                  "from": "fit",
+                  "to": "final",
+                  "label": "足量终块"
+                },
+                {
+                  "from": "new",
+                  "to": "zero",
+                  "label": "<=0"
+                },
+                {
+                  "from": "new",
+                  "to": "state",
+                  "label": "合法page end"
+                },
+                {
+                  "from": "old",
+                  "to": "state",
+                  "label": "风险"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "候选实际分支",
+              "columns": [
+                "路径",
+                "决定",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "for_cache",
+                    "branch_grid>0、page>1、parallel公开、非DCP",
+                    "tree disabled/未支持/无extra/缺parallel不启用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "continuation_limit",
+                    "policy/grid优先、内存fit再限制",
+                    "结果是预算，不是已执行token"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "continuation_length",
+                    "final足量直接remaining；否则网格，然后可选alignment，再floor绝对end",
+                    "合成前缀不一定满足原先alignment，需验证可达"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "_fit_next_chunk",
+                    "非block scheduling传prefix；new_len<=0直接None",
+                    "不是提交0token空chunk"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "QSA scheduler",
+                    "compress_ratio与旧约束LCM，然后Mamba alignment与chunk启动校验",
+                    "LCM变大可能改变可行最小chunk"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "只证明公开草稿的算术和分支，未证明模型状态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "草稿head 81af122cf052c9d30681444ece210ac85b4386fa API base 6c72b02e581f7a0fa975baadfb2323b413ec9b89，PR正文列出旧base不同，以API固定实际文件为准。作者明确等待MI455X，未报告精度、吞吐或目标硬件实测。Base CI因draft skipped，AMD状态warning；不能宣称通过功能回归。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "本站提取真实GridPolicy、PrefillCuts、_cut_grid、prefill_alignment、runtime_context中checkpoint_grid、真实_fit_next_chunk和QSA初始化方法；msgspec用dataclass承载，运行时config、memory fit、profile parser为stub。3888组长度（2916截断）、64条件、40实际fit wrapper、30 LCM，共10838断言。新分支正长度无非整页结束；旧截断中1566个正长度非整页结束，996组旧正进展变为0；343个新正长度未满足独立的length%alignment=0。最后一项是任意合成页/前缀/对齐组合，不证明真实路径可达或QSA故障。"
+            },
+            {
+              "type": "table",
+              "caption": "合成控制：page8, prefix11, grid1, preferred, align4, remaining32",
+              "columns": [
+                "fit token",
+                "旧length/end",
+                "候选length/end",
+                "含义"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "3",
+                    "3 / 14",
+                    "0 / 不提交",
+                    "无法到页"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "7",
+                    "7 / 18",
+                    "0 / 不提交",
+                    "length对齐后无法到页"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "12",
+                    "12 / 23",
+                    "5 / 16",
+                    "绝对page对齐，但5%4≠0，需实际可达性与后续alignment验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "对齐正确与持续进展、质量、性能是三个问题",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "候选能够避免本组正长度off-page结束，但更保守的0意味着本轮等待，持续低budget时可能出现反复延后；启动chunk够大不证明每轮真实memory fit都够。最终状态是否确实与key对应、是否恢复后同冷算、QSA写起始压缩组是否满足实际不变量，仍须真机逐路径验证。不能因为这次草稿将alignment求LCM就宣称对任意prefix同时满足所有条件。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "现场从绝对位置和实际内存预算取证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离验收",
+              "columns": [
+                "阶段",
+                "观察",
+                "决策"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "版本路径",
+                    "actual tree page、extra-buffer、DCP/disabled、policy、QSA ratio、chunk配置",
+                    "先确认是否进入候选路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实续跑",
+                    "prefix绝对位置、requested、continuation_limit、fit结果、final/block mode、实际长度",
+                    "正长度截断对齐、零理由和后续进展"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实checkpoint",
+                    "key深度、实际state位置、恢复与重算",
+                    "对比完整输出及下一次prefix命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "连续内存压力、最长排队、TTFT/TPOT/goodput与回滚",
+                    "不能只看算术；拒绝未证质量或长期等待"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "正负控把不同模式拆开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小真机方案",
+              "columns": [
+                "变量",
+                "控制",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "非DCP extra enabled",
+                    "绝对prefix与memory cut刚好/差1token等",
+                    "key-state一致与冷算同输出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "DCP/disabled/block/final",
+                    "相同输入独立路径",
+                    "不错误触发新边界"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "确定性/QSA/统一内存",
+                    "实际page、compression、kernel grid与LCM",
+                    "实际校验起点/输出；不可达参数单独标注"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "最小预算与取消",
+                    "多轮fit不足、重试与资源回收",
+                    "可恢复进展与尾延迟、完整终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "CPU算术通过不是模型或生产准入",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据缺口",
+              "columns": [
+                "已有",
+                "未证",
+                "下一步"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "固定source/10838断言",
+                    "真实状态key、实际GPU",
+                    "目标路径完整重算对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "64启用条件与40 fit stub",
+                    "真实budget竞争、DCP和block执行",
+                    "真实调度与取消、低budget多轮"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "30 QSA LCM算术",
+                    "真实压缩写入、可达prefix约束、deterministic",
+                    "实际版本同硬件复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "草稿不当成正式修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "当前OPEN DRAFT未合并。作者明确无硬件质量和性能结果；本站合成控制不执行Mamba模型、真正的memory allocator、QSA kernel或分布式路径。实际用户H20/910、PD与DCP需单独核验。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
