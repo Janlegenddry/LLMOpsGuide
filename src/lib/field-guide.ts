@@ -2469,6 +2469,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#79209 OPEN示例代理，54+5对源码/mock/ASGI实验、虚拟sleep及实际cycle；未测真实引擎、Mooncake KV、GPU/H20/910、K8s或AIGW；不建议直接修改生产。',
   },
 
+
+  {
+    id:'hicache-writeback-registration-boundary',short:'HiCache 写回 CUDA 参数错误',symptom:'HiCache staged write-back D2H 返回 CUDA invalid argument，单个KV页合法但连续合并可能跨Host registration。',
+    question:'cache页或视图错位、CUDA注册区/合并run跨界，还是另一个真实CUDA错误？',
+    first:'固定 SGLang commit、CUDA/PyTorch、设备和page_first/page_unified、真实page_size/stride/dtype、staging容量、Host allocator及registration chunk/hugepage；使用相对offset记录owning range、各K/V view与实际目的页和合并run的半开字节区间，不凭错误字符串直接认定根因。',
+    evidence:[
+      {name:'注册和页几何',look:'每个内部registration边界、copy unit=page_size×stride×element_size、OS/hugepage对齐和最后区长度；ranges源属、分配器契约与元数据是否完整。'},
+      {name:'实际 D2H 与数据完整性',look:'同一写回的src/dst页、batch切点、JIT连续run、K/V view各offset，每条copy是否整个落在某一个registered range；合成控制与真实GPU CUDA异常、payload/guard/readback分开验证。'},
+      {name:'服务和回退',look:'固定真实模型和负载的写回失败/时延、缓存实际IO、完整输出、TTFT/TPOT/goodput、取消回收，正式镜像/设备及灰度回滚。'},
+    ],
+    branches:[
+      {condition:'两页各自合法，但连续合并run跨独立注册区；或内部注册边界仅对齐copy unit而非OS页',next:'隔离复查#63413 LCM和每view cuts并集，按capacity切分；先做真实GPU跨区及不同stream/guard负控，检查range元数据和最后区；不通过移除检查或盲调chunk limit掩盖。'},
+      {condition:'实际run未跨区、合法元数据仍报错，或缺range/非等长内部chunk/越界',next:'先重建实际所有者/合法索引和完整CUDA错误链；缺元数据不能推断安全。若划区正确，改查其它kernel、shape、stream、设备内存生命周期，不将所有invalid argument归给同一PR。'},
+    ],
+    links:[
+      {stage:'原理',title:'HiCache staged write-back 注册与K/V视图切点',href:'/radar/sglang-hicache-staged-writeback-registration-boundary/#report-mechanism',task:'切换页大小、stride、注册chunk、capacity与K/V偏移，直接比较连续copy是否落在一个区。'},
+      {stage:'公开案例',title:'作者H200实际字节校验与本地430+组CPU控制',href:'/radar/sglang-hicache-staged-writeback-registration-boundary/#report-evidence',task:'区分作者H200 CUDA回归与本站实际注册/NumPy planner、独立oracle，保留缺range及非法索引负控。'},
+      {stage:'动手验证',title:'实际注册、D2H跨度、字节与服务准出',href:'/radar/sglang-hicache-staged-writeback-registration-boundary/#report-acceptance',task:'独立采集真实比特及guard、完整输出、多负载SLO、发布与回滚，不能用CPU合成覆盖H20实际验证。'},
+      {stage:'补充反例',title:'CPU KV物理驻留不等于连续可达前缀',href:'/field-guide/#cpu-offload-prefix-self-eviction',task:'写回合法、物理驻留和连续可达是三个不同判据，不等价命中或实际TPS。'},
+    ],
+    quiz:{context:'注册R0=[0,16)，R1=[16,32)，每cache page=8B。相邻目的页p1=[8,16)、p2=[16,24) 均合法，staging capacity=2，JIT将连续目的页合并为[8,24)。',question:'应先核验哪件事？',choices:[
+      {label:'两个page都合法，所以合并copy必然合法。',feedback:'[8,24)不完全落入R0或R1；单页合法不足。'},
+      {label:'检查每条合并run覆盖一个真实registered range，在边界切批，同时检查K/V view偏移与实际payload。',feedback:'正确。逻辑切点是必要的控制证据；真实cuda copy、guard与服务仍独立验收。'},
+      {label:'把注册chunk无限扩大即可保证全部CUDA错误消失。',feedback:'无法保证分配器、OS/hugepage、索引及其它CUDA边界；不能盲改生产参数。'},
+    ],correct:1},
+    boundary:'#63413 OPEN候选；作者H200单GPU回归及单区微基准，本站48对注册与432对合法batch CPU抽取、无实际CUDA/Host pin/H20/910及生产流量；不得宣告生产已修。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

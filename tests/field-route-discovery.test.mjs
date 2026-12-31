@@ -63,6 +63,9 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('Mooncake proxy bootstrap','cache'),['pd-proxy-bootstrap-readiness']);
  assert.deepEqual(ids('empty registration map','cache'),['pd-proxy-bootstrap-readiness']);
  assert.deepEqual(ids('prefiller_cycle','release'),[]);
+ assert.deepEqual(ids('staged_write_back.cuh','cache'),['hicache-writeback-registration-boundary']);
+ assert.deepEqual(ids('_staged_batches','cache'),['hicache-writeback-registration-boundary']);
+ assert.deepEqual(ids('cudaHostRegister','release'),[]);
  assert.deepEqual(ids('Kimi K3 空响应','request'),['stream-final-contract','thinking-empty-answer']);
  assert.deepEqual(ids('Kimi K3.2 空响应','request'),[]);
  assert.deepEqual(ids('PLE short conv','cache'),['pd-replicated-checksum']);
