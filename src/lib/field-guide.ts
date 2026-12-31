@@ -2497,6 +2497,160 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63413 OPEN候选；作者H200单GPU回归及单区微基准，本站48对注册与432对合法batch CPU抽取、无实际CUDA/Host pin/H20/910及生产流量；不得宣告生产已修。',
   },
 
+  {
+    "id": "ascend-rc2-ready-contract",
+    "short": "Ascend rc2：变长累积、空输出、首请求500",
+    "symptom": "Ascend升级候选Ready后，变长请求使MRoPE缓冲增长，A2/A3 MegaMoE dense drafter出现空答案/尾延迟，W4A8 grouped wo_a首请求失败。",
+    "question": "三条独立的故障路径，是MRoPE分配寿命、DP同步mask契约，还是NZ/ND storage形状与地址？",
+    "first": "固定vLLM-Ascend具体tag、镜像、CANN base及ops build、torch_npu、实际A2/A3/A5卡以及模型backend；按一个症状选最小复现，避免将预发布候选视为全量适配。",
+    "evidence": [
+      {
+        "name": "变长内存",
+        "look": "记录相同cache/table/axis/dtype下连续不同T、_rope_buffers、allocated/reserved和真实graph地址；超cap或异常T必须明确终止。"
+      },
+      {
+        "name": "DP和mask",
+        "look": "核对实际A2/A3 MegaMoE、fused MC2、dense drafter、DP ready、global_bs、x_active_mask及完整答复，不把guard返回值当真实性能。"
+      },
+      {
+        "name": "首请求配重",
+        "look": "实际2D/3D grouped wo_a、NZ/ND、weight_nz_mode、首请求及热更地址分别核对，确认真实NPU FRACTAL_NZ。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "连续变长请求累计内存或超容量触发",
+        "next": "隔离复查#28269与rc2固定容量，比较旧不同T buffer和候选复用；在目标卡长时重放、graph与空间重新验收。"
+      },
+      {
+        "condition": "A2/A3空答或W4A8首请求报错",
+        "next": "分别追#28061 DP-Sync与#28575 grouped storage，区分候选控制逻辑、实际目标卡算子和完整SLO；一个修复不覆盖另一个。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "rc2三类Ready后失败的交互回放",
+        "href": "/radar/vllm-ascend-v035rc2-stability-upgrade-gates/#report-mechanism",
+        "task": "切换真实CPU MRoPE序列、DP guard与grouped NZ分支。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者A2/A3证据与rc2控制实验",
+        "href": "/radar/vllm-ascend-v035rc2-stability-upgrade-gates/#report-evidence",
+        "task": "区分作者原分支实测与当前固定tag CPU状态。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "rc2四项准出证据",
+        "href": "/radar/vllm-ascend-v035rc2-stability-upgrade-gates/#report-acceptance",
+        "task": "列出版本、资源寿命、真实语义及回退条件。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "Ascend rc1故障恢复边界",
+        "href": "/radar/vllm-ascend-v035rc1-recovery-boundaries/#report-acceptance",
+        "task": "对齐恢复/终态/资源结算，不以进程Ready代替。"
+      }
+    ],
+    "quiz": {
+      "context": "培训回放：三轴BF16容量8，旧T1..8保留8 buffer/1728B，rc2新1/384B。另有A2/A3 DP guard固定分支和grouped wo_a CPU控制证据，未实际跑NPU。",
+      "question": "可以据此直接晋级生产候选吗？",
+      "choices": [
+        {
+          "label": "可以，CPU三个分支通过就是生产兼容。",
+          "feedback": "不同证据层：真实NPU/ACLGraph/MegaMoE通信、NZ packing及端到端请求未验。"
+        },
+        {
+          "label": "分三类复验真实目标卡、匹配负载、完整输出与回滚，再独立评审。",
+          "feedback": "正确。版本配套、内存寿命、通信和权重布局分别核对。"
+        },
+        {
+          "label": "只需扩大显存，三类错误都能解决。",
+          "feedback": "DP同步mask和NZ/ND layout不是显存容量同一原因。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "rc2预发布，固定源码CPU控制与作者A2/A3局部测量不证明H20/910或目标生产SLO。"
+  },
+  {
+    "id": "agent-guard-decision-contract",
+    "short": "Agent 安全服务缺可靠概率或调用膨胀",
+    "symptom": "Agent安全判断HTTP200但只有A/B文字；triad、多策略、长轨迹或双序导致实际guard调用远超任务数，甚至等待超时。",
+    "question": "是远端概率证据不足，还是每块策略扇出、重复Prefill和串行请求导致整条决策变慢？",
+    "first": "按任务、轨迹chunk、策略ID、顺序seat与模型revision关联，先核对原始FP32 head与A/B tokenizer映射、实际logprobs、缺证据状态和外层审批门；避免记录私有轨迹。",
+    "evidence": [
+      {
+        "name": "概率契约",
+        "look": "LocalHF原始FP32 head、thinking关闭，远端A/B logprobs是否齐全；精确、近似和硬文本不是同一证据。"
+      },
+      {
+        "name": "载荷与聚合",
+        "look": "实际forward数量、policy和chunk覆盖、dual_order正负映射、max风险与真实prefix命中、网关/引擎队列，保留未知和失败数。"
+      },
+      {
+        "name": "完整业务门",
+        "look": "模型verdict、必需策略是否已完成、外层权限和deadline；安全判断不替代工具授权，异常/超时不默认允许。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "HTTP200但缺可靠A/B概率或有无效seat",
+        "next": "隔离复核真实token IDs、接口和head数值，保留未知/拒绝；不以硬文本fallback代替完整风险证据。"
+      },
+      {
+        "condition": "概率齐备但任务级延迟扩大",
+        "next": "按同样策略集比较真实单/双序、分块、串行与合批、冷暖前缀；以完成率和任务级尾延迟评估，不把单次P50直接外推。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "SingGuard-RSI-4B的A/B读出与扇出",
+        "href": "/radar/singguard-rsi-binary-decision-serving-gates/#report-mechanism",
+        "task": "播放策略/分块/双序，从一条用户任务跟进所有seat。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者96GB卡单策略及CPU协议复验",
+        "href": "/radar/singguard-rsi-binary-decision-serving-gates/#report-evidence",
+        "task": "分离作者单策略P50、实际CPU编译和真实目标引擎。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "服务验收：数值、载荷、状态和授权",
+        "href": "/radar/singguard-rsi-binary-decision-serving-gates/#report-experiments",
+        "task": "构建真实A/B两侧、缺失、策略计数、冷暖、超时的成对结果。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "真实Agent流量中的共享状态",
+        "href": "/radar/agent-trace-replay-workload-fidelity-llmd/#report-mechanism",
+        "task": "区分真实会话共享前缀和伪负载，不把字符串共同前缀当命中。"
+      }
+    ],
+    "quiz": {
+      "context": "合成轨迹7块，每块3条二元策略、双序，实际编译42 seat。一条远端响应仅返回文字，默认禁fallback。",
+      "question": "当前可依据42条HTTP状态和安全文字放行工具吗？",
+      "choices": [
+        {
+          "label": "42次都是HTTP200就算完整安全判断。",
+          "feedback": "HTTP状态不能替代真实概率、所有必需策略和业务授权。"
+        },
+        {
+          "label": "把单侧或缺失概率全部设为safe就能降低延迟。",
+          "feedback": "缺证据必须明确记录未知或拒绝，不能改写判定以省时。"
+        },
+        {
+          "label": "核对每个seat概率和执行授权，缺证据保留未知；任务级SLO另计。",
+          "feedback": "正确。42是编译次数，不是实测耗时或授权。"
+        }
+      ],
+      "correct": 2
+    },
+    "boundary": "SingGuard专用安全检查wrapper的合成CPU概率和作者单GPU单策略结果，不是目标设备风险校准或生产通过；不等同推理RSI。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

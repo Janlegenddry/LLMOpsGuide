@@ -162,3 +162,5 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('already_computed reset','release'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
+
+test("new exact symptom aliases locate the two contracts without unrelated routes",()=>{assert.deepEqual(findFieldPaths(fieldPaths,"_rope_buffers","release").map(p=>p.id),["ascend-rc2-ready-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","request").map(p=>p.id),["agent-guard-decision-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","cache"),[])});
