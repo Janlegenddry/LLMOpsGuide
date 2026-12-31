@@ -291324,5 +291324,805 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "mooncake-intra-nvlink-ipc-idle-mapping-reclaim",
+    "kind": "analysis",
+    "title": "Mooncake NVLink intra：Decode 退出后显存为什么仍保留？IPC pin、opening device 与 idle 回收",
+    "summary": "OPEN #7131：作者H20真实退出后52GiB由P仍引用，候选恢复baseline且replacement写读成功；本站53组实际C++ fake CUDA控制，生产未验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "GPU 通信",
+      "PD 分离",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Mooncake #7131 OPEN",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7131",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "作者两H20真实process exit、52GiB回收与replacement数据完整对照；非完整SGLang/B300。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 nvlink_intra",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5/mooncake-transfer-engine/src/transport/intranode_nvlink_transport/intranode_nvlink_transport.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "lookup pin、stream cleanup、reclaim、两个submit入口共用prepare。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base nvlink_intra",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/db57dc1e89ef45dda2dc1dc7791e4f6f9d95cf6a/mooncake-transfer-engine/src/transport/intranode_nvlink_transport/intranode_nvlink_transport.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "旧映射通常显式quiescent reset或destruct释放，未开idle worker。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 header",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5/mooncake-transfer-engine/include/transport/intranode_nvlink_transport/intranode_nvlink_transport.h",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "active与retired持有unique_ptr，pins/last_used原子，import mutex。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定公共idle parser",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5/mooncake-transfer-engine/include/transport/nvlink_remap.h",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "MC_NVLINK_REMAP_IDLE_SEC默认60、0禁用，非法回退，最大86400。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定回归测试",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5/mooncake-transfer-engine/tests/intranode_nvlink_remap_test.cpp",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "包装CUDA函数，测试opening device、idle reopen、pin replacement、失败重试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "早期 classic nvlink 分支",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/5954",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "classic nvlink独立idle机制，不能与nvlink_intra/TENT混淆。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "TENT不同问题",
+        "url": "https://github.com/kvcache-ai/Mooncake/pull/7036",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "PR正文明确TENT另行处理。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选配置文档",
+        "url": "https://github.com/kvcache-ai/Mooncake/blob/03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5/docs/source/design/transfer-engine/index.md",
+        "review": {
+          "category": "community",
+          "publisher": "Mooncake project",
+          "status": "attributed",
+          "note": "idle参数与classic nvlink/nvlink_intra适用边界。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Exporter退出不保证Importer IPC mapping关闭，作者真实H20 replacement对照。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "候选lookup pin、终态/drain后释放并在opening device close；错误无法确认drain保留pin。",
+        "sourceIndices": [
+          1,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实目标SGLang/P-D模型、CUDA driver异常与SLO未由本站验证。",
+        "sourceIndices": [
+          0,
+          5,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么D退出后P仍可能占住D的GPU分配？",
+      "什么时间开始idle window？",
+      "为什么stream错误后不能盲目释放pin？",
+      "如何验证replacement真实回收及完整业务？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者H20 process-exit和短smoke；本站实际固定C++函数与fake CUDA/clock/metadata，非实际模型服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "D退出后52GiB仍被P的IPC mapping引用：为什么重建会OOM？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                6,
+                7
+              ],
+              "text": "Mooncake #7131 OPEN，classic nvlink_intra 与 classic nvlink/TENT 不同。D进程退出但同节点P仍存活、且导入过D的CUDA IPC handle，旧实现保持mapping直到显式quiescent reset或析构，D侧分配可能仍被引用。作者H20真实进程退出实验：D分配52GiB、P写4KiB并验证，D退出；旧版3.4秒样本仍保留53,248MiB且replacement分配失败。候选开启1秒idle窗，在1.7秒样本恢复baseline，replacement D重新分配52GiB并从原P验证写入。不是用户生产事故或已合入正式版本。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "IPC导入引用不是KV目录元数据，也不是allocator reserved的单一解释",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                6,
+                7
+              ],
+              "text": "Mapping以peer id+export base地址与opening device为实际缓存归属，handle或length变化时旧mapping退休。Exporter退出不保证Importer已关闭映射；必须保证所有已提交GPU访问完成，不能在请求状态异常时贸然unmap。classic nvlink已有独立idle机制，#7131只补classic nvlink_intra；TENT另有实现，不可一概而论。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "先pin，再提交，终态后按opening device回收",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Peer进程退出不等于远端分配可释放：Importer仍持有IPC引用",
+              "caption": "Classic nvlink_intra；不能把CUDA错误或请求结束直接当映射安全释放证明。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "open",
+                  "label": "P 导入 D CUDA IPC",
+                  "detail": "mapping per opening device",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "pin",
+                  "label": "地址lookup时pin",
+                  "detail": "早于submit，slice持有",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "term",
+                  "label": "实际终态 / stream drain",
+                  "detail": "失败不等于完成",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "idle",
+                  "label": "unpin + last_used",
+                  "detail": "从cleanup计idle",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "retain",
+                  "label": "无法证明drain",
+                  "detail": "保留pin避免悬垂",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "close",
+                  "label": "idle或reset回收",
+                  "detail": "在opening device close",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "retry",
+                  "label": "close失败保留",
+                  "detail": "可重试，不重复close",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "restart",
+                  "label": "D replacement重新分配",
+                  "detail": "验证真实写读",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "open",
+                  "to": "pin",
+                  "label": "lookup"
+                },
+                {
+                  "from": "pin",
+                  "to": "term",
+                  "label": "提交"
+                },
+                {
+                  "from": "term",
+                  "to": "idle",
+                  "label": "终态/可drain"
+                },
+                {
+                  "from": "term",
+                  "to": "retain",
+                  "label": "drain失败"
+                },
+                {
+                  "from": "idle",
+                  "to": "close",
+                  "label": "idle窗结束"
+                },
+                {
+                  "from": "close",
+                  "to": "retry",
+                  "label": "失败"
+                },
+                {
+                  "from": "close",
+                  "to": "restart",
+                  "label": "成功"
+                },
+                {
+                  "from": "retry",
+                  "to": "close",
+                  "label": "续试"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "实际源码边界",
+              "columns": [
+                "阶段",
+                "候选行为",
+                "负控"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "地址lookup",
+                    "remap锁下pin，持有slice指针；每device单独open",
+                    "pin之前不能允许reclaim"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "准备多个slice",
+                    "两个submit入口共用prepare，全部lookup成功才post",
+                    "后续lookup失败deallocate已准备slice，尚未post"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "releaseMapping",
+                    "SUCCESS直接unpin；其他状态且有stream先drain",
+                    "drain失败保留pin，并清slice引用，安全优先"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "idle worker",
+                    "默认60s、0关，检查pin及last_used，定期约idle/4",
+                    "窗口起点是completion/cleanup，不是submit时刻"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "retired mapping",
+                    "已unpin独立退休回收；import mutex防新open与close交叉",
+                    "active close失败恢复，retired失败保留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "quiescent reset",
+                    "caller须fence并防并发提交；在opening device close后恢复caller",
+                    "遇pinned/失败返回−1，非无条件强制reset"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "worker的idle close直接cudaSetDevice(opening device)，显式reset用ScopedIntraNodeDevice恢复caller device；旧reset在当前device直接close。保持失败mapping可重试，不能把close失败已返回当映射释放。retired在unpinned后由回收检查关闭，不要求另等idle窗。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "真实H20过程退出验证与本地fake CUDA控制分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "作者两H20、CUDA13.0、driver580.196.07、Release、USE_INTRA_NVLINK=ON/USE_CUDA=ON/USE_TENT=OFF，classic TE + P2P handshake。D 52 GiB分配与P 4 KiB正确写；main 3.4s样本保留53,248MiB、replacement失败，候选1s idle窗下1.7s样本回baseline、replacement 52GiB与真实写读成功。早期50697ca default60s实验于80s样本释放，main失败仍保留；no-import main控制能释放，候选禁用eviction控制保持open；延迟poll后再次写也通过。样本时间不是精确释放时刻。"
+            },
+            {
+              "type": "table",
+              "caption": "作者真实实验",
+              "columns": [
+                "同条件",
+                "main",
+                "候选",
+                "证据边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1s idle窗 / process exit",
+                    "3.4s样本53,248MiB仍驻留；新分配失败",
+                    "1.7s样本回baseline；新52GiB+4KiB验证",
+                    "H20过程退出，非driver错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "默认60s早期比较",
+                    "80s样本仍失败",
+                    "80s样本释放52GiB",
+                    "不同早期commit，分开记录"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "batch1短smoke",
+                    "0.375420 GB/s median",
+                    "0.381489 GB/s",
+                    "3次每组，2秒；不宣称性能提升"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "batch32短smoke",
+                    "1.367911 GB/s median",
+                    "1.371137 GB/s",
+                    "同条件短smoke"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "本站使用Apple clang C++20、ASan/UBSan执行固定head完整 relocateSharedMemoryAddress、releaseMapping、reclaimMappings、reset、ScopedIntraNodeDevice和共享idle parser，另真实base reset；CUDA、metadata、clock、spinlock shim（std::shared_mutex）、Slice与cache容器为stub。共53组控制：11 parser、32 idle/terminal/close-retry条件、8 replace/pin/reset重试、2 base device反例。8组 FAILED+stream drain失败保持pin，候选成功路径在opening device close且普通显式reset恢复caller7；base fake close在caller7，虽opening为0/1。结果仅说明函数控制，不是实际GPU、异步竞态、thread dispatcher或生产故障率；submitCopies准备/回滚经源码阅读而非运行。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "保留pin是有意安全失败，但需要告警与生命周期追踪",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4
+              ],
+              "text": "若真实CUDA无法确认stream drain，安全选择保留pin避免GPU读已释放地址，此时idle窗过期也不能保证显存释放。需要明确进程/driver故障域、mapping pin、实际close返回、replacement可分配的证据，按现有故障隔离策略评估恢复，不要直接强制unmap或用reset替代fence。0禁用可用于对照，不推荐作为默认恢复方案。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "GPU显存未释放应先查Importer和真实协议路径",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际排障门禁",
+              "columns": [
+                "阶段",
+                "观测",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "确认链路",
+                    "classic nvlink_intra vs nvlink/TENT；实际peer进程、opening device、handle generation",
+                    "固定版本与真实协议"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "IO终态",
+                    "slice pin、post/complete、stream drain错误、last_used与idle设置",
+                    "正常可回收；未知终态保持安全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "映射关闭",
+                    "active/retired、device与close结果、重试、caller context",
+                    "重复关闭/错误device不允许；失败记录"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "显存恢复与服务",
+                    "D退出后真实allocated/显存基线、replacement实际分配且P可写读；完整请求",
+                    "目标H20节点负载、P/D ready/稳定性与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "用真实peer退出、禁用idle与无导入控制区分因果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小实验矩阵",
+              "columns": [
+                "输入",
+                "负控",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "D退出 / P活",
+                    "P未导入 vs已导入",
+                    "显存是否仍驻留"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常成功 vs drain失败",
+                    "同pin与idle窗",
+                    "安全回收 vs保留pin"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "same base 新handle/length",
+                    "pinned replacement vs未pin",
+                    "旧退休与新mapping身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "显式reset close失败",
+                    "opening device与caller device分离",
+                    "retry仅关闭仍保留的entry"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际replacement D",
+                    "idle enabled/disabled、真实写回",
+                    "显存回收且数据校验、完整请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "真实回收比单次吞吐数字更有运维价值",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据等级",
+              "columns": [
+                "已有",
+                "仍缺",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者H20真实process exit及52GiB replacement",
+                    "真实模型P/D、用户部署与driver故障",
+                    "目标硬件同版本/协议，完整输出与回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "53组CPU源码fake控制",
+                    "真实CUDA/线程竞争、actual getTransferStatus",
+                    "独立GPU/完整提交路径验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "smoke 3次短测试",
+                    "高并发真实服务SLO、不同负载",
+                    "不以微小smoke差异推全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "OPEN候选与实际生产能力分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                7
+              ],
+              "text": "固定head 03e7ad3ab4dee302e31d9f0fb04ec43c2069b2e5，base db57dc1e89ef45dda2dc1dc7791e4f6f9d95cf6a。作者真实测试为两H20过程退出，不含CUDA driver故障或完整B300 SGLang。本站没有运行CUDA设备、Mooncake全引擎、真实RDMA/NVLink或用户生产；待正式版本/目标业务验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
