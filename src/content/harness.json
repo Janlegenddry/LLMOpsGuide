@@ -674,6 +674,39 @@
       "updatedAt": "2026-12-30",
       "visibility": "public",
       "containsPrivateData": false
+    },
+    {
+      "id": "interrupt-resume-external-effect-idempotency",
+      "category": "workflow",
+      "origin": "reference",
+      "title": "长程任务恢复：用操作幂等键和审批边界防止重复副作用",
+      "summary": "Checkpoint保存了执行状态，却不能保证外部操作只发生一次。把待审批内容、逻辑操作标识、外部回执及回读分开记录；模拟远端提交后进程中断，检验恢复是否会重复发布。",
+      "problem": "某次发布、工单或通知已在远端创建成功，返回结果尚未进入本地checkpoint时任务崩溃。恢复同一thread会重新运行未完成节点；如果直接重复调用create，即使历史完整、审批通过，也可能执行两次。暂停时间较长时还可能发生审批目标、内容或外部状态变更。",
+      "steps": [
+        "识别外部副作用，将纯计算、审批等待、远端写操作和回读拆成可独立恢复的阶段。LangGraph的interrupt恢复会从调用它的节点开头重新运行，而Functional API恢复已持久化的task结果；尚未完成的task仍可能重跑。",
+        "在任何远端写入前把逻辑操作ID及批准的目标、实体标识、内容摘要等持久化。每次恢复复用同一逻辑ID，不以本次attempt ID代替。更改目标或内容时重新审批并生成新操作；进入提交阶段前核对有效权限与当前外部状态。",
+        "先核对已有回执，再调用明确支持同一幂等键去重或可原子条件写入的外部API。外部返回相同回执表明该逻辑操作已有结果；相同键不同内容应拒绝。不要将先查询后创建视为并发安全机制。",
+        "把执行结果及外部实体标识持久化并回读目标系统验证。远端是否已提交无法确认时，若无可靠幂等或可验证对账手段则标记UNKNOWN、停止盲重试并进入人工对账；有外部审批系统时，恢复后的应答需以该系统实际审批状态为准。",
+        "故障注入时只断在明确的提交窗口：远端已提交、本地未保存回执；验证重复resume、内容变化、权限变化和回执缺失。验收标准不仅是最终状态成功，还要核对实际写入次数、实体ID、拒绝记录和未知状态是否显式。"
+      ],
+      "validation": "本站独立Python内存账本教学夹具，2026-12-31执行通过5项断言场景：无幂等键在远端提交后中断再恢复产生R1、R2共2次写；稳定远端键B恢复并再次读取始终返回R1，实际1次写；旧审批修改内容被拒绝；同键改内容被远端冲突检查拒绝；无幂等/查询能力且回执丢失时停在UNKNOWN，已有1次写、本地仍无确认。只测试所述逻辑的反例，不是LangGraph、安全权限系统或第三方API真实运行。",
+      "counterexample": "仅用thread_id、checkpoint或HTTP成功状态判断不会再次提交；将远端提交放到interrupt之后便不再考虑崩溃重放；锁定审批后仍允许模型更换目标或内容。另一个错误是利用新attempt ID作为幂等键，导致同一逻辑动作的每个重试都被识别为新动作。",
+      "boundary": "依据LangGraph第一方官方技术文档，截至2026-12-31公开页面可读，未确认具体发布日期。原文解释了节点恢复重跑、task结果恢复及对副作用的幂等要求；操作ID绑定审批范围和明确UNKNOWN是本站提炼的工程设计，非声称LangGraph自动实现。示例账本不运行LangGraph，不测并发一致性、事务、网络、TTL或线上权限；实际API需核对其幂等保证窗口、冲突及查询语义，无支持不得承诺exactly-once。",
+      "template": "每项外部操作先保存 operation_id、批准范围（目标/实体/内容摘要）、权限状态。执行前核对当前条件，仅用可去重的同一逻辑键提交；保存 receipt_id 并回读外部实体确认。若上次可能已提交但结果未知，按外部API的幂等/查询契约恢复；不满足就停止并记录UNKNOWN。故障注入需同时断言外部写入次数和最终状态，不能把成功页面当作无重复的证明。",
+      "sources": [
+        {
+          "label": "LangGraph 官方文档：Interrupts（恢复重跑与副作用幂等）",
+          "url": "https://docs.langchain.com/oss/python/langgraph/interrupts"
+        },
+        {
+          "label": "LangGraph 官方文档：Functional API（恢复、task和幂等）",
+          "url": "https://docs.langchain.com/oss/python/langgraph/functional-api"
+        }
+      ],
+      "date": "2026-12-31",
+      "updatedAt": "2026-12-31",
+      "visibility": "public",
+      "containsPrivateData": false
     }
   ]
 }
