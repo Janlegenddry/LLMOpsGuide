@@ -60,6 +60,9 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('completion_tokens>0 no content','request'),['thinking-empty-answer']);
  assert.deepEqual(ids('XTML EOF','request'),['stream-final-contract']);
  assert.deepEqual(ids('XTML EOF','cache'),[]);
+ assert.deepEqual(ids('Mooncake proxy bootstrap','cache'),['pd-proxy-bootstrap-readiness']);
+ assert.deepEqual(ids('empty registration map','cache'),['pd-proxy-bootstrap-readiness']);
+ assert.deepEqual(ids('prefiller_cycle','release'),[]);
  assert.deepEqual(ids('Kimi K3 空响应','request'),['stream-final-contract','thinking-empty-answer']);
  assert.deepEqual(ids('Kimi K3.2 空响应','request'),[]);
  assert.deepEqual(ids('PLE short conv','cache'),['pd-replicated-checksum']);

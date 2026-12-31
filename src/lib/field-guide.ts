@@ -2441,6 +2441,34 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63357开放draft，作者CPU151 tests+480 subtests；本站1152真实控制/计数状态与6 Neuron wrapper，metadata/commit/transport用spy，无实际L1/L2/L3、GPU/H20/910或生产流量。',
   },
 
+
+  {
+    id:'pd-proxy-bootstrap-readiness',short:'P 健康但 P/D Proxy 503',symptom:'Mooncake P端health=200，代理仍503或Ready后首个路由因rank缺失失败，尚未证实KV交接。',
+    question:'探针之后的bootstrap query失败、注册表为空/不完整，还是真实数据面和业务终态异常？',
+    first:'固定代理/引擎版本与P实例清单、bootstrap地址、期望DP rank集合；按同启动世代关联P health、bootstrap query HTTP/JSON、实际rank→engine_id映射、后台任务退场、proxy ready和真实首请求。不要把探针通过等同跨机KV可用。',
+    evidence:[
+      {name:'控制面状态',look:'P health和/query分别的状态、连接/解析异常、重试间隔与请求/总启动时限及后台任务异常；是否多个P顺序注册。'},
+      {name:'注册身份和真实路由',look:'期望实例与rank集合、实际DP size、engine_id/世代，路由选择的rank有无有效映射；空表、稀疏rank、坏字段、零P独立负控。'},
+      {name:'真实请求和回退',look:'固定目标设备/连接器，真实KV传输启动/完成、有效首token与完整输出，失败率/p95 TTFT/TPOT、恢复、取消和灰度回滚。'},
+    ],
+    branches:[
+      {condition:'P探针通过，但query瞬时503、连接失败、空表或解析失败，代理未Ready或无slot假Ready',next:'核对实际例程#79209的health+query重试范围，用有界恢复和持续失败反例；若真实配置/结构错误不要无限重试。'},
+      {condition:'注册非空但rank不完整，或真实配对后仍有故障',next:'按期望rank集合/世代/engine身份检查路由。稀疏map可假Ready；数据面真正发起后才比较KV失败、完整业务和SLO；没有证据不判RDMA。'},
+    ],
+    links:[
+      {stage:'原理',title:'Mooncake示例代理的 health→query→ready',href:'/radar/vllm-mooncake-proxy-bootstrap-ready-registration/#report-mechanism',task:'在动画中切换503、空map、稀疏rank、多个P与持续失败，区分重试、注册和真实路由。'},
+      {stage:'公开案例',title:'118次实际注册函数与ASGI健康端点',href:'/radar/vllm-mooncake-proxy-bootstrap-ready-registration/#report-evidence',task:'对照6→36/54非空连续映射及6个稀疏假Ready，作者CPU测试与本站mock各自边界。'},
+      {stage:'动手验证',title:'四阶段注册和上线成功门禁',href:'/radar/vllm-mooncake-proxy-bootstrap-ready-registration/#report-acceptance',task:'真实环境独立验证时限、完整映射、实际P/D请求和回退，证明稳定性而非仅HTTP。'},
+      {stage:'补充反例',title:'SGLang按room动态查询DP rank的不同问题',href:'/field-guide/#pd-ipv6-bootstrap-control',task:'区分vLLM例程多个P注册表与SGLang单room动态DP注册条件，后者不能机械套用非空检查。'},
+    ],
+    quiz:{context:'示例代理 P health200、bootstrap 返回{1:{engine_id:p1}}，dp_size=len(map)=1，proxy Ready200。轮询按range(dp_size)产生rank0；没有实际KV发起。',question:'当前该如何判定？',choices:[
+      {label:'Ready200，所以P/D可以正常接流量。',feedback:'rank0没有engine映射，ready事件不足以证明真实路由。'},
+      {label:'观察到注册/路由边界违约：核对期望rank集、engine身份和启动世代，再独立验真实请求。',feedback:'正确。不能把非空表误当作完整注册，也不能从未发起传输推断RDMA。'},
+      {label:'直接扩大RDMA重试和超时即可。',feedback:'注册结构问题不由数据面超时解决；先定位控制面。'},
+    ],correct:1},
+    boundary:'#79209 OPEN示例代理，54+5对源码/mock/ASGI实验、虚拟sleep及实际cycle；未测真实引擎、Mooncake KV、GPU/H20/910、K8s或AIGW；不建议直接修改生产。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
