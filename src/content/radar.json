@@ -277674,5 +277674,869 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-kvpool-resolved-dtype-layout-identity",
+    "kind": "analysis",
+    "title": "昇腾共享 KV Cache：FP8 与 INT8 同为1字节，为何不能共用缓存 Key？",
+    "summary": "#28486 OPEN 三种layout digest加入实际dtype/scale/flag，auto按解析值而非原文。固定源真实Python哈希144组合、548断言；legacy/missing仍可能缺签名，作者910B4小模型命中128/188，非跨硬件大模型证明。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "问题 #28455",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/28455",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "代码审计发现不同resolved dtype共享同key，非公开线上数据。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 #28486 OPEN",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28486",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者早期CI和910B4真实小模型/合成spec验证，非当前head全量验证。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前 layerwise_keys 固定源码",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/7b3edf36dfe5e9e82d6bb70708978411e74d7451/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/layerwise_keys.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "dtype签名、canonical、global和legacy fallback、CP digest。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前 Mooncake 固定源码",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/7b3edf36dfe5e9e82d6bb70708978411e74d7451/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/mooncake_layerwise.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "PP topology/hybrid layout；PP1 topology提前返回。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Base layerwise_keys 固定源码",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/616e6124c3dc560601cbfcd80bd0e7fc40d1af09/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/layerwise_keys.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "原CP layout缺resolved dtype。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Base Mooncake 固定源码",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/616e6124c3dc560601cbfcd80bd0e7fc40d1af09/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/mooncake_layerwise.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "原PP/hybrid layout。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前代码diff",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28486/files",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "三个layout路径及新增UT。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者旧CI 51793986524",
+        "url": "https://github.com/vllm-project/vllm-ascend/actions/runs/51793986524",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者bdc8a0f48e91 CI通过，不能替代当前head。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前 layerwise_keys 单测",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/7b3edf36dfe5e9e82d6bb70708978411e74d7451/tests/ut/distributed/ascend_store/test_layerwise_keys.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "签名/组/兼容性source-level测试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "同字节宽不代表同dtype；真实签名在三条路径按实际config追加。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "legacy/missing合成反例仍可同key；不能推断实际生产可达或所有路径都隔离。",
+        "sourceIndices": [
+          2,
+          3,
+          4,
+          5,
+          8
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "作者910B4小模型、旧CI与当前head真机及多机服务边界独立。",
+        "sourceIndices": [
+          1,
+          6,
+          7,
+          8
+        ]
+      }
+    ],
+    "questions": [
+      "为什么1字节FP8和INT8不可以共享缓存？",
+      "auto与显式dtype应该如何绑定缓存身份？",
+      "为什么PP worker空group需要全局视图？",
+      "新旧版本并行时怎么验收？"
+    ],
+    "related": [
+      {
+        "title": "KV dtype静默错误",
+        "path": "/radar/sglang-target-kv-bf16-model-dtype-silent-corruption-gate/"
+      },
+      {
+        "title": "Mooncake熔断与真实读回",
+        "path": "/radar/ascend-mooncake-two-plane-circuit-breaker-recovery/"
+      },
+      {
+        "title": "排障路线",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定base/head三条真实Python哈希函数、合成依赖与实际签名对照；作者旧910B4小模型、spec和CI独立。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "相同2048字节不代表能够共用indexer KV",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "vLLM Ascend #28455是代码审计：Layerwise KV Pool三个layout digest没有resolved dtype，FP8与INT8同为单字节元素，长度检查可能看不出错。#28486候选增加每组实际dtype、scale形状和dtype、稀疏量化flag；不只hash CLI字符串auto。作者报告A5 auto→fp8、A3 auto→int8，实际解析规则须结合模型验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                8
+              ],
+              "text": "当前固定源码提供一个关键边界：全局组缺失且legacy owner map不覆盖所有stage时会省略组签名；所有组空且auto无法fallback时得到None，合成输入中候选仍可同key。不能因此声称线上一定可达，也不能用new hash相等直接准出。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "KV标识不仅是模型与token前缀",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "相同prefix token、模型和block大小，只能确定部分身份。复用还需要数据布局、dtype、scale、层和rank坐标一致。用一个byte 0x38 举例：E4M3FN未乘scale是1.0，有符号int8则56。这个数学例子不等价模型真实校准、scale或FP8格式选取。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5
+              ],
+              "text": "原layout CP摘要含模型/配置/并行拓扑/block sizes，PP topology摘要含层分区、cache config、TP等；hybrid摘要含namespace、TP、有序group page。但attention_config.indexer_kv_dtype不在原hash路径，模型相同却不同resolved spec可能同key。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "三条hash路径，统一签名数据来源",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "缓存key应绑定已解析数据解释，而非只绑定字节长度",
+              "caption": "仅三个layerwise layout域；CP、PP topology与hybrid是不同调用路径，不表示所有KV缓存key。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "nodes": [
+                {
+                  "id": "raw",
+                  "label": "原始配置 auto",
+                  "detail": "A3/A5可能不同",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "resolve",
+                  "label": "实际 cache spec",
+                  "detail": "dtype/dtypes",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "layout",
+                  "label": "scale / flags",
+                  "detail": "跨组 canonical",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "global",
+                  "label": "全局组",
+                  "detail": "scheduler与PP worker",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "digest",
+                  "label": "layout digest",
+                  "detail": "CP/PP/hybrid",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "lookup",
+                  "label": "L3命中",
+                  "detail": "全量key一致",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "legacy",
+                  "label": "缺失全局spec",
+                  "detail": "legacy/fallback",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "verify",
+                  "label": "真实KV回读",
+                  "detail": "dtype与业务正确性",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "raw",
+                  "to": "resolve",
+                  "label": "按模型硬件"
+                },
+                {
+                  "from": "resolve",
+                  "to": "layout",
+                  "label": "签名"
+                },
+                {
+                  "from": "global",
+                  "to": "layout",
+                  "label": "组顺序"
+                },
+                {
+                  "from": "layout",
+                  "to": "digest",
+                  "label": "附加"
+                },
+                {
+                  "from": "digest",
+                  "to": "lookup",
+                  "label": "命名空间"
+                },
+                {
+                  "from": "legacy",
+                  "to": "digest",
+                  "label": "可能缺信息"
+                },
+                {
+                  "from": "lookup",
+                  "to": "verify",
+                  "label": "不能代替"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                8
+              ],
+              "text": "group_dtype_signature先解包映射/UniformTypeKVCacheSpecs，再取dtypes有序tuple，否则dtype，移除torch.前缀；非空scale_dim及scale_dtype、5个稀疏flag进入签名。组内去重排序，组间保留顺序。优先global_kv_cache_groups且local为空或组数一致；legacy owner map不全stage的group填空，保证投影空group和scheduler一致但减少信息。无可用组签名时只有非auto显式索引dtype能fallback。"
+            },
+            {
+              "type": "table",
+              "caption": "当前实际调用点",
+              "columns": [
+                "路径",
+                "附加行为",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "layerwise_cp_layout_digest",
+                    "resolved signature非None时追加后sha256",
+                    "Mooncake stacked CP与MemCache共享函数；正常layout其它字段仍在"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "layerwise_topology_namespace",
+                    "PP>1，传pp_size，附加signature",
+                    "PP1提前返回kvpp_namespace，不是独立PP hash"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "hybrid_layout_id",
+                    "resolved签名来自KVCacheConfig，无VllmConfig参数",
+                    "无spec不能使用attention_config fallback；PP namespace可另有信息"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "旧/新身份变化可能让旧cache成为miss，这是预期隔离而不是增加命中。即使相同原始auto配置，已解析dtype若不同要隔离；显式与auto解析同类型则不应额外失配。生产中须实际采集全量keys和writer/reader有效配置，不能照搬合成hash。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "区分作者真实模型、真实spec和本站合成依赖",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者测试声明",
+              "columns": [
+                "类别",
+                "结果",
+                "范围"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CI bdc8a0f48e91",
+                    "pre-commit/codeql与v0.35.0/main CPU UT通过",
+                    "旧CI；current head另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "单910B4 UT",
+                    "75 passed / 70 subtests",
+                    "作者测试环境0.35.0、torch_npu2.13.0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "Qwen3-0.6B真实远程cache",
+                    "188输入、第二次hit_blocks=1/1；128 tokens get；baseline/PUT/GET token相等",
+                    "1×910B4 32GB，greedy；未跑真正DSV4/GLM5Next多卡完整模型"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者真实spec隔离",
+                    "2048B同宽FP8/INT8不同keys；同解析auto/explicit相同",
+                    "合成A3/A5 spec在910B4验证；不表示两卡真实分布式部署"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "本站以AST提取固定base/head的三个真实hash函数与helper；合成model/cache/spec/PP分区与hash_config依赖执行144组合、548断言。覆盖6角色×2 raw×3 dtype×2 scale/flag×2容器。实算CP/PP/hybrid key、global与两worker一致性、legacy/missing fallback；不调用Mooncake或NPU。"
+            },
+            {
+              "type": "table",
+              "caption": "本站实际合成对照",
+              "columns": [
+                "条件",
+                "Base",
+                "Head"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "PP2 global, auto FP8 ↔ auto INT8",
+                    "CP/PP/hybrid同hash",
+                    "三个不同hash"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP2 global ↔ worker0/worker1 同resolved",
+                    "相同",
+                    "三个相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP1 single, FP8 ↔ INT8",
+                    "CP/hybrid相同；无独立topology",
+                    "CP/hybrid隔离；topology仍无"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "缺global且legacy所有group不覆盖全部stage、auto",
+                    "同hash",
+                    "签名None，合成异dtype仍同hash"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "无resolved spec，显式fp8",
+                    "无附加",
+                    "CP fallback；hybrid不接收config"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "同一命名空间要求不同设备真正语义等价",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "不应以每卡型号直接作为缓存key的唯一隔离规则；可共享的是完整实际布局相同的数据，不是名字相同或都叫auto。另一方面，hash组内canonical set保持同组投影等价，但不证明每层实际存储顺序或权重版本；原layout/块坐标也必须一致。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                5,
+                8
+              ],
+              "text": "legacy.owner map为PP一致性有意省略缺失投影，不能用空签名证明dtype一致；需要核实目前实际PP config是否携带完整global specs。旧版本和新版本并存时cache冷启动、容量波动和回滚都需要一同验收。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "共享KV上线前如何抓真实证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小验收表",
+              "columns": [
+                "层",
+                "记录",
+                "判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Writer / Reader",
+                    "实际模型/权重版本、dtype解析、scale、flags、PP/TP/PCP/DCP及global group",
+                    "配置相等不是充分条件"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "三个layout路径",
+                    "实际启用CP、PP>1、hybrid路径；完整digest与读写key",
+                    "错布局不得命中，合法同layout可共享"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整缓存回读",
+                    "强制remote hit与禁cache重算完整输出、state/indexer校验",
+                    "同长度不等价同解释"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "滚动变更",
+                    "新旧key空间、冷缓存重算、分组命中/显存/TPOT/TTFT、回滚",
+                    "在匹配负载验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    6,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "在测试环境主动构造兼容和不兼容对照",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议待验证，不是生产执行",
+              "columns": [
+                "输入",
+                "负控或正控",
+                "必须观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同模型同真实resolved dtype",
+                    "auto vs显式、同真实global group投影",
+                    "scheduler和每worker完整key一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同resolved dtype但同字节宽",
+                    "fp8/int8",
+                    "不命中；禁止把同size当成功"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "scale和flag不同",
+                    "同dtype不同scale_dim/scale_dtype或C8/C4",
+                    "隔离并对照真实layout"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "缺global/旧owner map",
+                    "保留原有回放与显式fallback",
+                    "缺数据标为未知，禁止依key相同放行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "准出不能只看哈希分布",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据层",
+              "columns": [
+                "范围",
+                "已有",
+                "仍需"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "源码固定与CPU",
+                    "144组合、548断言，缺失签名反例",
+                    "真实配置对象覆盖与scale可达路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者真实NPU",
+                    "910B4 Qwen3-0.6B远程cache命中",
+                    "当前head、全量模型和目标卡真实跨PP"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "作者旧单机三次token一致",
+                    "完整业务、重算对比、版本隔离及SLO/回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选尚未合并，未证明实际多机服务安全",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                7,
+                8
+              ],
+              "text": "当前OPEN #28486 head 7b3edf36dfe5e9e82d6bb70708978411e74d7451，base 616e6124c3dc560601cbfcd80bd0e7fc40d1af09。作者旧CI、真实小模型与spec测试不可拼成跨硬件全量证明。本站合成legacy/missing碰撞是证据不完备反例，尚未证明某实际部署可达；需获取真实resolved dtype和全局组，按实际镜像/拓扑验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

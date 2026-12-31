@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+const f=JSON.parse(fs.readFileSync(new URL('../src/lib/ascend-layout-dtype-fixture.json',import.meta.url)));
+const get=(role,raw,dtype,scale=0,wrap=false)=>f.cases.find(x=>x.role===role&&x.raw===raw&&x.dtype===dtype&&x.scale===scale&&x.wrap===wrap);
+test('source fixture has all 144 combinations and exact global/projection identity',()=>{assert.equal(f.cases.length,144);assert.equal(f.assertions,548);assert.equal(new Set(f.cases.map(x=>[x.role,x.raw,x.dtype,x.scale,x.wrap].join())).size,144);for(const r of f.cases){assert.deepEqual(r.head,get(r.role,r.raw,r.dtype,r.scale,!r.wrap).head);if(['global','worker0','worker1'].includes(r.role))assert.deepEqual(r.head,get('global',r.raw,r.dtype,r.scale,r.wrap).head)}});
+test('same byte width separated with resolved spec, missing evidence retains a boundary',()=>{const a=get('global','auto','fp8'),b=get('global','auto','int8');for(const k of ['cp','top','hybrid']){assert.equal(a.base[k],b.base[k]);assert.notEqual(a.head[k],b.head[k]);assert.notEqual(a.head[k],get('global','auto','fp8',4).head[k]);assert.equal(a.head[k],get('global','fp8','fp8').head[k])}for(const role of ['legacy','missing']){const a=get(role,'auto','fp8'),b=get(role,'auto','int8');assert.equal(a.head.signature,null);assert.deepEqual(a.head,b.head);assert.notEqual(a.head.cp,get(role,'fp8','fp8').head.cp)}assert.equal(get('single','auto','fp8').head.top,'')});
