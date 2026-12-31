@@ -26,7 +26,7 @@ const aliases: Record<string,string[]> = {
   'engram-prefill-scratch-oom':['Engram OOM','scratch OOM','global_dp_buffer_len','owned_rows','gate FP32','65536 lookup','16384 gate','950DT长prefill'],
   'pd-ready-result-post-gap':['KV post晚','ready-first','prefill result ready','copy_done MIN','采样到KV post','上一批结果退休','P侧未post'],
   'lpm-fresh-head-load':['LPM负载','129 requests','num_waiting_uncached_tokens','fresh head','phantom prefill','LPM快路径'],
-  'long-schema-cpu-tpot':['schema TPOT','detokenize','TokenIdsView','Muse reasoning','EngineCore CPU','GPU低利用率','长上下文结构化输出','fragmented assistant'],
+  'long-schema-cpu-tpot':['schema TPOT','detokenize','TokenIdsView','Muse reasoning','EngineCore CPU','GPU低利用率','长上下文结构化输出','fragmented assistant','DSML tail scan','pending_scan_pos','regex重扫','工具参数CPU'],
   'tp-shutdown-rpc-drain':['committed RPC','RPC drain','rank0返回','death pipe','shutdown readable','已提交RPC','TP关停前缀'],
   'pd-ipv6-bootstrap-control':['IPv6 bootstrap','register_dp_rank','query_dp_ranks','DP rank查不到','裸IPv6','FORCE_QUERY_PREFILL_DP_RANK'],
   'pd-commit-swa-step-wall':['metadata clone','SWA deferred clear','PD commit step wall','交接后抖动','defer_swa_mapping','scalar metadata'],

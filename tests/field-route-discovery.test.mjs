@@ -137,5 +137,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('VL-only DSpark','release'),['spec-draft-target-pairing-modality']);
  assert.deepEqual(ids('GGUF tokenizer','release'),['spec-draft-target-pairing-modality']);
  assert.deepEqual(ids('Duplex draft','cache'),[]);
+ assert.deepEqual(ids('pending_scan_pos','performance'),['long-schema-cpu-tpot']);
+ assert.deepEqual(ids('DSML tail scan','performance'),['long-schema-cpu-tpot']);
+ assert.deepEqual(ids('regex重扫','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

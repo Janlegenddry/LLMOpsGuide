@@ -2085,28 +2085,29 @@ export const fieldPaths: FieldPath[] = [
 
   {
     id:'long-schema-cpu-tpot',short:'GPU 低利用率、长请求 TPOT 高',symptom:'长上下文、结构化输出或投机解码的请求，在首 token 已返回后生成间隔显著拉长；GPU 利用率低，EngineCore CPU/单线程忙。',question:'是 CPU 重复解析和 grammar 约束关键路径，还是 KV/通信、队列或设备 kernel 卡住？',
-    first:'固定镜像、model/tokenizer/parser、Python、schema 与 draft 配置，关联同一 request/attempt 和 decode step。先分长短 prompt、schema on/off、draft 实际接受率、reasoning 状态，区分 TTFT 的接收前等待与首 token 后 TPOT/ITL。GPU 低利用率本身不是 CPU 根因，必须看实际 EngineCore 调用火焰图和设备时间线。',
+    first:'固定镜像、model/tokenizer/parser、Python、schema 与 draft 配置，关联同一 request/attempt 和 decode step。先分长短 prompt、schema on/off、draft 实际接受率、reasoning 状态，区分 TTFT 的接收前等待与首 token 后 TPOT/ITL。GPU 低利用率本身不是 CPU 根因，必须看实际 EngineCore 调用火焰图和设备时间线。若表现为工具参数的客户端流式间隔异常，另外对齐模型token已产生、detokenize、DSML parser、SSE enqueue/write与客户端接收的时序，不把API层解析耗时误判为GPU decode TPOT。',
     evidence:[
-      {name:'CPU 调用与工作量',look:'同一 step 的 parser/grammar 调用次数、detokenize token 数、TokenIdsView materialize、CPU单核/线程、scheduler wall；按 prompt 长度、draft前缀数、是否已 latch 归组，区分 tokenizer耗时与总 step耗时。'},
+      {name:'CPU 调用与工作量',look:'同一 step 的 parser/grammar 调用次数、detokenize token 数、TokenIdsView materialize、CPU单核/线程、scheduler wall；按 prompt 长度、draft前缀数、是否已 latch 归组，区分 tokenizer耗时与总 step耗时。对于DSML长工具参数，按实际chunk与字符长度检查regex输入跨度、substring tail累计切片、pending_scan_pos推进、buffer拼接开销，并保持完整参数和finish轨迹，单独记录API/parser CPU wall。'},
       {name:'设备时间与竞争路径',look:'同一 step 的 GPU kernel 供给间隙、通信、KV读回/内存压力、异步输出与调度队列；用相同负载 schema-off/短prompt/draft条件作隔离对照，不能从平均 GPU 利用率推断 GPU 算力不足或 CPU阻塞。'},
       {name:'语义与服务终态',look:'实际 checkpoint 的 start/assistant token 分段、split/echo/历史tool marker、接受与拒绝 draft、earliest constraint bound、reasoning_ended latch、完整 JSON schema / tool 参数/stream；同输入、同版本 B/C/B 配对 p95 TPOT/TTFT、goodput 和回滚。'},
     ],
     branches:[
       {condition:'长 prompt + schema/draft 组独有 detokenize/grammar CPU 热点，设备空档与其同一 step；短/无schema组没有',next:'在隔离栈复核 #79179 适用 parser/tokenizer、调用量和同阶段时间线，先核实功能语义。候选快路径的工作量减少/作者微基准并非服务收益，真实词表和完整 stream 必须复验。'},
-      {condition:'CPU 热点与 step 空档不对齐，或 KV/通信/调度已有实际耗时证据；或者观测不够',next:'沿同 step 继续看 KV 同步读回、通信排队、kernel 或输出线程；缺少同请求对照标无法归因。不要直接换卡、调扩缩容或打开候选功能。'},
+      {condition:'CPU 热点与 step 空档不对齐，或 KV/通信/调度已有实际耗时证据；或者观测不够',next:'沿同 step 继续看 KV 同步读回、通信排队、kernel 或输出线程；缺少同请求对照标无法归因。若生成正常而SSE后置路径迟滞，核对#63370语义轨迹与tail计数，区分减少regex和全路径复杂度；不要直接换卡、调扩缩容或打开候选功能。'},
     ],
     links:[
       {stage:'原理',title:'#79179：GPU 不忙时，结构化输出如何反复消耗 EngineCore CPU',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-mechanism',task:'切换 prompt/draft/两种 profile，区分 token 工作量、尾部筛选、完整 turn 与 grammar latch。'},
       {stage:'公开案例',title:'真实 CPU AST 24 工作量、26 语义场景和分段角色反例',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-evidence',task:'查看 200k×8 的 1600100→168 计数，及9-piece assistant的合成 bound差异；不要当真实GPU性能或真实词表回归。'},
       {stage:'动手验证',title:'真实 tokenizer、schema 和匹配负载的验收矩阵',href:'/radar/vllm-muse-reasoning-tail-token-cpu-gate/#report-experiments',task:'独立控制 prompt 长度、draft 实际接受、grammar 语义、缓存形态与 CPU/GPU 时间线，配对最终业务 SLO。'},
       {stage:'补充反例',title:'CPU KV 同步读回也会拖慢其他请求的 ITL',href:'/radar/vllm-cpu-kv-sync-budget-mixed-load-slo/#report-mechanism',task:'分开 parser 热点和缓存读回等待；即便首字改善，也必须验其他请求的输出间隔。'},
+      {stage:'源码复验',title:'#63370：DSML长参数减少regex但tail游标未推进',href:'/radar/sglang-deepseek-streaming-invoke-tail-cursor/#report-mechanism',task:'切换参数长度、V32/V4.1、chunk与逐事件语义，比较实际head与本地cursor假设；单独核对API层CPU和SSE完整终态。'},
     ],
     quiz:{context:'教学状态：同镜像长 schema 请求 TPOT 抖动、GPU利用率低；选定CPU fixture显示候选 detokenize 工作量 1600100→168，实际模型与grammar后端未测，而固定官方真实tokenizer的强制非canonical 9-piece assistant、无前置assistant时grammar bound出现差异。',question:'哪条结论目前成立？',choices:[
       {label:'CPU工作量下降约9524倍，已经证明生产TPOT会按相同比例下降。',feedback:'工作量比不是速率比；真实 tokenizer、CPU/设备关键路径与端到端 SLO 都要验证。'},
       {label:'先用实际请求和同 step profiler确认热点，复核真实词表/grammar语义，再做配对服务试验。',feedback:'正确。前者验证根因，词表和完整stream验证正确性；作者微基准和本站合成反例都不能代替真实部署证据。'},
       {label:'直接升级候选；只要 HTTP 200 与 GPU 更忙，就说明结构化输出无回归。',feedback:'HTTP 200 及 GPU 忙不能证明 tool/JSON、reasoning边界或业务终态正确。'},
     ],correct:1},
-    boundary:'#79179 仍开放；本站固定源码及真实官方tokenizer（两FP8发布相同SHA）受控非canonical 9-piece assistant、无前置assistant时复现bound差异，未观察模型generation；grammar observer为合成。作者242.24→0.0587ms是单个CPU微基准，4×4090只有旧服务15.4 tok/s观察；H20/910和候选端到端未测。',
+    boundary:'#79179 仍开放；本站固定源码及真实官方tokenizer（两FP8发布相同SHA）受控非canonical 9-piece assistant、无前置assistant时复现bound差异，未观察模型generation；grammar observer为合成。作者242.24→0.0587ms是单个CPU微基准，4×4090只有旧服务15.4 tok/s观察；H20/910和候选端到端未测。另有#63370独立CPU parser开放候选，224真实方法逐chunk差分、46计算量状态；head累计tail近平方，本地游标假设未合入且未测全parser/服务。',
   },
 
 
