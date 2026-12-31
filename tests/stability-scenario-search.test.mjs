@@ -2,8 +2,8 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {scenarios}from '../src/lib/stability-evidence-map.mjs';
 import {findStabilityScenarios,compactStabilityScenarios,scenarioCategories}from '../src/lib/stability-scenario-search.ts';
 const ids=a=>a.map(x=>x.id);
-test('all 53 evidence cases are discoverable by precise title and partition into explicit categories',()=>{
- const all=findStabilityScenarios('');assert.equal(all.length,53);const byCategory=scenarioCategories.slice(1).flatMap(c=>findStabilityScenarios('',c.id));assert.equal(byCategory.length,53);assert.equal(new Set(ids(byCategory)).size,53);for(const s of all)assert.ok(findStabilityScenarios(s.label).some(x=>x.id===s.id),s.label);
+test('all 56 evidence cases are discoverable by precise title and partition into explicit categories',()=>{
+ const all=findStabilityScenarios('');assert.equal(all.length,56);const byCategory=scenarioCategories.slice(1).flatMap(c=>findStabilityScenarios('',c.id));assert.equal(byCategory.length,56);assert.equal(new Set(ids(byCategory)).size,56);for(const s of all)assert.ok(findStabilityScenarios(s.label).some(x=>x.id===s.id),s.label);
  assert.deepEqual(ids(findStabilityScenarios('ＳｉｎｇＧｕａｒｄ','request')),['agent-guard-decision-contract']);
  assert.deepEqual(ids(findStabilityScenarios('_rope_buffers','release')),['ascend-rc2-ready-contract']);
  assert.deepEqual(ids(findStabilityScenarios('guardrail logprobs','cache')),[]);
@@ -12,7 +12,7 @@ test('all 53 evidence cases are discoverable by precise title and partition into
 });
 test('compaction includes newest relevant scenarios and keeps selected match visible, with full expansion',()=>{
  const all=findStabilityScenarios(''),defaults=compactStabilityScenarios(all,{defaultBrowse:true});
- assert.equal(defaults.length,6);assert.ok(ids(defaults).includes('ready'));assert.ok(ids(defaults).includes('cpu-kv-slot-lease-accounting'));assert.ok(ids(defaults).includes('nixl-prepare-sampling-population'));
+ assert.equal(defaults.length,6);assert.ok(ids(defaults).includes('ready'));assert.ok(ids(defaults).includes('kv-bf16-silent-quality'));assert.ok(ids(defaults).includes('spec-triton-graph-headroom'));
  for(const s of all){const compact=compactStabilityScenarios(all,{defaultBrowse:true,selected:s.id});assert.ok(compact.length<=6);assert.ok(ids(compact).includes(s.id));}
  assert.deepEqual(compactStabilityScenarios(all,{expanded:true}),all);
  const empty=findStabilityScenarios('unmatched-000xyz');assert.deepEqual(compactStabilityScenarios(empty,{selected:'ready'}),[]);
@@ -20,3 +20,5 @@ test('compaction includes newest relevant scenarios and keeps selected match vis
 });
 
 test("older rc2/guard remain discoverable after newest shortcuts change",()=>{assert.deepEqual(ids(findStabilityScenarios("_rope_buffers","release")),["ascend-rc2-ready-contract"]);assert.deepEqual(ids(findStabilityScenarios("guardrail logprobs","request")),["agent-guard-decision-contract"]);assert.deepEqual(ids(findStabilityScenarios("nixl_prepare_time_seconds","cache")),["nixl-prepare-sampling-population"]);assert.deepEqual(ids(findStabilityScenarios("MAX_LEASES","cache")),["cpu-kv-slot-lease-accounting"])});
+
+test('new source-level scenarios search exactly and wrong category excludes',()=>{assert.deepEqual(ids(findStabilityScenarios('handle_float_kv_cache_compatibility','release')),['kv-bf16-silent-quality']);assert.deepEqual(ids(findStabilityScenarios('freeze_gc','release')),['post-warmup-freeze-gc']);assert.deepEqual(ids(findStabilityScenarios('Triton graph OOM','performance')),['spec-triton-graph-headroom']);assert.deepEqual(ids(findStabilityScenarios('Triton graph OOM','cache')),[])});

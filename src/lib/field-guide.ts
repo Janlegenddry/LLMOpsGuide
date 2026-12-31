@@ -2805,6 +2805,237 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#78983 OPEN，作者两台H20特定Qwen3-32B窗口；本站24对CPU真实方法、合成时钟与指标spy，Rust静态桶，非目标RDMA/生产加速。"
   },
+  {
+    "id": "post-warmup-freeze-gc",
+    "short": "Ready 但GC未确认冻结",
+    "symptom": "启动后出现 freeze_gc 连接异常，Ready日志却正常打印",
+    "question": "是端口尚未绑定的短竞态、持久 TLS/HTTP 错误，还是实际冻结成功却缺少子进程证据？",
+    "first": "固定实际引擎/启动世代，按真实时钟关联启动回调、HTTP bind、freeze请求结果及 scheduler/detokenizer状态；不记录认证密钥。",
+    "evidence": [
+      {
+        "name": "初始化状态",
+        "look": "端口监听、回调完成、请求发起及异常类别、实际耗时和probe。"
+      },
+      {
+        "name": "冻结真正结果",
+        "look": "HTTP成功不代替各worker GC证据；ConnectTimeout和SSLError也属ConnectionError。"
+      },
+      {
+        "name": "业务完成",
+        "look": "首个与稳态请求完整输出、启动预算、TTFT/TPOT，故障回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "连接竞态随后成功",
+        "next": "区分实际失败次数及耗时；核对冻结结果和后续Ready，不能仅凭19次sleep 9.5秒断言整个流程的时长。"
+      },
+      {
+        "condition": "HTTP/持久TLS/仍告警",
+        "next": "区分鉴权、证书、服务地址、请求异常；隔离新镜像或回退，不能把正常Ready日志作为冻结成功。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "启动状态与首请求边界",
+        "href": "/field-guide/#ready-first-request",
+        "task": "区分进程启动、探针就绪、初始化完成和完整业务验证。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "SGLang #63276固定源码与异常复验",
+        "href": "/radar/sglang-ascend-post-warmup-gc-gdn-state-dtype/#report-evidence",
+        "task": "作者仅A3启动声明，本站60组真实Python请求分支，无真实网络。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "连接重试时间线：HTTP、TLS与恢复",
+        "href": "/radar/sglang-ascend-post-warmup-gc-gdn-state-dtype/#agg-title",
+        "task": "切换连接失败、ReadTimeout、TLS异常；观察每次重试与日志的差异。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "GDN state dtype不是启动竞态",
+        "href": "/radar/sglang-ascend-post-warmup-gc-gdn-state-dtype/#report-production",
+        "task": "同报告另一独立候选，核对实际状态dtype、数值与业务完成。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：第20次连接仍失败，warning后照常打印Ready。",
+      "question": "这能证明什么？",
+      "choices": [
+        {
+          "label": "Ready意味着GC冻结成功。",
+          "feedback": "日志不包含冻结成功事实。"
+        },
+        {
+          "label": "冻结未确认；应按实际异常和各子进程状态取证。",
+          "feedback": "正确：不能从Ready推断freeze成功，9.5秒仅为sleep。"
+        },
+        {
+          "label": "说明模型一定不能生成。",
+          "feedback": "这条控制路径不直接证明模型输出失败。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#63276 Draft OPEN，作者A3声明；本站合成HTTP60组，不执行真实网络、鉴权、生产探针。"
+  },
+  {
+    "id": "kv-bf16-silent-quality",
+    "short": "KV dtype 静默错答",
+    "symptom": "模型Ready、HTTP200、TPS正常，但准确率或输出语义突然严重劣化",
+    "question": "是resolved FP16 model / BF16 target KV 不匹配，其他kernel/量化兼容性，还是权重或请求语义问题？",
+    "first": "固定实际镜像、权重revision、resolved model和KV dtype、attention backend、target与draft独立配置；先保留同采样/同请求的合法匹配对照，出现严重错误时阻止切流。",
+    "evidence": [
+      {
+        "name": "实际配置",
+        "look": "不是原始CLI；解析后的model dtype、KV pool真实dtype、backend、显式/auto、独立draft。"
+      },
+      {
+        "name": "正确性与负控",
+        "look": "同输入/采样/权重，合法和非法配置；完整输出、精度集、长上下文、cache hit/miss。"
+      },
+      {
+        "name": "上线与恢复",
+        "look": "真实目标SKU、实际版本/插件hook、回滚、完整stream、p95 TTFT/TPOT/goodput。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "resolved target BF16 KV与FP16/FP32 model",
+        "next": "对照#63448的启动早拒绝候选，回到合法已验证配置；不要以dummy启动或HTTP200替代真实模型验证。"
+      },
+      {
+        "condition": "配置匹配但输出不对",
+        "next": "检查其他backend/量化、draft、权重/输入和KV身份，按成对实验排除，不能归因所有静默错答。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "KV ownership与计算身份",
+        "href": "/field-guide/#kv-identity",
+        "task": "区分缓存命中、计算身份和格式正确性。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者A100 GSM8K-200 96.5%→2%负例",
+        "href": "/radar/sglang-target-kv-bf16-model-dtype-silent-corruption-gate/#report-evidence",
+        "task": "明确特定Muse模型、worktree、FlashInfer和三臂，不外推所有硬件。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "实际CPU bit-view与dtype门",
+        "href": "/radar/sglang-target-kv-bf16-model-dtype-silent-corruption-gate/#kbg-title",
+        "task": "选择FP16 model / BF16 KV，再切换BF16和auto；看同16位bits重解释不同。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "GDN状态计算与持久化dtype",
+        "href": "/radar/sglang-ascend-post-warmup-gc-gdn-state-dtype/#report-mechanism",
+        "task": "两种dtype风险不同；计算状态可转换不等价任意KV池兼容。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：FP16 + BF16 KV，HTTP200但GSM8K前200题仅4题正确；合法配置192题正确。",
+      "question": "什么是合理的上线选择？",
+      "choices": [
+        {
+          "label": "TPS正常，继续切流。",
+          "feedback": "吞吐不能代替生成正确性。"
+        },
+        {
+          "label": "任何BF16 KV都禁止。",
+          "feedback": "候选只拒绝非BF16 model配BF16 target KV。"
+        },
+        {
+          "label": "阻止不合法组合切流，核实实际配置和合法负控，再做完整模型质量验证。",
+          "feedback": "正确，区分启动门与独立业务正确性。"
+        }
+      ],
+      "correct": 2
+    },
+    "boundary": "#63448 OPEN，作者A100特定worktree；本站27真实hook与12 CPU bit示例，非GPU FlashInfer错误复现。"
+  },
+  {
+    "id": "spec-triton-graph-headroom",
+    "short": "投机解码 CUDA Graph OOM",
+    "symptom": "模型权重、KV pool看似已装下，但启用投机解码后捕图OOM或默认并发异常",
+    "question": "是model/KV常驻容量不足、deterministic Triton high split partial、verify/extend死缓存，还是瞬时capture峰值超过non-static余量？",
+    "first": "锁定首次OOM的rank和阶段、实际引擎版本、model context/TP/attnDP、spec steps/topk/draft_tokens/RS、backend、graph max_bs和真实设备余量；不先盲目调低mem_fraction。",
+    "evidence": [
+      {
+        "name": "形状与估算",
+        "look": "真实context、split tile / num splits、target/draft geometry、SWA、TBO/adaptive，逐rank bytes。"
+      },
+      {
+        "name": "捕图实际峰值",
+        "look": "target prefill/verify、draft prefill/decode/extend，allocated/reserved、最终可见余量，明确capture与persistent区别。"
+      },
+      {
+        "name": "默认与业务",
+        "look": "显式并发、PD prefill、autoKV和48 floor旁路；实际正确性、完整输出及SLO、回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "OOM发生在verify或draft extend、检测死decode partial",
+        "next": "对照#63432，核实actual shape、runs_decode、prefix索引、顺序共享证据；比较同配置实际峰值。"
+      },
+      {
+        "condition": "原始cap不足48或存在旁路",
+        "next": "候选默认仍可能48或跳过；需要隔离真机捕图、负载/并发验收，不能把22%经验值当硬显存保证。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "实际设备和可见HBM核验",
+        "href": "/radar/accelerator-sku-evidence-h20-910c-950pr-dt/#report-production",
+        "task": "先核实际设备/rank、HBM和运行时池口径，再算预算。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者10.5GiB静态buffer与H100专项",
+        "href": "/radar/sglang-spec-triton-graph-buffer-headroom-default-cap/#report-evidence",
+        "task": "作者earlier CI成功，当前head base CI cancelled；分别看形状数学与实际GPU捕图。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "改变TP、ctx和fraction：真实固定源码预算",
+        "href": "/radar/sglang-spec-triton-graph-buffer-headroom-default-cap/#sth-title",
+        "task": "选择TP1大ctx、0.9或特殊tiny headroom，核对raw cap与48 floor。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "Engram长Prefill临时显存OOM",
+        "href": "/field-guide/#engram-prefill-scratch-oom",
+        "task": "区别临时FP32量、常驻cache与CUDA Graph捕图，不能以单个tensor推断整机峰值。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：VRAM cap算出0，默认函数返回48。",
+      "question": "是否可以认定48一定能稳定捕图？",
+      "choices": [
+        {
+          "label": "可以，因为算法已经把显存算过了。",
+          "feedback": "48下限可能超过启发式预算。"
+        },
+        {
+          "label": "不能，核对实际覆盖路径和逐rank捕图峰值，再验业务。",
+          "feedback": "正确，默认值不是硬安全容量。"
+        },
+        {
+          "label": "只要把mem_fraction_static提高即可。",
+          "feedback": "会进一步缩小non-static余量，必须按实际负载验证。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#63432 OPEN，作者earlier H100验收和proxy记录；本站209 CPU数学，不运行GPU或承诺H20/910效果。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

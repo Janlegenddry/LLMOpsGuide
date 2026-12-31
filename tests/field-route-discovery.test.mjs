@@ -15,7 +15,7 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('昇腾 D写回'),['ascend-decode-writeback']);
  assert.deepEqual(ids('token 归属'),['weight-token-attribution']);
  assert.deepEqual(ids('L3缓存故障'),['cache-failure-domain']);
- assert.deepEqual(ids('warmup'),['ready-first-request','benchmark-warm-cache-completion']);
+ assert.deepEqual(ids('warmup'),['ready-first-request','benchmark-warm-cache-completion','post-warmup-freeze-gc']);
  assert.deepEqual(ids('Triton shape','release'),['ready-first-request']);
  assert.deepEqual(ids('磁盘编译缓存','release'),['ready-first-request']);
  assert.deepEqual(ids('SWA 窗口归属','cache'),['kv-identity']);
@@ -166,3 +166,5 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
 test("new exact symptom aliases locate the two contracts without unrelated routes",()=>{assert.deepEqual(findFieldPaths(fieldPaths,"_rope_buffers","release").map(p=>p.id),["ascend-rc2-ready-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","request").map(p=>p.id),["agent-guard-decision-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","cache"),[])});
 
 test("physical slot, lease and NIXL prep aliases are precise",()=>{assert.deepEqual(findFieldPaths(fieldPaths,"_chunk_slots","cache").map(p=>p.id),["cpu-kv-slot-lease-accounting"]);assert.deepEqual(findFieldPaths(fieldPaths,"MAX_LEASES","cache").map(p=>p.id),["cpu-kv-slot-lease-accounting"]);assert.deepEqual(findFieldPaths(fieldPaths,"make_prepped_xfer","cache").map(p=>p.id),["nixl-prepare-sampling-population"]);assert.deepEqual(findFieldPaths(fieldPaths,"nixl_prepare_time_seconds","release"),[])});
+
+test('new fault signals resolve exactly and by category',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('freeze_gc','release'),['post-warmup-freeze-gc']);assert.deepEqual(ids('handle_float_kv_cache_compatibility','release'),['kv-bf16-silent-quality']);assert.deepEqual(ids('Triton graph OOM','performance'),['spec-triton-graph-headroom']);assert.deepEqual(ids('Triton graph OOM','cache'),[])});
