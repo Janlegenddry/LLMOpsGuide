@@ -288837,5 +288837,883 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-kv-offload-layer-dtype-namespace-identity",
+    "kind": "analysis",
+    "title": "vLLM KV Offload：为什么真实每层 dtype 而不是全局参数决定文件命名空间？",
+    "summary": "OPEN #78784 依赖 OPEN #79184；固定四套实际赋值+FileMapper 各432组控制，旧14类分裂候选0；真实FS/P2P、模型未验。",
+    "publishedAt": "2026-12-29",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "KV Cache",
+      "PD 分离",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "候选 #78784 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/78784",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者描述mp/PP与混合dtype命名空间分裂/碰撞；180 CPU tests，未见实际服务吞吐。"
+        },
+        "publishedAt": "2026-12-29",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "依赖 #79184 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79184",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "把 cache_dtype_str 从 MLA 子类扩展到 AttentionSpec；依赖当前 head 已更新，不等于候选固定parent。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 offloading config",
+        "url": "https://github.com/vllm-project/vllm/blob/e275bccc003ca6fa460777d161e25ec270befcaa/vllm/distributed/kv_transfer/kv_connector/v1/offloading/config.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "由选中的全局group实际spec解析dtype身份，不读mutable knob。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base config",
+        "url": "https://github.com/vllm-project/vllm/blob/26546a74cb5b85f8fc1a685f957d7b15ffe044d5/vllm/distributed/kv_transfer/kv_connector/v1/offloading/config.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "从stage local specs集合与mutable cache_config.cache_dtype降级。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定堆叠依赖 parent",
+        "url": "https://github.com/vllm-project/vllm/blob/e0001b2e587fb54830bb9e37d7a455b5833c80a6/vllm/v1/kv_cache_interface.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "AttentionSpec新增cache_dtype_str 字段；和当前依赖head区分。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 FileMapper",
+        "url": "https://github.com/vllm-project/vllm/blob/e275bccc003ca6fa460777d161e25ec270befcaa/vllm/v1/kv_offload/file_mapper.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "dtype、group层名单、topology、layout整组字段排序 JSON SHA256前12位；rank在hash之外。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "正式 v0.36.0 config",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/kv_transfer/kv_connector/v1/offloading/config.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "同旧dtype解析入口；release mapper不带新layout字段，不能跨版本直接比较hash。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选回归测试",
+        "url": "https://github.com/vllm-project/vllm/blob/e275bccc003ca6fa460777d161e25ec270befcaa/tests/v1/kv_connector/unit/offloading_connector/test_config.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者180+315/1skip CPU；案例含offload group筛选、PP、skip、indexer与Mamba。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 spec 构造",
+        "url": "https://github.com/vllm-project/vllm/blob/e0001b2e587fb54830bb9e37d7a455b5833c80a6/vllm/model_executor/layers/attention/attention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "将实际self.kv_cache_dtype传播至AttentionSpec。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 OffloadingModelConfig",
+        "url": "https://github.com/vllm-project/vllm/blob/e275bccc003ca6fa460777d161e25ec270befcaa/vllm/v1/kv_offload/config.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "dtype已作为opaque身份，不应按torch.dtype解析。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "按offloaded global group实际spec生成opaque dtype identity，可避免mutable knob和PP视角影响。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "FileMapper整个字段决定命名空间；dtype label不是全量布局指纹。",
+        "sourceIndices": [
+          2,
+          5,
+          9
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "候选依赖仍OPEN，真实DirectFS/P2P和完整模型业务未由本站验证。",
+        "sourceIndices": [
+          0,
+          1,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么scheduler与worker的global knob不同？",
+      "PP局部spec为什么会产生不同namespace？",
+      "相同显式dtype名是否保证KV可以互读？",
+      "命名空间正确后还要验证什么？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "四套固定源码AST实际dtype计算和FileMapper哈希，spec/group/model/配置stub。真实Tensor编码、文件、P2P和业务未执行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "全局 cache_dtype knob 不是每层KV物理编码身份",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "vLLM KV Offload #78784 OPEN，依赖 #79184 仍OPEN。旧build_offloading_config在spec没有唯一cache_dtype_str时降级读进程本地cache_config.cache_dtype，且从stage-local group取集合；mp worker可能把fp8更新为fp8_ds_mla而scheduler不见，PP局部层可能得出不同身份。候选按实际选中的global group specs生成每层dtype身份，再经FileMapper纳入完整命名空间。同一真实布局不应因mutable knob或stage视角分裂，不同编码也不能依靠同byte宽直接共享。候选未合入，不能说正式release已修。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "每层编码、存储torch.dtype、FileMapper身份是三件事",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4,
+                8,
+                9
+              ],
+              "text": "fp8_e4m3/e5m2、nvfp4_4over6与nvfp4等可能共享物理storage类型；不同编码、state byte width或Mamba组件dtype可能需要隔离。原AttentionSpec只保存物理dtype，MLA有cache_dtype_str；依赖把字段移至AttentionSpec并从各attention构造传播。当前依赖head与候选固定堆叠parent不同，不能把两份PR的独立验证合并成主线发布。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "真正参与offload的全球group决定dtype身份",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "相同权重与真实KV布局，应该得到相同的 offload 路径身份",
+              "caption": "实际路径同时含模型、组、布局和topology，dtype修复只控制一项，不代表所有可互通。",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                5,
+                9
+              ],
+              "nodes": [
+                {
+                  "id": "knob",
+                  "label": "mutable cache_dtype",
+                  "detail": "scheduler/worker可不同",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "local",
+                  "label": "stage-local group",
+                  "detail": "PP只见一部分层",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "old",
+                  "label": "旧：集合不唯一时降级",
+                  "detail": "同模型可能不同身份",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "global",
+                  "label": "选中的 global groups",
+                  "detail": "实际每层spec",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "label",
+                  "label": "逐层编码 label",
+                  "detail": "auto读spec.dtype",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "identity",
+                  "label": "opaque dtype identity",
+                  "detail": "uniform / canonical JSON",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "fs",
+                  "label": "FileMapper全量字段",
+                  "detail": "SHA256前12位",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "knob",
+                  "to": "old",
+                  "label": "fallback"
+                },
+                {
+                  "from": "local",
+                  "to": "old",
+                  "label": "local"
+                },
+                {
+                  "from": "old",
+                  "to": "fs",
+                  "label": "旧identity"
+                },
+                {
+                  "from": "global",
+                  "to": "label",
+                  "label": "per-layer"
+                },
+                {
+                  "from": "label",
+                  "to": "identity",
+                  "label": "排序"
+                },
+                {
+                  "from": "identity",
+                  "to": "fs",
+                  "label": "新identity"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "实际源码规则",
+              "columns": [
+                "spec类型或条件",
+                "候选label",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "Attention有显式非auto名称",
+                    "规范化名称（去torch.）",
+                    "不再额外加入width；名称必须准确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "auto/None + quant mode",
+                    "spec.dtype:mode.name.lower()",
+                    "按layer而非模型/全局knob"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "auto/None uint8 未指定模式",
+                    "uint8:state_content_size_bytes",
+                    "区别132B/68B"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "Mamba",
+                    "有序组件dtype逗号拼接",
+                    "只标dtype，非所有state shape信息"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "其它spec",
+                    "spec.dtype或类名",
+                    "非通用完整tensor身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "uniform vs heterogeneous",
+                    "单label vs 按layer name排序紧凑JSON",
+                    "非offload group排除；HiSparse仅indexer role"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    4,
+                    5,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                5,
+                9
+              ],
+              "text": "FileMapper真实字段包含model name、tokens/hash、blocks/file、TP/PP/PCP/DCP、dtype、group的layer names、engine、direct layout/version或canonical format等；排序JSON SHA256前12位，rank不参与base hash。只比较本字段时必须固定其余字段。不应认为同dtype身份就一定可读取跨拓扑/实际分片的KV。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "固定四套源码匹配身份与反例",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "本站CPU AST提取正式v0.36.0、base、固定依赖parent、候选head真实dtype赋值；候选真实resolver及group选择、真实torch dtype/枚举和FileMapper constructor/hash。Attention/Mamba/group/config为stub，非完整vLLM；release/base普通Attention并没有依赖新增字段，本控制给同一stub字段以隔离赋值差异，不能视为真实release模型。每套18布局案例×4 mutable knob×2字典顺序×3 stage视角=432组，release/base/dep各14个案例出现多个namespace，head0；另18 sentinel 禁止读取knob均通过。真实FileMapper字段固定，release constructor没有后来layout字段，分别各自比较。"
+            },
+            {
+              "type": "table",
+              "caption": "八组选择性碰撞／保持控制",
+              "columns": [
+                "同一其它字段时",
+                "旧 base",
+                "候选",
+                "解释"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "混合 FP8 + BF16 skip vs另一FP8名称",
+                    "same",
+                    "different",
+                    "实际层label不同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "混合E4/E5与反转层属",
+                    "same",
+                    "different",
+                    "按层名排序，不抹去层身份"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "无名uint8 132 vs68",
+                    "same",
+                    "different",
+                    "fallback按state宽度"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "Mamba组件dtype顺序",
+                    "same",
+                    "different",
+                    "有序组件dtype"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "indexer BF16 vs FP32",
+                    "same",
+                    "different",
+                    "spec.dtype"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "uniform E4 vs E5",
+                    "different",
+                    "different",
+                    "旧已能区分，负控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "非offload scratch变化",
+                    "same",
+                    "same",
+                    "候选只选offload组"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "同名显式fp8_ds_mla但width132/68",
+                    "same",
+                    "same",
+                    "显式名优先；非所有布局都已唯一"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5,
+                7
+              ],
+              "text": "最后一组是有意构造的stub反例：两个实际宽度不同但显式标签相同，在其它映射字段固定时dtype/hash仍相同。它不证明真实模型存在此错误，说明本函数并非完整layout指纹，显式编码必须与物理spec一致。作者180 CPU测试通过（含依赖），包括factory/fs_spec扩展315 pass、1 skip；尚未见正常生产 DirectFS 真实命中0→某值的匹配基准。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "配置身份变更不等于在线无损迁移",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5,
+                9
+              ],
+              "text": "新identity可能让过去使用错误namespace的路径不再共享，这既可能避免错误读取也可能造成冷缓存/迁移成本。旧文件是否可读、模型revision、跨进程一致性、实际写入读回及销毁/兼容策略应分开验证；不要手工重命名旧文件以制造命中，也不要把0% hit的描述当已经验证的用户现网故障。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "先拿每层真实spec，再对照在不同进程中的文件位置",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线证据层",
+              "columns": [
+                "阶段",
+                "现场观察",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "制品和身份",
+                    "固定vLLM版本、依赖是否合入、模型revision、dtype与每层spec",
+                    "真实编码、quant mode、width、Mamba组件一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际命名空间",
+                    "scheduler/worker/PP每rank selected global groups、dtype identity、完整FileMapper字段",
+                    "同语义共享；不同编码隔离；rank字段按设计"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实读写",
+                    "实际文件或P2P key、write/read completion、完整KV字节验证与冷算",
+                    "有文件不等于正确命中、有效输出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "负载和迁移",
+                    "混合skip/SWA/HiSparse/重启、冷暖命中、TTFT/TPOT/goodput、回滚",
+                    "目标模型完整服务并匹配SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "同语义不分裂、不同语义不碰撞是两个独立目标",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小反例矩阵",
+              "columns": [
+                "变化项",
+                "正负控",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "mp进程knob",
+                    "auto vs fp8_ds_mla 同spec",
+                    "相同实际identity"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "PP stage视角",
+                    "全局与局部、调换dict插入顺序",
+                    "完整global selected group相同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "层dtype/role",
+                    "skip、SWA、indexer、Mamba、非offload scratch",
+                    "应隔离或保持，双向负控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实完整layout",
+                    "标签相同但width/page/group变化",
+                    "真实字段和字节，不能仅凭dtype文字"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "FS/P2P真实链路",
+                    "旧文件、冷cache、两rank读回",
+                    "完整请求、缓存正确性、回滚与SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "路径哈希相同只是必要证据之一",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据等级",
+              "columns": [
+                "已有",
+                "未证",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "432组/版本实际源函数+FileMapper hash",
+                    "实际vLLM spec构造与部署配置",
+                    "依赖及候选正式版本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者CPU suite",
+                    "真实DirectFS/P2P任务与数据",
+                    "目标硬件/模型读写核验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "同name不同宽度stub残余",
+                    "真实是否可达、其它layout字段",
+                    "实际编码/完整布局身份一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "identity避免分裂或碰撞",
+                    "真实服务成本/SLO",
+                    "匹配回放与回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "两个PR仍OPEN，不能直接说上线已修",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4,
+                7
+              ],
+              "text": "当前 #78784 head e275bccc003ca6fa460777d161e25ec270befcaa base 26546a74cb5b85f8fc1a685f957d7b15ffe044d5，固定parent e0001b2e587fb54830bb9e37d7a455b5833c80a6；依赖 #79184 当前head另为9a005c16b002229b0e6046a50f93249469593c4e。未运行真实vLLM、GPU、NPU、P2P、DirectFS、模型业务；不外推用户H20/Ascend生产。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
