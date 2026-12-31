@@ -125,5 +125,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('950DT 28核','release'),['a5-core-wheel-topology']);
  assert.deepEqual(ids('L0 mesh flag','release'),['a5-core-wheel-topology']);
  assert.deepEqual(ids('9572 EP','request'),[]);
+ assert.deepEqual(ids('job_1 job_10','request'),['abort-sibling-rid-identity']);
+ assert.deepEqual(ids('group abort','request'),['abort-sibling-rid-identity']);
+ assert.deepEqual(ids('matches_abort_group','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

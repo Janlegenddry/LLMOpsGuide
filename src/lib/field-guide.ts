@@ -2244,6 +2244,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#29530 开放草稿，作者9572 8卡特定镜像/硬件，p6/deep-gemm-pod p4 wheel pins待定。本站实际AST 292个合成core/wheel/EP/域/kernel spy，未执行NPU、真实通信或完整模型；无通用吞吐/SLO证明。',
   },
 
+
+  {
+    id:'abort-sibling-rid-identity',short:'取消一个请求误伤另一个请求',symptom:'请求job_1 timeout/取消后，无关job_10也中断、被标记abort或返回503；同一批量/会话下其他请求出现意外stream终态。',question:'是合法group取消、字符串前缀误匹配、手工ID恰好与派生子ID碰撞，还是P/D、request lifecycle的后续收尾问题？',
+    first:'先从同一时间线脱敏关联request ID、真实parent/session/attempt、发起worker、exact/group/abort_all、timeout reason和各rank接收时刻；分清job_1是否实际属于job、job_10是谁的后代。确认当前镜像的AbortReq.matches与tokenizer广播实现，不把任意字符串前缀当成业务身份。',
+    evidence:[
+      {name:'取消预期集合与真实命中',look:'逐请求对齐真实父ID/attempt和用户目标集合，检查startswith旧规则或候选最后下划线parent+ASCII decimal；padded/unpadded、Unicode、nested、人工合法子ID形状、空ID入口、exact及abort_all。只有期望目标与实际命中集合相同才算通过。'},
+      {name:'Phase与资源收尾',look:'waiting/Prefill sender/Decode checkpoint、chunked下次schedule与自身reason、running request_finish和实际KV释放；多tokenizer未派发/已派发/已abort/paused、SHM budget和Consumed ACK。不能把mark完成当请求退场、KV释放或完整stream。'},
+      {name:'业务完整与恢复',look:'同镜像、同arrival/timeout、旧与候选真实并发回放，保留自身abort reason与无关请求完整stream/成功率、goodput、p95 TTFT/TPOT；确认重复ID、过期exact、重试attempt、P/D和多worker正确收尾。实际资源恢复与回滚需独立验证。'},
+    ],
+    branches:[
+      {condition:'请求真实父ID无关，却在group abort串联中出现旧startswith误匹配（如job_1误命中job_10）',next:'隔离目标版本复核 #63358 固定候选语法；确认客户端是否依赖旧任意前缀行为，验证全部受影响ID、合法子代和无关请求终态，资源退场与灰度回滚独立验收。'},
+      {condition:'ID确实符合group合法子语法、用户指定同形ID或phase收尾失败，或证据无法对齐',next:'检查真实parent/attempt契约与明确用户意图；形状匹配不证明实际归属。如命中正确但KV/SHM/网络收尾不完整，沿P/D取消、健康和资源链路验证，不宣称matcher能修复所有取消故障。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63358：统一 scheduler 与 tokenizer group matcher',href:'/radar/sglang-group-abort-rid-boundary-contract/#report-mechanism',task:'切换group/exact/all与25种ID，观察job_1与job_10、合法直接子代、非ASCII和嵌套。'},
+      {stage:'公开案例',title:'600种matcher与阶段收尾CPU复核',href:'/radar/sglang-group-abort-rid-boundary-contract/#report-evidence',task:'区分作者Mac CPU既有5项失败、本站实际函数spy和真实多worker/GPU缺口。'},
+      {stage:'动手验证',title:'身份、生命周期、资源及端到端SLO矩阵',href:'/radar/sglang-group-abort-rid-boundary-contract/#report-experiments',task:'固定匹配负载重放相邻ID及真实parent、超时先后、取消后完整stream和资源结算。'},
+      {stage:'补充反例',title:'P/D取消风暴与健康探针阻塞是不同阶段故障',href:'/field-guide/#pd-cancellation-health-stall',task:'匹配正确也可能卡在P/D传输、健康检查和重启策略，独立查各rank证据。'},
+    ],
+    quiz:{context:'候选固定AST中group=job_1匹配job_1_01、不匹配job_10；group=job则匹配job_10。实际客户端也可能手工指定恰好名为job_1_01的独立请求；作者未做GPU/E2E。',question:'应该如何判断取消是否准确？',choices:[
+      {label:'只要字符串前缀相同都是子请求，job_10理应被job_1取消。',feedback:'job_10的最后一个下划线parent是job，而非job_1；字符串前缀不是实际身份。'},
+      {label:'先核对真实parent/attempt和预期集合，复核匹配及每个请求生命周期，确认无关请求完整终态。',feedback:'正确。固定CPU matcher验证规则，不证明真实业务身份、KV退场、IPC或完整服务。'},
+      {label:'新matcher已消除一切ID碰撞，测试HTTP200即可上线。',feedback:'合法同形的手工ID仍无法区分；HTTP200不证明stream完整或实际资源释放。'},
+    ],correct:1},
+    boundary:'#63358 开放草稿；作者Mac CPU 210 tests+188 subtests通过、5既有失败、2跳过；本站600 matcher+8展开+72 scheduler+120广播执行实际函数但用合成phase/IPC/SHM/retirer spy；GPU、网络、真实引擎、H20/910生产服务未测。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
