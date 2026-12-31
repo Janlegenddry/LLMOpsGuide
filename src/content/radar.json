@@ -285471,5 +285471,926 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-direct-dcp-timeout-epoch-host-fatal-monitor",
+    "kind": "analysis",
+    "title": "vLLM Direct DCP 冷启动超时：100M Spin 到 GPU Timer、Host Monitor 与进程恢复",
+    "summary": "OPEN #77616：原8×B300冷启动失败；B200作者60s迟到对照，本轮270真实源码CPU stub组、936断言。区分peer wait、RPC deadline、进程退出与服务恢复；非当前head真机。",
+    "publishedAt": "2026-12-25",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "当前 Direct DCP 候选 #77616 OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/77616",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "作者真实B200/H100 isolated tests及早期模型，当前head未同机复验。"
+        },
+        "publishedAt": "2026-12-25",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始 B300 冷启动问题 #77531",
+        "url": "https://github.com/vllm-project/vllm/issues/77531",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "8×B300 TP8 DCP8；两次cold失败、四次warm成功；rank JIT差568s。"
+        },
+        "publishedAt": "2026-12-24",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base Direct wait",
+        "url": "https://github.com/vllm-project/vllm/blob/67984f11fcb851af104f67a1382d759c176c7a6a/csrc/attention/dcp_utils/dcp_direct_common.cuh",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "100M spin上限，不是实际秒数。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 PeerWait",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/csrc/attention/dcp_utils/dcp_direct_common.cuh",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "globaltimer，共用deadline，system atomic发布source+1及epoch。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选主机监视及A2A",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/csrc/attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "mapped pinned buffer、native jthread acquire load、10ms polling，_Exit。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 Q gather",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/csrc/attention/dcp_utils/dcp_direct_q_gather.cu",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际调用 PeerWait.wait_all。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 KV gather",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/csrc/attention/dcp_utils/dcp_direct_kv_gather.cu",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "实际调用 PeerWait.wait_all。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选配置Python",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/vllm/v1/attention/ops/dcp.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "override>distributed>NCCL default，int64 ns验证。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 CuTe DSL A2A",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/vllm/v1/attention/ops/dcp_direct_a2a_cutedsl.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "globaltimer、系统scope release、per-lane报告。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选部署文档",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/docs/serving/context_parallel_deployment.md",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "Direct timeout、outer execute-model RPC timeout与collective fallback。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选实际测试",
+        "url": "https://github.com/vllm-project/vllm/blob/0d26bc611619293674c559c03550d21c30135580/tests/distributed/test_dcp_direct_a2a_lse_reduce.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM",
+          "status": "attributed",
+          "note": "候选多卡测试，不是本站实际GPU。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "旧固定spin不是秒数，候选按globaltimer与可配置timeout，发布peer/epoch但保持等待。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "外层执行RPC deadline可能早于Direct DCP报告，且单error word不保证全部missing peers。",
+        "sourceIndices": [
+          3,
+          4,
+          9
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前head、原B300 cold与用户实际拓扑/服务恢复未证。",
+        "sourceIndices": [
+          0,
+          1,
+          10
+        ]
+      }
+    ],
+    "questions": [
+      "spin limit为什么不等同于固定秒数？",
+      "GPU超时后为何仍轮询？",
+      "RPC超时与Direct timeout如何匹配？",
+      "故障恢复需要哪些证据？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者真实硬件测试与固定源码CPU clang++ wait_all方法体虚拟timer/load/atomic控制及真实Python解析分开。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "Direct DCP 的“超时”要看真实时间，而不是 spin 计数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                7,
+                9
+              ],
+              "text": "vLLM #77616 OPEN候选：旧Direct symmetric-memory DCP等peer期望epoch达100M轮后执行device trap，可能造成sticky CUDA 719，worker未必立即退出。候选改GPU globaltimer+明确deadline；超时将missing peer/epoch编码到mapped pinned error word，GPU继续等待而非读未发布数据，native监视线程记录并终止hosting进程。故障后应重启而非当同一CUDA context可继续服务；作者文档提醒外层RPC默认300s可能早于Direct默认600s。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么冷启动 rank skew 会进入通信失败域",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "真实issue #77531：8×B300 TP8/DCP8、vLLM0.32.0、FP8 sparse MLA模型、MTP3，两次cold启动均未Ready并出现Direct A2A timeout，四次warm启动成功；第二次cold JIT rank进度差至少568s。作者没有测量100M spins到底多少秒。其关闭Direct的NCCL fallback只在warm cache上测过TPOT代价9.5–17.8%，不是cold启动复验。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "区分 peer signal、GPU 报出错误、主机退出和业务恢复",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "从不稳定的 spin 次数到可观测的真实时间，但故障仍然需要重启",
+              "caption": "PeerWait报告后继续等待，native monitor异步退出；任何一个报告不意味着完整peer名单，外层RPC也可能先超时。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ],
+              "nodes": [
+                {
+                  "id": "rank",
+                  "label": "等待 peer epoch",
+                  "detail": "收到的是当前epoch？",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "old",
+                  "label": "旧100M spins",
+                  "detail": "未换算实际时间",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "trap",
+                  "label": "device trap / 719",
+                  "detail": "CUDA上下文sticky error",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "timer",
+                  "label": "候选 GPU globaltimer",
+                  "detail": "按实际deadline",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "publish",
+                  "label": "pinned error word",
+                  "detail": "source+1, epoch",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "monitor",
+                  "label": "native jthread",
+                  "detail": "acquire后日志 + _Exit",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "keep",
+                  "label": "GPU保持等待",
+                  "detail": "避免读未发布数据",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "outer",
+                  "label": "外层RPC deadline",
+                  "detail": "可能先返回错误",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "recover",
+                  "label": "重启worker/engine",
+                  "detail": "真实就绪与完整请求",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "rank",
+                  "to": "old",
+                  "label": "旧"
+                },
+                {
+                  "from": "old",
+                  "to": "trap",
+                  "label": "耗尽"
+                },
+                {
+                  "from": "rank",
+                  "to": "timer",
+                  "label": "候选"
+                },
+                {
+                  "from": "timer",
+                  "to": "publish",
+                  "label": "期限到"
+                },
+                {
+                  "from": "publish",
+                  "to": "monitor",
+                  "label": "主机读"
+                },
+                {
+                  "from": "publish",
+                  "to": "keep",
+                  "label": "不假成功"
+                },
+                {
+                  "from": "outer",
+                  "to": "monitor",
+                  "label": "时序竞争"
+                },
+                {
+                  "from": "monitor",
+                  "to": "recover",
+                  "label": "故障后"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "真实代码路径",
+              "columns": [
+                "层",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CUDA A2A/Q/KV gather",
+                    "固定100M spins，耗尽trap",
+                    "PeerWait全peer共用start，globaltimer deadline"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "CuTe DSL A2A",
+                    "_SPIN_LIMIT及intr_trap",
+                    "每lane timer，release写error，继续等待"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "通知",
+                    "GPU printf / sticky error",
+                    "mapped pinned int64: (source+1)<<32 | epoch"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "Host",
+                    "trap可能不退出",
+                    "native jthread隔10ms acquire读取，日志含rank/source/epoch/timeout，_Exit"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "配置",
+                    "无该新override",
+                    "env override > distributed > NCCL default600，正数int64 ns"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "外层",
+                    "执行RPC独立",
+                    "RPC300s可能先超时，完整服务恢复另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                8
+              ],
+              "text": "真实CUDA PeerWait是一个error word，多CTA/多个source可能写入，任意一个missing peer足够用于报告，不是完整故障peer列表，也不能保证首先出问题的rank。报告后GPU保持轮询，若peer随后到达，不能据此忽略已发布failure；native monitor可异步退出进程。C++和CuTe DSL有不同轮询组织，需要分别验。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者硬件和本站源码控制独立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者真实结果（较早测试commit）",
+              "columns": [
+                "场景",
+                "现象",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "2×B200，graph replay 延迟rank0 60s",
+                    "旧8e641252→719；a019d753等待62.316s，双方输出1.5",
+                    "不是当前head复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "4×B200 isolated DCP build a019d753",
+                    "49通过/0skip",
+                    "作者专门算子build"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "2×H100早期39bc6236",
+                    "27通过/21skip",
+                    "较早候选"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "3s真机故障注入",
+                    "CUDA/CuTe A2A、Q/KV gather报告peer及epoch3，exit1",
+                    "另一次4卡清理故意缺rank超时，重跑通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "2×B200 BF16 DeepSeek-V2-Lite-Chat earlier35451d6a",
+                    "重复token一致；epoch mismatch→EngineDeadError，双worker10.851s停",
+                    "原8×B300 cold未复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                7,
+                8
+              ],
+              "text": "本站执行实际Python _direct_dcp_timeout_ns AST（81组，162断言），提取并在clang++ CPU编译真实PeerWait.wait_all方法体；虚拟timer、acquire load、atomic store和外部停止由stub提供。189组（2/4/8 peers×epoch1/2/3×3期限×7到达情形），774断言；132组报告错误，永不抵达的peer靠教学外部停止结束而非实际host _Exit。未运行真实CUDA/CuTe DSL、系统原子、mapped pinned或native monitor线程；tick不等于秒，不能推断真机性能。"
+            },
+            {
+              "type": "table",
+              "caption": "教学代码控制，world2 epoch2 deadline6 ticks（非秒）",
+              "columns": [
+                "peer到达",
+                "实际CPU控制报告",
+                "wait结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0 / 0",
+                    "无",
+                    "正常完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "9 / 0",
+                    "tick6 source0 epoch2",
+                    "后续peer到达，stub函数才返回；真实monitor另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "8 / 16",
+                    "tick6 source0，tick10 source1",
+                    "共用deadline，非每peer重新计时"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "−1 / 0",
+                    "tick6 source0",
+                    "未完成，教学外部停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "超时层级不能简单设成同一个数",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4,
+                7,
+                9
+              ],
+              "text": "Direct wait的start是GPU等待时刻，不一定等于外层executor RPC调用时刻。如果真实模型执行还花时间，外层RPC可能先超时，拿不到Direct monitor的peer日志；候选文档要求结合模型执行和DCP等待预算。增大deadline可能只是延后真正故障识别，JIT预热、启动阶段控制及目标服务恢复时长应独立处理。不要在未测环境直接把600s改成某个固定数。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "面向推理 SRE 的故障闭环",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际取证",
+              "columns": [
+                "层",
+                "证据",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实路径",
+                    "engine/镜像、DCP/TP拓扑、实际attention backend、三类Direct启用、cold/warm JIT cache",
+                    "先判断是否真实Direct使用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "到达时钟",
+                    "每rank compile/ready、epoch parity、GPU wait start、实际deadline；RPC开始及截止",
+                    "避免把spin估计换算为秒"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "故障终态",
+                    "pinned word missing peer/epoch，native退出、其他rank及上游请求状态",
+                    "无未发布数据被读；无残留actor"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "恢复与代价",
+                    "cold/warm重启，collective fallback同输出、SLO与完整请求",
+                    "不夸大早期B200结果到H20/B300"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "隔离环境从晚到、缺失、外层超时分别验证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小实验",
+              "columns": [
+                "注入",
+                "控制",
+                "检查"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "短延迟peer",
+                    "小于真实deadline",
+                    "输出一致，不误杀"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实peer迟到或缺失",
+                    "超时前后，epoch与parity",
+                    "真实native日志，rank停止及调用终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "外层RPC先截止",
+                    "RPC预算与DCP等待开始不同",
+                    "错误定位及所有worker回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "冷启动JIT / warm fallback",
+                    "同目标镜像和负载，编译与实际backend",
+                    "完整就绪时间/正确性/TTFT/TPOT/goodput"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "CPU条件控制 ≠ 真机通信安全",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据矩阵",
+              "columns": [
+                "已有",
+                "未证",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "189真C++方法体stub",
+                    "真实GPU原子/轮询/monitor",
+                    "目标硬件CUDA/CuTe实际故障注入"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者较早B200/H100",
+                    "当前head或原8×B300 cold",
+                    "相同版本、hardware、JIT cold/warm"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "配置解析81组",
+                    "服务端实际RPC/进程/代理行为",
+                    "匹配时钟和退出/重启证据"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    7,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "OPEN候选未证正式release或部署收益",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                7,
+                9
+              ],
+              "text": "当前head 0d26bc611619293674c559c03550d21c30135580 base 67984f11fcb851af104f67a1382d759c176c7a6a，作者隔离算子/较早head不同，原8×B300冷启动待验。本站C++/Python CPU控制不是设备测试；H20、910、SGLang、真实PD/TP拓扑及生产服务均不外推。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
