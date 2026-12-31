@@ -3883,6 +3883,391 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#29521 OPEN，作者A3 TP2/EP2/PP1特定旧commit；503固定源码metadata stub，不执行真实NPU/torch复制。目标卡、PD/PP2未验。"
   },
+  {
+    "id": "mamba-continuation-page-cut",
+    "short": "Mamba 续跑页边界",
+    "symptom": "内存压力下Mamba长prompt截短，缓存命中后输出可能异常，或续跑等待",
+    "question": "内存fit后绝对结束位置与checkpoint/key是否一致？零进展是真预算不足还是对齐条件？",
+    "first": "固定模型/镜像、实际tree page、extra-buffer/DCP/disabled、policy/QSA/LCM；记录绝对prefix、requested、fit、实际chunk end和checkpoint/key。",
+    "evidence": [
+      {
+        "name": "真实路径",
+        "look": "非DCP extra buffer/启用tree、实际page、grid、QSA ratio和block scheduling/final。"
+      },
+      {
+        "name": "续跑及状态",
+        "look": "实际memory fit、正长度absolute end或0等待、key/state深度与重算。"
+      },
+      {
+        "name": "完整服务",
+        "look": "压力下多step进展、完整输出与SLO，取消/重启和回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "正长度但绝对end非整页",
+        "next": "核对#63486候选生效条件；真实state/key核对，不能拿算术推断输出正确。"
+      },
+      {
+        "condition": "候选对齐后0或非alignment倍数",
+        "next": "验证真实可达性、下一轮预算与QSA启动/写入边界；持续等待另验。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "Mamba recurrent hit边界",
+        "href": "/field-guide/#kv-recurrent-hit-boundary",
+        "task": "先区分逻辑位置与实际状态。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "草稿和真实函数控制",
+        "href": "/radar/sglang-mamba-continuation-absolute-page-qsa-alignment/#report-evidence",
+        "task": "4022源码条件＋72 checkpoint裁剪反例，未跑真实模型。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "绝对页与QSA LCM",
+        "href": "/radar/sglang-mamba-continuation-absolute-page-qsa-alignment/#mcp-title",
+        "task": "修改prefix、grid、fit，比较12→5/等待。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "等待头部checkpoint保护",
+        "href": "/field-guide/#kv-preemption-spill-reuse",
+        "task": "进展和状态归属独立。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：page8、prefix11、fit12、align4，候选返回5令end16，但5%4≠0。",
+      "question": "可否据此证明真实QSA故障？",
+      "choices": [
+        {
+          "label": "可以，任意组合都会在生产出现。",
+          "feedback": "任意合成条件不证明真实调度可达。"
+        },
+        {
+          "label": "不能；核实际路径不变量、状态key和持续进展。",
+          "feedback": "正确。绝对页对齐不等价完整状态或QSA写入。"
+        },
+        {
+          "label": "候选对齐就可以认为状态正确。",
+          "feedback": "不足grid时未必产生checkpoint。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#63486 DRAFT，作者未硬件/模型验证；实际CPU源码＋配置/预算stub。真实NPU/GPU、DCP与生产待验。"
+  },
+  {
+    "id": "spec-prefill-threshold-width",
+    "short": "MTP 宽度被 Prefill cap 截断",
+    "symptom": "Ascend Recompute/DyntraLB固定MTP小threshold触发assert或不等宽草稿声明，running draft被截短",
+    "question": "长prefill阈值是否误用于固定spec decode？最终width与draft slots是否一致？",
+    "first": "先核实际scheduler变体、镜像/版本、num_spec_tokens、动态spec、threshold、真budget与Mamba/encoder；同时收集padding前后、helper后width与draft声明。",
+    "evidence": [
+      {
+        "name": "实际调度变体",
+        "look": "Recompute/DyntraLB vs 默认上游；K、dynamic spec、threshold0/小值、真budget。"
+      },
+      {
+        "name": "每步契约",
+        "look": "waiting 1+K padding、cap前后、helper后、running drafts及最终slots。"
+      },
+      {
+        "name": "业务和性能",
+        "look": "真NPU/graph/runner、完整输出与请求终态，长短混合公平性、SLO与回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "K3 threshold2，width2却声明3",
+        "next": "旧rc1 Recompute断言；DyntraLB静默，检查候选#28160是否适用且已合并。"
+      },
+      {
+        "condition": "实际helper或预算限制",
+        "next": "候选waiting非完整padding回退1；running真实budget仍可剪草稿；不是无条件补齐。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "投机型号与target配对",
+        "href": "/field-guide/#spec-draft-target-pairing-modality",
+        "task": "先确认实际spec形态及完整输出。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "正式rc1与当前候选",
+        "href": "/radar/ascend-spec-decode-long-prefill-threshold-width-invariant/#report-evidence",
+        "task": "作者291CPU pass5skip，真实NPU未验。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "阈值、预算和slot契约",
+        "href": "/radar/ascend-spec-decode-long-prefill-threshold-width-invariant/#stw-title",
+        "task": "切换两个scheduler和helper，观察宽度与声明。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "310P异步采样门",
+        "href": "/field-guide/#ascend-310p-async-sampling-staging",
+        "task": "正确性优先于错误的早出token。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：waiting K3、threshold2、预算8；候选后置encoder又把4缩到2。",
+      "question": "正确回退？",
+      "choices": [
+        {
+          "label": "强行恢复4。",
+          "feedback": "真实后置约束不能盲目覆盖。"
+        },
+        {
+          "label": "撤销padding、调度普通1 token；零长度等待。",
+          "feedback": "正确。真正budget限制仍独立。"
+        },
+        {
+          "label": "保留2并声明3draft。",
+          "feedback": "width与draft声明不一致。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#28160 OPEN，仅Recompute/DyntraLB，正式rc1旧路径；1148组实际AST+stub，默认上游#74164/真实NPU待。"
+  },
+  {
+    "id": "worker-scheduler-prefix-sync",
+    "short": "Worker 与 Scheduler Prefix Cache 不一致",
+    "symptom": "batch invariance下worker日志已禁用prefix，但mp重复请求cached_tokens增加、输出漂移",
+    "question": "实际配置是worker/core/scheduler三个值还是CLI单个值？是否因进程副本不一致？",
+    "first": "固定镜像、executor uni/mp、真实attention backend、batch invariance和hybrid；回读每worker实际配置、core同步、scheduler enable_caching及同prompt完整输出。",
+    "evidence": [
+      {
+        "name": "真实路径",
+        "look": "TRITON_MLA/FLASHINFER guard vs其它backend，uni/mp及hybrid报错。"
+      },
+      {
+        "name": "配置一致性",
+        "look": "加载后flag、RPC查询/禁用、core和scheduler实际值，frontend副本不混。"
+      },
+      {
+        "name": "完整请求与性能",
+        "look": "冷热同prompt token/logprob、缓存命中、SLO与显式no-prefix控制。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "worker off而core on",
+        "next": "核对#73250实际候选和版本，mp子进程可复制配置；不能以worker日志当全局生效。"
+      },
+      {
+        "condition": "禁cache后TTFT变慢",
+        "next": "同正确输出比较；作者L4显式no-prefix baseline接近候选，勿用错误命中作为收益。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "完整KV身份",
+        "href": "/field-guide/#kv-identity",
+        "task": "命中是机制不是业务正确性。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "L4真实重复输出和性能对照",
+        "href": "/radar/vllm-prefix-cache-worker-scheduler-batch-invariance-sync/#report-evidence",
+        "task": "旧cached576而6/8 token不一致，候选0且8/8一致。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "uni/mp与实际flag回读",
+        "href": "/radar/vllm-prefix-cache-worker-scheduler-batch-invariance-sync/#pcs-title",
+        "task": "选择worker/backend及hybrid，观察core和scheduler。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "数值重复性三道门",
+        "href": "/field-guide/#gdn-kkt-numerical-gates",
+        "task": "独立校验正确性与速度。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：mp worker guard关prefix，core保持on；重复prompt token变化，旧命中性能更好。",
+      "question": "应该怎么评估？",
+      "choices": [
+        {
+          "label": "以旧缓存命中为成功，保留。",
+          "feedback": "旧输出不符合目标，不是同一业务成功。"
+        },
+        {
+          "label": "验证所有配置及同正确输出的显式no-prefix基线。",
+          "feedback": "正确。实际backend支持另验。"
+        },
+        {
+          "label": "所有MLA一律关闭prefix。",
+          "feedback": "该分支有特定条件，不能泛化其他backend。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#73250 OPEN，真实较早L4和MI355X，160配置/RPC stub；正式v0.36未同步，生产其他backend/实际TP PP待。"
+  },
+  {
+    "id": "direct-dcp-timeout-epoch",
+    "short": "Direct DCP 冷启动超时",
+    "symptom": "DCP rank JIT进度不齐，CUDA719、peer wait、模型不Ready或外层RPC先超时",
+    "question": "固定spin是否真的等于时间？GPU报告、Host退出、外层RPC超时与完整服务恢复有何区别？",
+    "first": "确认实际Direct A2A/Q/KV gather、TP/DCP、backend和cold/warm JIT；记录每rank epoch/到达、GPU wait start/截止、RPC start/截止及真正worker终态。",
+    "evidence": [
+      {
+        "name": "真实路径",
+        "look": "镜像、Direct三类路径、topology，cold与warm编译、实际timeout priority。"
+      },
+      {
+        "name": "实际超时/退出",
+        "look": "peer/epoch、pinned word、native monitor、RPC与所有worker退出或资源终态。"
+      },
+      {
+        "name": "业务恢复",
+        "look": "重启后Ready/完整请求、冷暖对照、fallback正确性及SLO。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "cold rank差异大，旧trap719",
+        "next": "核对#77616是否真在当前版本，100M spins未换算实际秒数。"
+      },
+      {
+        "condition": "新deadline到但outer RPC更早超时",
+        "next": "确认RPC起点与GPU wait起点不同，恢复和日志完整性必须独立。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "启动故障域",
+        "href": "/field-guide/#startup-fault-domain",
+        "task": "按模型启动、真实rank与服务就绪区分。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "原B300与作者B200/h100",
+        "href": "/radar/vllm-direct-dcp-timeout-epoch-host-fatal-monitor/#report-evidence",
+        "task": "cold568s rank skew，早期B200实测62.316s等待。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "实际wait方法体与timeout优先级",
+        "href": "/radar/vllm-direct-dcp-timeout-epoch-host-fatal-monitor/#ddt-title",
+        "task": "虚拟tick、epoch、错误字、到达和等待并行。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "TP关停 RPC drain",
+        "href": "/field-guide/#tp-shutdown-rpc-drain",
+        "task": "所有worker和外部请求终态独立。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：Direct timeout600s，outer RPC300s，GPU开始等待前还执行了模型。",
+      "question": "会先得到哪种错误？",
+      "choices": [
+        {
+          "label": "一定先得到Direct missing peer。",
+          "feedback": "外层预算可能先耗尽。"
+        },
+        {
+          "label": "比较两个实际时钟；RPC可能先结束，仍需真正worker退出和恢复证据。",
+          "feedback": "正确。不能只看timeout常量。"
+        },
+        {
+          "label": "GPU报告后可继续读未发布peer数据。",
+          "feedback": "候选继续等待，native monitor异步退出。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#77616 OPEN，作者较早B200/H100，原8B300 cold未复验；270组CPU源码控制，不执行CUDA、CuTe或monitor。"
+  },
+  {
+    "id": "mooncake-push-zero-component",
+    "short": "P/D Mooncake 空组件 WRITE",
+    "symptom": "MLA零宽RoPE或侧数据为空，Push生成0-byte WRITE或单侧长度不匹配",
+    "question": "两端0是否合法空组件？单侧0和不同TP切片长度应如何处理？",
+    "first": "固定P/D模型/版本、Mooncake Push路径、组件len/stride/shape与head切片、实际blockIDs地址；分别记录event、WRITE数组ret、完整DONE。",
+    "evidence": [
+      {
+        "name": "实际组件身份",
+        "look": "P/D双方原始len/shape、heads、stride，whole/NHD/sliced与跨TP。"
+      },
+      {
+        "name": "真正WRITE/event",
+        "look": "双0跳过；单0拒绝；slice后等长，uint64地址，真实event同步及ret。"
+      },
+      {
+        "name": "请求终态",
+        "look": "有效字节guard、目标实际读回/冷算、完整DONE/请求，SLO与灰度回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "双方0，旧仍emit零字节",
+        "next": "#29374候选在slice前跳过；全空仍event同步，不需要伪空WRITE。"
+      },
+      {
+        "condition": "单方0或按head slice不等长",
+        "next": "明确协议/布局错误，不应静默跳过；实际transport失败分类与回收。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "P/D state组件注册",
+        "href": "/field-guide/#pd-state-component-registration",
+        "task": "主KV正常不证明侧数据完整。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者TCP及真实NumPy控制",
+        "href": "/radar/ascend-mooncake-push-empty-component-zero-byte-write/#report-evidence",
+        "task": "真实TCP接受0 entry，删除后实际204800B保持。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "真实数组、event、0条目",
+        "href": "/radar/ascend-mooncake-push-empty-component-zero-byte-write/#mec-title",
+        "task": "切换whole/slice、两端0、单侧0及transport stub。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "真实WRITE与peer终态",
+        "href": "/field-guide/#moriio-write-terminal-peer",
+        "task": "ret0不替代整个请求成功。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：P/D同RoPE均为0；主KV仍有数据。另一层P侧0而D非0。",
+      "question": "如何决策？",
+      "choices": [
+        {
+          "label": "两层一律skip。",
+          "feedback": "单侧缺失是协议/布局不一致。"
+        },
+        {
+          "label": "双方0可skip；单侧0拒绝；全空仍同步event。",
+          "feedback": "正确。真正有效slice长度和请求终态另验。"
+        },
+        {
+          "label": "只要TCP ret0就没问题。",
+          "feedback": "其他transport可能拒绝0 entry。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#29374 OPEN；1444固定NumPy源码stub，作者早期真实TCP accepted zero，当前NPU/HIXL/HCCL E2E未验。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
