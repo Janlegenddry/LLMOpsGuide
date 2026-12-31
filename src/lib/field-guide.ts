@@ -4268,6 +4268,160 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#29374 OPEN；1444固定NumPy源码stub，作者早期真实TCP accepted zero，当前NPU/HIXL/HCCL E2E未验。"
   },
+  {
+    "id": "kvpp-layout-contiguous-broadcast",
+    "short": "KVPP 层广播布局准入",
+    "symptom": "KVPP启动报 unified KV cache allocation, block-outermost布局或候选冲突",
+    "question": "KVPP rank数、最终layout和按层广播的真实contiguous byte range 是否一致？预设是否绕过协商？",
+    "first": "先固定vLLM/Ascend版本、TP/PP/KVPP size、每rank backend候选、preselected/env及最终layout。不要先更改layout。",
+    "evidence": [
+      {
+        "name": "候选协商",
+        "look": "多rank过滤B外层，保留顺序；env 与预设优先级、跨rank交集、真实spec限制。"
+      },
+      {
+        "name": "物理布局",
+        "look": "最终placement校验、每层descriptor offset/stride/span、owner身份和actual broadcast；不是toy数组。"
+      },
+      {
+        "name": "完整服务",
+        "look": "真实NPU two-card输出和长上下文并发、完整stream、显存/SLO与回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "size>1且最终B outer",
+        "next": "候选#28699应早拒绝；原有模型/allocator若确需B outer参考关闭KVPP，不能盲改。"
+      },
+      {
+        "condition": "L outer通过guard但仍启动失败",
+        "next": "检查实际backend支持、HNC/DCP/extensible约束与物理allocator；LHBNC仅通过此guard。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "全局KV身份与布局",
+        "href": "/field-guide/#kv-identity",
+        "task": "KV物理布局不是单纯容量参数。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "固定worker/core源函数控制",
+        "href": "/radar/ascend-kvpp-layer-outermost-layout-negotiation/#report-evidence",
+        "task": "两套29,400组，真实NPU未证。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "层广播物理连续性",
+        "href": "/radar/ascend-kvpp-layer-outermost-layout-negotiation/#kpl-title",
+        "task": "选择BHLNC或LBNHC，观察误覆盖元素。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "PP activation wire",
+        "href": "/field-guide/#pp-activation-wire-contract",
+        "task": "不要把KV按层分布等同模型PP。"
+      }
+    ],
+    "quiz": {
+      "context": "KVPP size2，preset BLHNC、env LBNHC，backend候选支持两种。",
+      "question": "是否可以只看env LBNHC认为准入？",
+      "choices": [
+        {
+          "label": "可以，env是最后配置。",
+          "feedback": "预先选择layout优先于env，且core resolver可旁路。"
+        },
+        {
+          "label": "不行，回读最终preset并检查placement二次guard。",
+          "feedback": "正确。真实allocator与通信另外验证。"
+        },
+        {
+          "label": "只要每rank有一个L outer就强制切换。",
+          "feedback": "不能强制覆盖显式配置和实际backend约束。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#28699 OPEN，多rankworker和最终placement源码，release/main独立resolver与stub；NPU/HCCL、业务未运行。"
+  },
+  {
+    "id": "lora-pointer-metadata-lifetime",
+    "short": "LoRA pointer metadata 生命周期",
+    "symptom": "LoRA adapter reload/sleep-wake、同地址新shape或B offset返回旧stride，或单slice对象未释放",
+    "question": "真实同一个worker epoch中，缓存key是否仍代表布局/offset，并可通过正常模型workflow触发？",
+    "first": "固定vLLM版本、LoRA backend/FP8、实际helper及多slice/单slice；先记录同worker epoch地址、shape/stride/offset和adapter generation。不要按关闭PR直接修生产。",
+    "evidence": [
+      {
+        "name": "路径与身份",
+        "look": "Triton LoRA helper真实可达；同地址序列不同layout/B offset，正常workflow是否实际发生。"
+      },
+      {
+        "name": "地址和释放",
+        "look": "读实际LUT vs tensor stride/offset；weakref/owner及释放，区分allocator reserved/allocated和真实强引用。"
+      },
+      {
+        "name": "真实模型和版本",
+        "look": "同模型adapter与输入完整生成、reload/sleep wake对照、实际SLO；候选状态和发布版本。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "helper结论不一致，但真实模型未触发",
+        "next": "标helper风险而非线上事故；#79281已关闭未合入，作者61,376次lookup未触发。"
+      },
+      {
+        "condition": "正常服务真的出现同key新metadata/输出错",
+        "next": "先保留证据、隔离变更、恢复已知版本，联系引擎团队评估修复；以后新PR单独回归。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "版本隔离与权重身份",
+        "href": "/field-guide/#version-fence",
+        "task": "核对adapter generation和实际worker。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "CPU实际源码+作者正常workflow",
+        "href": "/radar/vllm-lora-pointer-cache-layout-offset-lifetime/#report-evidence",
+        "task": "三个版本各1216反例，不是生产故障率。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "指针/offset/弱引用",
+        "href": "/radar/vllm-lora-pointer-cache-layout-offset-lifetime/#lpl-title",
+        "task": "切换三类输入、反转地址负控，查看真实metadata。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "图缓冲生命周期",
+        "href": "/field-guide/#graph-buffer-lifetime",
+        "task": "内存引用与正常引擎生命周期独立。"
+      }
+    ],
+    "quiz": {
+      "context": "helper同指针新stride返回旧值，但作者正常模型61,376次lookup从未观察布局变化，PR已关闭。",
+      "question": "应该如何下结论？",
+      "choices": [
+        {
+          "label": "故障已在生产复现，应直接部署关闭候选。",
+          "feedback": "没有真实服务触发和主线合入证据。"
+        },
+        {
+          "label": "真实helper反例存在；保持风险观察，独立验证业务可达性。",
+          "feedback": "正确。无触发不证明永远安全，关闭不等于不存在。"
+        },
+        {
+          "label": "关闭说明helper反例一定是假的。",
+          "feedback": "真实CPU和作者H100 helper反例仍独立成立。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79211 OPEN、#79281 CLOSED未合入；真实CPU PyTorch2.8三套源函数，H2D stub；GPU/Triton与实际模型未本地运行。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
