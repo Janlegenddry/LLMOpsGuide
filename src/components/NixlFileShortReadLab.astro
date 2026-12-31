@@ -1,0 +1,65 @@
+---
+import f from '../lib/nixl-file-short-read-fixture.json';
+const modes=[['v1-bounce','v1 Bounce · 单文件'],['v1-mla','v1 MLA · 单文件'],['v1-mha','v1 MHA · K+V'],['v2-indexer','v2 Indexer · 单文件'],['v2-mamba','v2 Mamba · 双组件']];
+const states=[['missing','文件缺失'],['empty','文件存在但0 B'],['short','比 span 少1 B'],['exact','刚好等于 span'],['oversize','大于 span']];
+const x=f.cases.find(c=>c.mode==='v1-mha'&&c.pages===3&&c.broken===3&&c.state==='short')!;
+const label=(mode:string,j:number)=>mode==='v1-mha'?(j?'V':'K'):mode==='v2-mamba'?(j?'Conv':'Temporal'):mode==='v2-indexer'?'Indexer':mode==='v1-mla'?'MLA':'Bounce';
+const mark=(s:string)=>s==='complete'?'全2':s==='partial'?'混合2/9':'全9';
+---
+<section data-nfs class="nfs" aria-labelledby="nfs-title">
+<header><small>NIXL FILE · LOOKUP → SPAN → RESTORE → METRICS</small><h3 id="nfs-title">短读成功，不等于恢复成功</h3><p>315 组真实固定源码 + POSIX 文件控制。有效字节为 2，目标初始哨兵为 9；故意令短读 stub 报成功，非真实 NIXL 传输。改变文件长度、组件与逻辑页数，看旧路径和候选如何回复。</p></header>
+<div class="nfs-controls" data-nfs-controls hidden>
+<label>读取路径<select data-nfs-mode>{modes.map(([v,t])=><option value={v} selected={v===x.mode}>{t}</option>)}</select></label>
+<label>逻辑页数<select data-nfs-pages>{[2,3,4].map(v=><option value={v} selected={v===x.pages}>{v}</option>)}</select></label>
+<label>注入组件<select data-nfs-broken>{x.sizes.map((_,i)=><option value={i} selected={i===x.broken}>页 {Math.floor(i/x.width)+1} · {label(x.mode,i%x.width)}</option>)}</select></label>
+<label>实际文件状态<select data-nfs-state>{states.map(([v,t])=><option value={v} selected={v===x.state}>{t}</option>)}</select></label>
+</div>
+<div class="nfs-motion" data-nfs-motion hidden><button type="button" data-nfs-play>暂停</button><button type="button" data-nfs-prev>上一步</button><button type="button" data-nfs-next>下一步</button><input type="range" min="0" max="3" value="3" data-nfs-progress aria-label="恢复步骤"/><b data-nfs-phase>4/4</b></div>
+<div class="nfs-stages"><span data-nfs-stage="0">① 查询文件</span><span data-nfs-stage="1">② 检查跨度</span><span data-nfs-stage="2">③ 实际读取</span><span data-nfs-stage="3" data-active="true">④ 页与统计</span></div>
+<p class="nfs-status" data-nfs-status>文件存在只说明 lookup 命中，实际完整恢复需要检查每个组件。</p>
+<div class="nfs-lanes">{(['base','head'] as const).map(ver=><article data-nfs-lane={ver} class="nfs-lane">
+<h4>{ver==='base'?'旧实现 · 统一状态':'候选 · 长度门'}</h4>
+<div class="nfs-metrics"><div><small>lookup 连续页</small><b data-nfs-exists>{x[ver].existsPages}</b></div><div><small>发起读取组件</small><b data-nfs-xfer>{x[ver].xferCalls.join(',')||'0'}</b></div><div><small>metric 上报页</small><b data-nfs-metric>{x[ver].metricPages.join(',')||'0'}</b></div></div>
+<div class="nfs-pages" data-nfs-rows>{Array.from({length:x.pages},(_,i)=><div class="nfs-page" data-nfs-page={i} data-restored={x[ver].restored[i]}><div class="nfs-page-title"><b>逻辑页 {i+1}</b><span>{x[ver].restored[i]?'返回成功':'返回失败'}</span></div><div class="nfs-components">{x.sizes.slice(i*x.width,(i+1)*x.width).map((size,j)=>{const k=i*x.width+j;return <div class="nfs-component" data-nfs-component={k} data-bad={x.fileSizes[k]===null||(x.fileSizes[k]??0)<size} data-buffer={x[ver].buffers[k]}><strong>{label(x.mode,j)}</strong><small>文件 {x.fileSizes[k]===null?'缺失':x.fileSizes[k]+' B'} / span {size} B</small><div class="nfs-bar"><i style={'width:'+Math.min(100,(x.fileSizes[k]??0)/size*100)+'%'}></i></div><div class="nfs-dest">目标字节 · {mark(x[ver].buffers[k])}</div></div>})}</div></div>)}</div>
+<p data-nfs-explain>{ver==='base'?'旧路径可能把短读成功当整页成功，实际目标内仍有未覆写的9。':'候选仅恢复完整连续逻辑页；短文件以及后续页保留哨兵9。'}</p>
+</article>)}</div>
+<aside><strong>历史真实现场，不是本站 stub</strong><p>作者 #45563：8×B200、GLM-5.3、NIXL 1.4.0，O_DIRECT 的 Indexer 文件 168,007/168,007 为 0 B，主 KV 文件正常；接受长度 2.24→1.24。候选未证明用户目标环境，也不保证同长度内容正确或检查后文件不再变化。</p></aside>
+</section>
+<script>
+import f from '../lib/nixl-file-short-read-fixture.json';
+import {viewportReplay} from '../lib/viewport-replay';
+const root=document.querySelector<HTMLElement>('[data-nfs]');
+if(root){
+ const q=(key:string)=>root.querySelector<HTMLElement>('[data-nfs-'+key+']')!, val=(key:string)=>(q(key) as HTMLInputElement).value;
+ const width=()=>['v1-mha','v2-mamba'].includes(val('mode'))?2:1;
+ const current=()=>f.cases.find(c=>c.mode===val('mode')&&c.pages===+val('pages')&&c.broken===+val('broken')&&c.state===val('state'))!;
+ const label=(m:string,j:number)=>m==='v1-mha'?(j?'V':'K'):m==='v2-mamba'?(j?'Conv':'Temporal'):m==='v2-indexer'?'Indexer':m==='v1-mla'?'MLA':'Bounce';
+ const mark=(s:string)=>s==='complete'?'全2':s==='partial'?'混合2/9':'全9';
+ let phase=0;
+ function rebuildBroken(){const b=q('broken') as HTMLSelectElement;const old=+b.value;b.replaceChildren(...Array.from({length:+val('pages')*width()},(_,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent='页 '+(Math.floor(i/width())+1)+' · '+label(val('mode'),i%width());return o}));b.value=String(Math.min(old,b.options.length-1))}
+ function draw(){const c=current();if(!c)return;
+ root!.dataset.case=JSON.stringify({mode:c.mode,pages:c.pages,broken:c.broken,state:c.state});root!.dataset.phase=String(phase);root!.dataset.result=JSON.stringify({base:c.base,head:c.head});
+ root!.querySelectorAll<HTMLElement>('[data-nfs-stage]').forEach(e=>e.dataset.active=String(Number(e.dataset.nfsStage)===phase));
+ q('progress').setAttribute('value',String(phase));(q('progress')as HTMLInputElement).value=String(phase);q('phase').textContent=(phase+1)+'/4';
+ q('status').textContent=['① 查询文件：正长度短文件原、候选都可能算命中。缺失或0 B另作区分。','② 检查跨度：旧路径无FILE读前长度门；候选比较每个实际长度与所需 span。','③ 实际读取：观察目标是否仍为9；候选v1保留连续完整页，v2每transfer全有或全无。','④ 页与统计：真实恢复的组件、逻辑页返回值与 metric 分开判断。'][phase];
+ for(const ver of ['base','head']as const){
+ const lane=root!.querySelector<HTMLElement>('[data-nfs-lane="'+ver+'"]')!,g=(k:string)=>lane.querySelector<HTMLElement>('[data-nfs-'+k+']')!,r=c[ver];
+ g('exists').textContent=String(r.existsPages);g('xfer').textContent=phase<2?'—':r.xferCalls.join(',')||'0';g('metric').textContent=phase<3?'—':r.metricPages.join(',')||'0';
+ g('rows').replaceChildren(...Array.from({length:c.pages},(_,i)=>{
+ const page=document.createElement('div');page.className='nfs-page';page.dataset.nfsPage=String(i);page.dataset.restored=phase===3?String(r.restored[i]):'pending';
+ const title=document.createElement('div');title.className='nfs-page-title';const b=document.createElement('b'),s=document.createElement('span');b.textContent='逻辑页 '+(i+1);s.textContent=phase<3?'待确认':r.restored[i]?'返回成功':'返回失败';title.append(b,s);page.append(title);
+ const components=document.createElement('div');components.className='nfs-components';
+ for(let j=0;j<c.width;j++){const k=i*c.width+j,e=document.createElement('div');e.className='nfs-component';e.dataset.nfsComponent=String(k);const bad=c.fileSizes[k]===null||(c.fileSizes[k]??0)<c.sizes[k];e.dataset.bad=String(bad);e.dataset.checked=String(phase>=1&&ver==='head');const result=phase<2?'untouched':r.buffers[k];e.dataset.buffer=result;
+ const h=document.createElement('strong'),l=document.createElement('small'),bar=document.createElement('div'),fill=document.createElement('i'),dest=document.createElement('div');h.textContent=label(c.mode,j);l.textContent='文件 '+(c.fileSizes[k]===null?'缺失':c.fileSizes[k]+' B')+' / span '+c.sizes[k]+' B';bar.className='nfs-bar';fill.style.width=Math.min(100,(c.fileSizes[k]??0)/c.sizes[k]*100)+'%';bar.append(fill);dest.className='nfs-dest';dest.textContent='目标字节 · '+mark(result);e.append(h,l,bar,dest);components.append(e)}
+ page.append(components);return page}));
+ g('explain').textContent=ver==='base'?'旧实现：lookup并非完整性；模拟短读成功可留下部分2/9，返回状态仍可能成功。':c.mode.startsWith('v1')?'候选v1：按组件截断，再向下取整到完整逻辑页；后续页不读取。':'候选v2：该单个transfer任意组件短则整批不读；非跨多个transfer原子提交。';
+ }}
+ q('controls').hidden=false;q('motion').hidden=false;draw();
+ const replay=viewportReplay({root,motion:q('motion'),button:q('play'),interval:1250,playLabel:'播放',advance:()=>{phase=(phase+1)%4;draw()}});
+ for(const k of ['mode','pages','broken','state'])q(k).addEventListener('change',()=>{replay.hold();if(k==='mode'||k==='pages')rebuildBroken();phase=0;draw()});
+ q('prev').onclick=()=>{replay.hold();phase=(phase+3)%4;draw()};q('next').onclick=()=>{replay.hold();phase=(phase+1)%4;draw()};q('progress').addEventListener('input',()=>{replay.hold();phase=+val('progress');draw()});
+}
+</script>
+<style>
+.nfs{background:#edf5f7;color:#244654;border:1px solid #b8d4db;border-radius:12px;padding:clamp(10px,2vw,18px);margin:16px 0;font-family:system-ui,sans-serif}.nfs header small{font-size:.73rem;color:#247887;font-weight:800}.nfs h3{margin:5px 0;font-size:1.25rem}.nfs p{font-size:.83rem;line-height:1.55}.nfs-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}.nfs-controls[hidden],.nfs-motion[hidden]{display:none}.nfs-controls label{display:grid;gap:3px;font-size:.73rem;min-width:0}.nfs-controls select{background:white;color:#244654;border:1px solid #a6c6ce;border-radius:6px;max-width:100%;min-height:33px;padding:4px}.nfs-motion{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.nfs-motion button{color:#245662;background:#e2eef2;border:1px solid #a3c4cf;border-radius:5px;padding:5px;min-height:33px}.nfs-motion input{flex:1;min-width:68px}.nfs-motion b{font-size:.75rem}.nfs-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.nfs-stages span{background:#dce9ee;color:#50717c;font-size:.72rem;padding:7px 3px;text-align:center;border-radius:5px}.nfs-stages span[data-active=true]{background:#216c79;color:white}.nfs-status{background:#fff4df;border-left:3px solid #be9b52;padding:6px}.nfs-lanes{display:grid;grid-template-columns:1fr 1fr;gap:7px}.nfs-lane{background:white;border-radius:7px;border:1px solid #b4d0d7;padding:7px;min-width:0}.nfs-lane h4{font-size:.92rem;margin:3px 0 7px}.nfs-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.nfs-metrics div{background:#e8f2f2;display:grid;gap:3px;padding:6px;border-radius:5px}.nfs-metrics small{font-size:.68rem;line-height:1.2}.nfs-metrics b{font-size:1.1rem;color:#246b72}.nfs-pages{display:grid;gap:4px;margin-top:6px}.nfs-pages :global(.nfs-page){border:1px solid #cbdbdf;background:#f1f5f6;border-radius:6px;padding:5px}.nfs-pages :global(.nfs-page[data-restored=true]){border-color:#60a48b;background:#e5f4ed}.nfs-pages :global(.nfs-page[data-restored=false]){border-color:#d2a489;background:#fbefe7}.nfs-pages :global(.nfs-page-title){display:flex;justify-content:space-between;gap:5px;font-size:.72rem;margin-bottom:3px}.nfs-pages :global(.nfs-components){display:grid;grid-template-columns:repeat(auto-fit,minmax(68px,1fr));gap:3px}.nfs-pages :global(.nfs-component){background:#fff;border:1px solid #daeaee;padding:5px;border-radius:4px;min-width:0}.nfs-pages :global(.nfs-component[data-bad=true]){border-color:#cc9b72}.nfs-pages :global(.nfs-component[data-bad=true][data-checked=true]){background:#fff0db;outline:1px solid #c98839}.nfs-pages :global(.nfs-component strong){font-size:.73rem;display:block}.nfs-pages :global(.nfs-component small){font-size:.67rem;display:block;line-height:1.2}.nfs-pages :global(.nfs-bar){background:#d7e8e9;border-radius:2px;height:6px;margin:5px 0;overflow:hidden}.nfs-pages :global(.nfs-bar i){background:#3a9c8a;display:block;height:100%;transition:width .3s}.nfs-pages :global([data-bad=true] .nfs-bar i){background:#dc963f}.nfs-pages :global(.nfs-dest){font-size:.68rem;padding:4px;background:#e4edf1;border-radius:4px}.nfs-pages :global([data-buffer=complete] .nfs-dest){background:#ccebdc;color:#236b51}.nfs-pages :global([data-buffer=partial] .nfs-dest){background:#f7d4b1;color:#944c16}.nfs aside{margin-top:8px;border:1px solid #b5d2d7;background:white;border-radius:7px;padding:7px}.nfs aside strong{font-size:.8rem}.nfs aside p{margin:4px 0}@media(max-width:600px){.nfs-controls{grid-template-columns:1fr 1fr}.nfs-lanes{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){.nfs-pages :global(.nfs-bar i){transition:none}}
+</style>

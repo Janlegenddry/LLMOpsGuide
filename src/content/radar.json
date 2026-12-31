@@ -280888,5 +280888,701 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-nixl-file-short-read-logical-prefix-restore",
+    "kind": "analysis",
+    "title": "SGLang HiCache NIXL：缓存文件存在为何仍不能恢复？短读、K/V 逻辑页与 Sidecar",
+    "summary": "OPEN #55296：FILE空文件视为miss，v1仅恢复完整连续页，MHA需K/V同时足量；v2每transfer全有/无。315组固定源码与POSIX stub控制，真实NIXL作者CPU回归及生产边界分开。",
+    "publishedAt": "2026-12-04",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "候选 PR #55296",
+        "url": "https://github.com/sgl-project/sglang/pull/55296",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "当前 OPEN，作者报告12个真实NIXL FILE CPU回归；非正式发布。"
+        },
+        "publishedAt": "2026-12-04",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选源码",
+        "url": "https://github.com/sgl-project/sglang/blob/30b05fc3e98f099a02d337486410f0830774a0cf/python/sglang/srt/mem_cache/storage/nixl/hicache_nixl.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "空文件与短文件检查，v1保留完整逻辑页前缀，v2每Transfer全有/全无。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base 源码",
+        "url": "https://github.com/sgl-project/sglang/blob/62d066b87697753d184b24b0790d3c9ed3e1719d/python/sglang/srt/mem_cache/storage/nixl/hicache_nixl.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "FILE仅根据query existence，READ返回整批统一状态。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定作者回归测试",
+        "url": "https://github.com/sgl-project/sglang/blob/30b05fc3e98f099a02d337486410f0830774a0cf/test/registered/unit/mem_cache/test_hicache_nixl_storage.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "真实NIXL FILE，非空短文件可被lookup计入。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原始 restore 问题 #45563",
+        "url": "https://github.com/sgl-project/sglang/issues/45563",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "已关闭的历史报告：B200/GLM-5.3、NIXL1.4.0、O_DIRECT；不是当前候选真机复验。"
+        },
+        "publishedAt": "2026-10-21",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前候选变更",
+        "url": "https://github.com/sgl-project/sglang/pull/55296/files",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang",
+          "status": "attributed",
+          "note": "两文件，源代码与注册测试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "正长度的短FILE仍可能lookup命中，候选实际读取前检查span。",
+        "sourceIndices": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "v1按完整逻辑连续页恢复，v2按每transfer全有/无。",
+        "sourceIndices": [
+          1,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "同长度坏内容、并发变更、实际NIXL及目标卡完整输出未由本站控制证明。",
+        "sourceIndices": [
+          0,
+          1,
+          3
+        ]
+      }
+    ],
+    "questions": [
+      "FILE存在是否等于可恢复？",
+      "MHA为何必须同时满足K/V？",
+      "v1和v2为何处理不同？",
+      "怎样将实际恢复与lookup命中分开？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开候选及base固定源码，作者真实NIXL FILE CPU回归与本站315组POSIX stub控制分开。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "缓存键存在，不意味着 KV 可以安全恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "SGLang #55296 是 OPEN 候选，针对失败或中断的 NIXL FILE 写入留下空文件或截断文件。原路径可能收到成功 transfer status，却恢复部分 KV 页或 sidecar。候选在实际读取之前检查长度；v1 只恢复首个短文件之前的完整逻辑页，v2 对每个 transfer 先检查所有组件。不能据此声称任何分布式缓存已保证端到端无损。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "一个逻辑页可能需要多个独立文件",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "非zero-copy v1 使用bounce页；zero-copy MLA单文件；zero-copy MHA同一逻辑页有K和V两文件。hybrid v2 还可能有indexer或Mamba temporal/conv sidecar。正长度文件可能只保存了一部分，主KV完整也不代表sidecar可恢复。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "读前按请求 span 检查，而不是仅检查文件名",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "存在、长度足够与真正恢复是三道不同的门",
+              "caption": "仅NIXL FILE；OBJ、不同时刻的文件覆盖和完整字节内容校验不在这次检查中。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "key",
+                  "label": "缓存键命中",
+                  "detail": "query_memory",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "span",
+                  "label": "实际长度门",
+                  "detail": "size >= span",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "prefix",
+                  "label": "v1 完整页前缀",
+                  "detail": "K/V 配对取整",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "hybrid",
+                  "label": "v2 sidecar",
+                  "detail": "单transfer全/无",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "short",
+                  "label": "非空短文件",
+                  "detail": "lookup仍可能命中",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "restore",
+                  "label": "恢复目标缓存",
+                  "detail": "只读可用前缀",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "metric",
+                  "label": "实际页数/字节",
+                  "detail": "非lookup页数",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "key",
+                  "to": "span",
+                  "label": "READ前"
+                },
+                {
+                  "from": "key",
+                  "to": "short",
+                  "label": "正长度"
+                },
+                {
+                  "from": "short",
+                  "to": "span",
+                  "label": "短于所需"
+                },
+                {
+                  "from": "span",
+                  "to": "prefix",
+                  "label": "v1"
+                },
+                {
+                  "from": "span",
+                  "to": "hybrid",
+                  "label": "v2"
+                },
+                {
+                  "from": "prefix",
+                  "to": "restore",
+                  "label": "读完整页"
+                },
+                {
+                  "from": "hybrid",
+                  "to": "restore",
+                  "label": "足量才读"
+                },
+                {
+                  "from": "restore",
+                  "to": "metric",
+                  "label": "实际copy"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "读路径对照",
+              "columns": [
+                "阶段",
+                "旧实现",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "lookup",
+                    "res非None即存在",
+                    "FILE还要求size>0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1 READ",
+                    "全部组件共用transfer success",
+                    "逐组件实际size>=requested span，首短处截断"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "MHA",
+                    "结果两两AND",
+                    "前缀长度先向下取偶数，再两两AND"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "v2 READ",
+                    "每transfer统一状态",
+                    "该transfer任何短组件则不发整批read"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "metrics",
+                    "全成功计整批页/字节",
+                    "v1按实际返回真值的组件数折算页/字节"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "注意 v2 是单个 transfer 全有或全无，不是所有 transfer 原子提交。batch_exists 对正长度但不足 span 的文件仍可返回命中；batch_get 的读取检查才会拒绝。size检查与实际读取之间仍有时间窗口；长度也不能证明内容正确、模型版本匹配或文件未被覆盖。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者真实 NIXL FILE CPU测试和本站独立源码控制",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "候选作者报告12个针对 NIXL 与 metrics 的CPU回归通过。第二个 MHA 页只有V短时 v1 为[True,False,False]；后续页保持原值。作者还检查短indexer/Mamba sidecar与metric。当前PR base及AMD CI显示通过，但没有证据说明该CI涵盖全部相关真实FILE用例。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4
+              ],
+              "text": "历史 #45563 作者的真实8×B200、GLM-5.3 NVFP4、SGLang0.5.18/NIXL1.4.0、POSIX O_DIRECT：667392 B indexer页不满足设备512字节对齐，168007/168007 indexer文件为0 B，171454个主KV文件为2912256 B；31次L3恢复与31个接受崩塌rank匹配，EAGLE accept length 2.24→1.24；同配置关闭direct的另一次900s replay，50859个indexer文件均为667392 B、八个DP rank接受长度2.10–2.52。作者报告非当前候选复验；buffered IO可能经过Linux页缓存，不可直接归因性能提升。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "本站提取固定base/head实际 _query_keys_exist、_batch_xfer、_batch_get_postprocess、_page_results、_log_xfer_stats 等方法，使用临时真实 POSIX 文件及长度查询 stub，故意模拟短读返回 success，目标bytearray初始9、文件有效字节2；v1 bounce以logical-anchor stub代替实际bounce→pool拷贝，v2执行真实component聚合而非完整wrapper。315组合、1953断言；覆盖五路径、2/3/4页、每组件位置、缺失/空/短/等长/超长。不是实际NIXL库、GPU或RDMA；缺失时旧stub可能已经写过前置组件但最终失败。"
+            },
+            {
+              "type": "table",
+              "caption": "三页 MHA，第二页 V 少1字节",
+              "columns": [
+                "路径",
+                "lookup",
+                "READ结果",
+                "目标"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "旧",
+                    "3页",
+                    "[T,T,T]（模拟成功短读）",
+                    "第二页V混合2/9，后页已写"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选v1",
+                    "3页",
+                    "[T,F,F]",
+                    "首K/V完整，后两页未触碰"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选v2双组件",
+                    "正长度仍可能3页",
+                    "[F,F,F]",
+                    "该transfer未发read"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "正确性优先：短文件拒绝不等于吞吐优化",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "额外FILE metadata query可能增加延迟，旧路径的全命中/吞吐统计可能过于乐观。候选v1保留安全的连续前缀而非跳过坏页恢复后页；这是逻辑连续性，不能拿命中个数简单比较性能。v2侧数据各有独立生命周期，需检查整请求终态。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "上线取证：拆开存在、可恢复、可用三层",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离故障演练",
+              "columns": [
+                "证据",
+                "观察",
+                "准出条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "键与模型身份",
+                    "引擎/权重版本、KV dtype/layout、缓存key namespace",
+                    "同一身份才可比较"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "文件状态",
+                    "每组件实际size和请求span、短写/异常终止",
+                    "空/短文件不进入有效恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "页布局",
+                    "逻辑page到K/V/indexer/temporal/conv对应",
+                    "完整前缀，不跳洞；各transfer终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "最终生成",
+                    "冷cache相同prompt/seed、有效输出及complete SSE、TTFT/TPOT/goodput",
+                    "恢复失败安全重算，语义一致；无实际目标卡不要宣称生产收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "用明确反例让候选真的失败或通过",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "先写3个已知模式的逻辑页；截断第二页的K或V，分别测试缺失、0、span−1、span、span+额外字节；检查目标缓冲区的旧哨兵是否保持、恢复页数/字节、冷路输出。v2逐sidecar检查且独立记录各transfer。最后加入并发truncate/replace、相同长度不同内容、存储错误与真实SLO对照。"
+            },
+            {
+              "type": "table",
+              "caption": "隔离实验的正负控",
+              "columns": [
+                "场景",
+                "注入",
+                "判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v1 MHA",
+                    "第二逻辑页 V 截断",
+                    "首逻辑页读完，后续全部保持哨兵"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "v2 sidecar",
+                    "第二组件短于span",
+                    "该transfer不读；单独检查其他transfer"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "长度边界",
+                    "0 / span−1 / span / span+16",
+                    "存在与恢复分开；冷计算完整输出另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实故障",
+                    "同长度污染 / 并发覆盖 / 进程终止",
+                    "验端到端输出与实际回滚；本站未执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "不以 lookup hit 或 transfer success 判定一次请求成功",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据分层",
+              "columns": [
+                "已证",
+                "未证",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实固定source + POSIX stub",
+                    "实际NIXL FILE provider语义",
+                    "目标版本跑真实注册测试"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者12 CPU FILE reg",
+                    "目标GPU/RDMA、完整应用正确性",
+                    "同硬件版本冷/热cache输出与尾延迟"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "长度检查",
+                    "同长度损坏、检查与读取间竞态",
+                    "真实并发写入、checksum/版本策略与安全重算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "版本边界与下一步",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "OPEN #55296 head 30b05fc3e98f099a02d337486410f0830774a0cf base 62d066b87697753d184b24b0790d3c9ed3e1719d。不能把该候选等同于正式 SGLang release。本站 fixture 不测试NIXL、本机GPU/RDMA、并发文件修改、同长度坏内容或业务输出，不直接外推用户生产。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
