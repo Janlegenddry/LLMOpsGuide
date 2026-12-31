@@ -119,5 +119,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('Engram OOM','performance'),['engram-prefill-scratch-oom']);
  assert.deepEqual(ids('global_dp_buffer_len','performance'),['engram-prefill-scratch-oom']);
  assert.deepEqual(ids('scratch OOM','cache'),[]);
+ assert.deepEqual(ids('q_b_proj','release'),['hyv4-projected-mla-init']);
+ assert.deepEqual(ids('backend cache scope','release'),['hyv4-projected-mla-init']);
+ assert.deepEqual(ids('HYV4Backend','cache'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

@@ -2190,6 +2190,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63338 开放草稿PR；作者950DT 32-core，不外推其他SKU。本站42 lookup合成spy及40真实CPU低维BF16 gate；无实际NPU、真实模型权重、通信和显存峰值。现有证据不代表线上准出。',
   },
 
+
+  {
+    id:'hyv4-projected-mla-init',short:'HYV4 启动 q_b_proj 缺失',symptom:'Ascend HYV4/Sparse MLA 模型启动报 KeyError q_b_proj，或修复启动后 graph、KV页、ShardQ结果异常；需检查投影模块所有权和backend选择。',question:'是checkpoint权重模块缺失、模型自己投影却误选了共享SFA，还是构建Context的backend cache身份、真实KV布局或图回放问题？',
+    first:'先记录真实checkpoint架构、vLLM/vLLM-Ascend镜像SHA、CANN/torch-npu、精确910B2/B3、TP/iHC/ShardQ/PCP/DCP、dtype与KV dtype；检查实际backend类和Q/RoPE/gate/O projection在哪一层拥有。不能仅把缺模块改为可选就宣称完整推理正常。',
+    evidence:[
+      {name:'投影所有权与选择器',look:'检查模型类/实际backend、use_mla/use_sparse/use_compress、BF16与fp8_ds_mla、PCP/DCP/hisparse、fallback；模型拥有Q时确认projected forward_mqa契约，真实权重模块名和初始化栈。'},
+      {name:'构建作用域和请求状态',look:'同进程模型构建是否有顺序/嵌套/异常/交错，backend cache键和实际命中身份；不能把ContextVar当全局cache隔离。检查656B单latent row、page stride与负slot，实际graph capture的req_id地址和请求/slot/page table在replay时的变化。'},
+      {name:'完整权重与服务',look:'作者910B2 dummy/单dense真权重不等于78层或910B3；真实目标镜像跑完整MoE权重、同prompt eager/graph、变block table、长混合负载、tool/stream终态、p95 TTFT/TPOT、goodput，失败恢复与独立回滚。'},
+    ],
+    branches:[
+      {condition:'真实初始化栈和backend表明共享SFA错误地要求模型内部投影，候选适用条件已证实',next:'在隔离实际镜像复核 #29531 专用backend及完整模型权重注册；先通过KV页/graph/多并发上下文的正确性，再验完整服务，不能只以KeyError消失作为准出。'},
+      {condition:'backend选择已正确但KV或graph结果不一致，或者同键构建身份异常，或证据无法对齐',next:'分别查scope/cache key真实命中、完整权重和KV/graph状态。本站人工双Context交错能复现同key错误结果，尚无生产并发构建证据；不要据此声称所有部署必有race。'},
+    ],
+    links:[
+      {stage:'原理',title:'#29531：HYV4 model-owned projection 与 selector 作用域',href:'/radar/ascend-hyv4-projected-mla-selector-cache-scope/#report-mechanism',task:'切换dtype/PCP/DCP与受控Context交错，查看选择器、656B页和graph guard。'},
+      {stage:'公开案例',title:'作者910B2 reduced-model验证与本站固定CPU证据',href:'/radar/ascend-hyv4-projected-mla-selector-cache-scope/#report-evidence',task:'区分dummy启动、单层真实权重、完整78层，以及同键人工cache反例。'},
+      {stage:'动手验证',title:'真实backend身份、cache bytes、ACL replay与完整服务矩阵',href:'/radar/ascend-hyv4-projected-mla-selector-cache-scope/#report-experiments',task:'独立检查拓扑、同键并发构建、page边界、稳定req ID、完整MoE模型及SLO。'},
+      {stage:'补充反例',title:'其他启动故障域：不是所有KeyError/OOM都是backend选择',href:'/field-guide/#startup-fault-domain',task:'保持最先失败的rank与真实栈，排除权重/通信或设备失败，避免盲目修改参数。'},
+    ],
+    quiz:{context:'作者2×910B2上两层dummy eager/ACL Graph从KeyError到PASS，单层真权重生成ID 16/16；本站真实cache函数的人工同键Context交错出现错误backend命中，完整78层与真实并发构建未实测。',question:'哪条结论目前成立？',choices:[
+      {label:'q_b_proj报错消失后已经可以推全生产，所有HYV4卡型和Graph都支持。',feedback:'仅有dummy/单层证据；实际目标SKU与完整MoE、KV/graph及服务终态未验。'},
+      {label:'候选明确了投影所有权和作用域；先在真实目标镜像复核完整权重、backend身份和服务结果。',feedback:'正确。顺序scope恢复与真实同进程构建隔离要独立验证，完整权重与SLO另有准出门。'},
+      {label:'人工Context交错已证明生产环境发生了并发模型加载race。',feedback:'真实cache键反例来自受控交错，不运行真实模型或线程；实际生产并发构建是否发生仍未知。'},
+    ],correct:1},
+    boundary:'#29531 开放PR，作者910B2 dummy/单dense真实权重，未验证原910B3及完整78层MoE。本站选定真实AST与CPU codec/page/MQA/capture guard，mock platform/metadata和受控Context，无NPU、实际ACL Graph、生产race证据。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
