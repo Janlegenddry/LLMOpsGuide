@@ -268397,5 +268397,685 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-cpu-kv-deferred-slot-empty-lease-lifecycle",
+    "kind": "analysis",
+    "title": "vLLM CPU KV 退场｜延迟写释放多slot与空租约，为什么key消失不等于容量已归还？",
+    "summary": "两个开放候选：真实Python28对物理slot / 48对lease控制，旧24组多槽残留、15组空租约，候选分别归还/清理。Tiering per-group layout仍关闭；真实writer/生产SLO待验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79240 开放候选",
+        "url": "https://github.com/vllm-project/vllm/pull/79240",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "候选多slot延迟归还；作者8 CPU tests。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 tiering manager",
+        "url": "https://github.com/vllm-project/vllm/blob/1b7078e2df4e1a9f4859602863fb51f6c60e7e1a/vllm/v1/kv_offload/tiering/manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧defer只保留leading ID。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 tiering manager",
+        "url": "https://github.com/Swish78/vllm/blob/575aa486e45fc1b19a580624e3587d6f63afb4b8/vllm/v1/kv_offload/tiering/manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "多槽取出完整slot tuple，真实release每slot减pending。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "TieringOffloadingSpec",
+        "url": "https://github.com/Swish78/vllm/blob/575aa486e45fc1b19a580624e3587d6f63afb4b8/vllm/v1/kv_offload/tiering/spec.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "supports_per_group_layout=False，潜在布局缺陷，不是既有生产事故。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "CPU manager",
+        "url": "https://github.com/Swish78/vllm/blob/575aa486e45fc1b19a580624e3587d6f63afb4b8/vllm/v1/kv_offload/cpu/manager.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "普通free chunk的多slot契约。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "vLLM #79217 开放候选",
+        "url": "https://github.com/vllm-project/vllm/pull/79217",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "作者80 retention CPU tests；空租约清理。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 RetentionLeases",
+        "url": "https://github.com/vllm-project/vllm/blob/afd85c20444aa718cbe81e6161d54b2bce15e656/vllm/v1/kv_offload/cpu/retention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "超过missing限制的refresh可能prune为空后仍续期。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 RetentionLeases",
+        "url": "https://github.com/kaitzu868/vllm/blob/892ec321bcb3ca791025eaf17a07cfcc157f580f/vllm/v1/kv_offload/cpu/retention.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "三者均为空则删除lease并条件压缩heap。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "两个候选保护不同资源账本，key不可见不是物理释放，missing lease key并非空lease。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定方法CPU对照显示多slot pending残留和空租约占名额分别收敛，能力门禁仍独立。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          5,
+          7
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "未验证实际异步writer、per-group layout生产启用和SLO。",
+        "sourceIndices": [
+          0,
+          3,
+          5
+        ]
+      }
+    ],
+    "questions": [
+      "为什么defer后key miss但pending必须保留？",
+      "多slot如何造成写入pending永久高估？",
+      "空lease和missing key有什么差别？",
+      "如何在真实服务中独立验收？"
+    ],
+    "related": [
+      {
+        "title": "CPU KV前缀自身驱逐",
+        "path": "/radar/vllm-cpu-kv-offload-self-eviction-prefix/"
+      },
+      {
+        "title": "故障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定两开放候选真实Python AST方法、合成policy和chunk、CPU控制，无真实异步writer/mmap/GPU/NPU或生产服务。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "CPU KV物理容量与逻辑租约名额，不能都用cache hit解释",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "12月31日公开候选 #79240 和 #79217 分别修复CPU KV tiering 延迟归还的多slot accounting、以及续租prune为空后仍占MAX_LEASES名额。前者当前 TieringOffloadingSpec 的per-group layout未启用，属于潜在缺陷；后者是租约表的逻辑资源问题。两个均为OPEN，不是发布版本或生产已修。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4,
+                6,
+                7
+              ],
+              "text": "本站抽取固定base/head真实Python方法，Python3.12 CPU运行28对slot与48对retention条件；合成policy、chunk和事件，未运行O_DIRECT、NIXL、mmap、真实GPU或完整offload manager。观察物理free/pending/map和逻辑lease keys/missing/expiry两个分母。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么key miss不代表物理chunk已经释放",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "text": "Tiering primary在pending写失败时先移除cache key并通知retention eviction；后续查找miss，可以准备新chunk，但旧writer可能仍触碰原slot，故延迟归还。只有已确认writer不会再碰，再按物理slot归还并逐一减少write-pending。与普通正常free chunk不同，退场先变更可见性后释放资源。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                7
+              ],
+              "text": "Retention租约可保留暂时缺失的key，之后重新写入会被retained。missing keys数量超过num_chunks时仅在refresh prune旧缺失key；MAX_LEASES是租约对象数，不是物理槽数。源码默认64,000名额，本站使用1或2合成阈值展示边界。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "双账本：slot所有权与lease成员关系",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同一类资源泄漏表象，两条完全不同的退场生命周期",
+              "caption": "物理槽位直到writer安全终态才归还；逻辑租约在prune后无键才释放名额。两个开放候选，不声称生产已修。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "key",
+                  "label": "逻辑key",
+                  "detail": "cache查询可见性",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "chunk",
+                  "label": "逻辑chunk",
+                  "detail": "物理slot 0,1",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "deny",
+                  "label": "defer失败写入",
+                  "detail": "移除key，不立即释放",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "writer",
+                  "label": "writer完成",
+                  "detail": "确认不再触碰",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "free",
+                  "label": "物理归还",
+                  "detail": "所有slot、pending、map",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "lease",
+                  "label": "Retention lease",
+                  "detail": "key归属及TTL",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "missing",
+                  "label": "missing键",
+                  "detail": "eviction后仍可留",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "prune",
+                  "label": "refresh prune",
+                  "detail": "验证剩余/新键",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "drop",
+                  "label": "删除空租约",
+                  "detail": "释放MAX_LEASES名额",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "key",
+                  "to": "chunk",
+                  "label": "查找"
+                },
+                {
+                  "from": "chunk",
+                  "to": "deny",
+                  "label": "写入失败"
+                },
+                {
+                  "from": "deny",
+                  "to": "writer",
+                  "label": "等待安全"
+                },
+                {
+                  "from": "writer",
+                  "to": "free",
+                  "label": "终态后归还"
+                },
+                {
+                  "from": "lease",
+                  "to": "missing",
+                  "label": "逐键淘汰"
+                },
+                {
+                  "from": "missing",
+                  "to": "prune",
+                  "label": "超预算"
+                },
+                {
+                  "from": "prune",
+                  "to": "drop",
+                  "label": "无剩余且无新键"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "旧defer_write_release只把chunk.chunk_id放入_deferred_release_chunk_ids；若num_slots>1，_chunk_slots记录完整slot tuple仍存，release只归还头slot、pending只减1、剩余slot无有效key。候选多slot pop map并将完整slots放入held集合，release仍逐槽归还。正常单slot逻辑不变；不提前释放仍在写的slot。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                5,
+                6,
+                7
+              ],
+              "text": "租约旧_grant在missing过多时先从现有lease去除已evicted且本次不保留的key；计算room并处理候选missing。新租约无resident/admitted直接返回，但旧租约即便已空仍可能延长TTL。候选对剩余lease.keys、resident、admitted三者都空的情况删除旧lease，再条件压缩expiry heap；其它有键租约保留。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "固定源码CPU对照：24/28旧slot配对有孤儿，15/48旧lease配对空对象",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "真实抽取方法，输入与policy为合成",
+              "columns": [
+                "场景",
+                "旧路径",
+                "候选路径"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "8 slot，一个2-slot chunk",
+                    "defer held[0]、完成free7/pending1/map仍在",
+                    "held[0,1]、完成free8/pending0/map空"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "28组slot布局、8/12容量、事件开关",
+                    "24组multi-slot仍有pending，4组single正常",
+                    "28组free=总容量/pending0"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "cap2，L1缺3/L2缺2，刷新L1请求新missing",
+                    "L1空且续期，L3被MAX_LEASES拒绝",
+                    "L1删除，L3合法resident grant通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "48组租约条件",
+                    "15组刷新后空lease仍占名额",
+                    "0组空lease，保留仍有key的情况；所有到期清理"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                5
+              ],
+              "text": "作者 #79240 8 CPU tests（208 deselected），#79217 80 retention tests；本站独立提取不是完整pytest或硬件性能。作者强调tiering per-group layout当前False；不能宣称线上多slot泄漏已发生。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "消除逻辑空表不表示物理KV更多，修复slot不允许提前free",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5,
+                7
+              ],
+              "text": "延迟归还是必要安全契约，即使pending导致短时free降低；缺少writer终态不能重用原地址。租约有missing key并非空对象，允许未来插入后的retention；清理只针对无成员且无新可准入键的对象，不改全部租约TTL，也不保证堆即刻无过期记录。条件compaction和sweep仍独立。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从可见key、物理slot及逻辑lease三条信号定位",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5,
+                6,
+                7
+              ],
+              "text": "核对真实offload spec、group layout是否被启用、物理slot数与chunk->slots表、pending/held/free和writer终态、reset拒绝条件；按相同request/attempt、完整load/store记录，不将metadata removal当物理free。另核对MAX_LEASES、missing/resident keys、空对象、has_leases及key ownership，区别租约额度与内存容量。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                5,
+                7
+              ],
+              "text": "若候选环境实际启用相关能力，在隔离负载中复验失败写、多slot、重复释放拒绝、非pending拒绝、异步writer drain后slot守恒，以及长TTL刷新、缺失key超额度和新增key仍可retain；实际服务载荷、prefix可达性、完整输出、TTFT/TPOT和goodput均需独立测量。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "分别测试两种资源寿命",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小验收",
+              "columns": [
+                "变量",
+                "观察",
+                "门槛"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "单/多slot、不同组合、写入完成前后",
+                    "key miss、held slot、free、pending、slot map",
+                    "终态前不free；完成后每槽恰一次"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "有/无其它lease、超过missing阈值、保留或新增key",
+                    "lease成员、expiry、MAX_LEASES及has_leases",
+                    "空lease撤除，其余不受影响"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实模型和引擎版本",
+                    "实际offloading和完整输出、SLO、回滚",
+                    "目标版本真实复验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "可核验的四道门，不把局部CPU控制当生产通过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收证据",
+              "columns": [
+                "门",
+                "现有",
+                "尚缺"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际能力",
+                    "候选per-group layout False",
+                    "目标部署的layout及正式revision"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "slot守恒",
+                    "28对真实方法控制",
+                    "writer/mmap/NIXL以及真实失败/回收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "租约寿命",
+                    "48对真实_grant和sweep",
+                    "真实请求、策略、并发和TTL"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务与回滚",
+                    "作者CPU tests",
+                    "目标卡、真实业务/SLO/灰度及恢复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选状态与生产边界",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5,
+                6,
+                7
+              ],
+              "text": "固定 #79240 base 1b7078e2df4e1a9f4859602863fb51f6c60e7e1a head 575aa486e45fc1b19a580624e3587d6f63afb4b8；#79217 base afd85c20444aa718cbe81e6161d54b2bce15e656 head 892ec321bcb3ca791025eaf17a07cfcc157f580f。仅源码方法合成抽取，无GPU/NPU、实际异步writer或生产cache。未声明性能改善。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
