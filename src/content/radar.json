@@ -272321,5 +272321,960 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-spec-triton-graph-buffer-headroom-default-cap",
+    "kind": "analysis",
+    "title": "SGLang 投机解码捕图OOM：10.5GiB死缓冲、Triton split 和默认并发48下限",
+    "summary": "OPEN #63432 作者Qwen3.5-9B TP2 deterministic NEXTN捕图OOM，去除target verify/draft extend死partial并共享顺序draft partial；真实AST 209组计算，解释22%余量、48下限与bypass。非生产性能承诺。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "投机解码",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63432 OPEN候选",
+        "url": "https://github.com/sgl-project/sglang/pull/63432",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者Qwen3.5-9B NEXTN Triton deterministic graph capture OOM、内存预算与作者受控测试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "上游默认并发调整 #61054",
+        "url": "https://github.com/sgl-project/sglang/pull/61054",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "候选所述从48到128的前序调整。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "真实 per-request bytes 和 default cap",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/python/sglang/srt/arg_groups/speculative_hook.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "0.22预算、DP对齐、48下限、prefill/autoKV/graph disabled与显式覆盖。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "共享 split 解析",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/python/sglang/srt/configs/attention_execution.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "tile ceil、MLA SM/context cap、gfx942上限。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Triton graph state",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/python/sglang/srt/layers/attention/triton_backend.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "共享顺序draft decode buffers、非decode省partial、prefix索引max_bs。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "draft prefill backend",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/python/sglang/srt/speculative/draft_utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "只走EXTEND/DRAFT_EXTEND_V2，runs_decode False。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Graph runner 与wrapper遍历",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "非DECODE禁用decode graph buffers；DECODE不禁用。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者单测 cap",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/test/registered/unit/spec/test_speculative_max_running_requests.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "高split、异构draft、MLA/TBO/adaptive和bypass。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者实际allocation单测",
+        "url": "https://github.com/mickqian/sglang/blob/cabb3f7fef5d1defcaa31441e458778c789f73a7/test/registered/unit/layers/attention/test_triton_spec_graph_state.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者byte parity 与真实wrapper tests。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者H100专项 rerun 成功",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52892684380",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "GitHub显示success，head6fa9e832，不是最终候选head。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前候选base CI",
+        "url": "https://github.com/sgl-project/sglang/actions/runs/52901661755",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "GitHub显示cancelled，head cabb3f7；不能称全CI通过。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "作者特定形状下计算10.5 GiB无效图缓存；候选共享/删去非消费缓冲。",
+        "sourceIndices": [
+          0,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "真实源码估算22% non-static并最终max(48,cap)，存在bypass，不能作为硬OOM保证。",
+        "sourceIndices": [
+          2,
+          3,
+          7
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前head完整CI、目标卡实际捕图与用户负载SLO仍待验。",
+        "sourceIndices": [
+          0,
+          8,
+          9,
+          10
+        ]
+      }
+    ],
+    "questions": [
+      "为什么KV pool够但捕图OOM？",
+      "Triton deterministic split如何放大partial？",
+      "为什么22%预算也可能不足？",
+      "48下限和bypass怎么做验收？"
+    ],
+    "related": [
+      {
+        "title": "硬件实际显存证据",
+        "path": "/radar/accelerator-sku-evidence-h20-910c-950pr-dt/"
+      },
+      {
+        "title": "静默精度故障",
+        "path": "/radar/sglang-target-kv-bf16-model-dtype-silent-corruption-gate/"
+      },
+      {
+        "title": "稳定性故障地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者受控捕图记录与固定候选AST实际CPU数学计算（合成配置、无GPU真实allocation）分离。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "开启投机解码后，KV容量看起来够，为什么启动时CUDA Graph仍然OOM？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4
+              ],
+              "text": "SGLang #63432 OPEN候选：前序默认并发从48提升到128后，作者2×80GB Qwen3.5-9B TP2 Triton deterministic NEXTN 捕获CUDA Graph OOM。原因之一是用高split的decode scratch给只走extend的阶段重复分配，并给顺序draft steps重复占用partial。本候选同时收紧默认并发估算。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                7
+              ],
+              "text": "作者按特定形状在128并发算出10.5 GiB无用静态图缓存；本站执行固定源码96组模型/TP/context/fraction/backend对照、17个边界、96组真实split计算，不分配真实GPU显存。默认并发算法仍有48下限，显式参数可覆盖，PD prefill跳过；不能承诺OOM消失。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "先把图常驻buffer与KV池、捕获瞬时峰值分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "作者配置为NEXTN steps=3、topk=1、draft_tokens=4、rejection sampling、deterministic Triton，context 262144，tile=256 => 1024 splits；普通Triton 8 splits。以作者8 local heads、V width256、FP32 partial logits计算，每decode token 8 MiB（8×1024×256×4），KV indices int64全context行2 MiB。上述数值只对应这组形状，不是所有模型或卡。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                6
+              ],
+              "text": "旧target_verify/extend虽需要索引和mask等，却只走forward_extend，decode partial未用。每request prefix只需一行索引，不能按每个verify token复制完整context行。draft decode顺序步骤在同一stream，partial可共享，但各step KV indices仍需保留。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "两层修改：先把死缓存删掉，再用同一个split计算预算",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "投机解码的显存压力不是只有模型权重和KV pool：五阶段图缓存与动态余量",
+              "caption": "作者改动去除不参与decode的partial、共享顺序draft partial，再对默认并发估算non-static headroom。48下限与bypass意味着仍需真机捕图验收。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ],
+              "nodes": [
+                {
+                  "id": "args",
+                  "label": "模型/参数已解析",
+                  "detail": "context / TP / topk",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "split",
+                  "label": "拆分数",
+                  "detail": "deterministic tile 256",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "bytes",
+                  "label": "每rank静态图bytes",
+                  "detail": "verify + draft + probs",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "budget",
+                  "label": "non-static×22%",
+                  "detail": "每rank预算",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "cap",
+                  "label": "global cap · align8",
+                  "detail": "min verify / graph / A2A / VRAM",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "floor",
+                  "label": "default ≥48",
+                  "detail": "不是严格OOM保证",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "verify",
+                  "label": "target verify",
+                  "detail": "无decode partial",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "extend",
+                  "label": "draft extend",
+                  "detail": "无decode partial",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "decode",
+                  "label": "draft decode",
+                  "detail": "顺序共享partial、各step索引",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "e2e",
+                  "label": "真实graph capture",
+                  "detail": "显存峰值、输出、SLO",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "args",
+                  "to": "split",
+                  "label": "实际配置"
+                },
+                {
+                  "from": "split",
+                  "to": "bytes",
+                  "label": "partial宽度"
+                },
+                {
+                  "from": "verify",
+                  "to": "bytes",
+                  "label": "去掉无用"
+                },
+                {
+                  "from": "extend",
+                  "to": "bytes",
+                  "label": "去掉无用"
+                },
+                {
+                  "from": "decode",
+                  "to": "bytes",
+                  "label": "共享后预算"
+                },
+                {
+                  "from": "bytes",
+                  "to": "budget",
+                  "label": "bytes/req与预算"
+                },
+                {
+                  "from": "budget",
+                  "to": "cap",
+                  "label": "per rank floor → DP对齐"
+                },
+                {
+                  "from": "cap",
+                  "to": "floor",
+                  "label": "保留下限"
+                },
+                {
+                  "from": "floor",
+                  "to": "e2e",
+                  "label": "实际隔离验收"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                6,
+                8
+              ],
+              "text": "固定候选设置draft prefill runs_decode=False，非DECODE capture通过wrapper遍历禁用Triton子backend的decode graph buffers，真正DECODE与FrozenKV MTP不改变；capture路径额外断言错误DECODE模式。Triton init允许传入共享attn logits、extra logits、lse、lean buffers，decode_tokens为0跳过lean；非外部kv_indices_buf路径以max_bs分配。MultiStepDraft依次共享step0的partial但仍保留每步索引。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4
+              ],
+              "text": "bytes估算使用实际目标/独立draft model geometry：context、vocab、local heads、TP/attnDP/DCP、MLA kv_lora_rank，SWA额外轨道或不同value width、TBO 3份target graph、adaptive每组有效steps和rejection sampling draft_probs。普通8-split与deterministic tile、显式tile/split、MLA SM/context、gfx942均共用resolve_triton_max_kv_splits。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                7
+              ],
+              "text": "预算=0.22×(1-mem_fraction_static)×GPU capacity MiB×MiB bytes。先 floor 每rank预算/bytes，再乘attention DP并向下对齐8；叠加verify 512 token预算、default高档128、decode graph max_bs×DP、A2A限制，最后max(48,cap)。实际源码高档阈值60GiB而注释80GB经验；未知容量/非cuda保留48。显式max_running_requests不走默认，PD prefill跳过后3门；active auto KV或graph disabled或非法fraction跳过VRAM计算。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者实测、源码数学和本地计算严格分层",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者在128 default的10.5 GiB死分配拆解",
+              "columns": [
+                "阶段",
+                "无用 partial",
+                "oversized prefix indices / 合计"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "target_verify",
+                    "4 GiB",
+                    "0.75 GiB / 4.75 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "draft_extend",
+                    "4 GiB",
+                    "0.75 GiB / 4.75 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "draft_decode",
+                    "重复step 1 GiB",
+                    "0 / 1 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "合计",
+                    "9 GiB",
+                    "1.5 GiB / 10.5 GiB"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者捕图对照（原文GB与GiB混用，保留口径）",
+              "columns": [
+                "条件",
+                "mrr / capture",
+                "后续结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "旧main · 15.5 GB余量proxy",
+                    "128 / OOM",
+                    "draft_extend需4.00 GiB、3.47 GiB free"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "H100 CI专项 earlier head",
+                    "104 / 7.90 GB",
+                    "9.43 GB余量，PASS"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选 15.5 GB余量proxy",
+                    "128 / 8.63 GB",
+                    "8.74 GB余量，PASS"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选 ~11.0 GB余量proxy",
+                    "72 / 4.95 GB",
+                    "7.92 GB余量，PASS"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者32GB GPU",
+                    "48 / 3.34 GB",
+                    "4.64 GB余量，PASS"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    9
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                7,
+                8,
+                9,
+                10
+              ],
+              "text": "作者H100专项 run52892684380 实际success但head6fa9e832，非当前cabb3f7；当前base PR Test 52901661755 cancelled。作者21 affected suite 191 pass/280 subtests与原文专项验证属作者声明；不能说当前全部CI通过。H100实际104与作者默认数学例128是不同运行条件，未证实104具体由哪项cap决定。"
+            },
+            {
+              "type": "table",
+              "caption": "本站固定AST计算，81559 MiB 合成16 heads/V256/ctx262144/TP2 NEXTN deterministic+RS",
+              "columns": [
+                "mem_fraction_static",
+                "原始VRAM对齐cap",
+                "最终默认"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0.80",
+                    "160",
+                    "128"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "0.86",
+                    "112",
+                    "112"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "0.88",
+                    "96",
+                    "96"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "0.90",
+                    "80",
+                    "80"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "TP1 ctx524288 frac0.99",
+                    "0",
+                    "48（下限超过估算预算）"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                7
+              ],
+              "text": "本地实际函数96组参数、17边界、96 split；没有分配大tensor或执行GPU kernel。model/backend/platform/A2A/validated adaptive参数使用合成输入spy，真实math与默认函数由固定源码AST执行。示例per-request 22,935,568 B；TP1 ctx524288示例59,734,032 B。字节为估算，不是捕图实测；22%基于作者约3倍 capture/persistent经验，不是跨版本普适定律。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "48下限不是物理资源保证，8-split也不意味着一定安全",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "作者用22%×non-static做经验比例，约3倍capture总量经验上66%，留34%其他开销；但真实capture包含模型、固定prefill、activation与allocator slack，估算不代表所有瞬时峰值。TP/DP、TBO、各rank geometry、alignment、adaptive状态数、真实graph max_bs和A2A都影响结果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                7
+              ],
+              "text": "真实函数即使VRAM cap=0仍max(48,cap)，A2A cap32也最终48；PD prefill跳过、autoKV/disabled graph跳过VRAM估算、显式参数绕过默认。不能把guard理解成硬限流或绝对安全。遇到Qwen多步spec图OOM先锁定具体phase和真实bytes，不要先盲目缩KV或把单卡显存当全部可用。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "启动期捕图证据与上线后SLO分别验收",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "推理SRE上线门",
+              "columns": [
+                "阶段",
+                "核验",
+                "风险"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "配置",
+                    "实际engine commit、模型ctx、TP/attnDP、draft算法/steps/window/RS、backend、split、graph max_bs",
+                    "显式并发或prefill绕过默认"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "捕图",
+                    "每rank target prefill/verify、draft prefill/decode/extend占用；最终剩余及峰值",
+                    "非static预算不是实际总显存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "正确性",
+                    "确定性rejection sampling对照、输出/接受长度及完整stream",
+                    "禁止拿启动成功代替正确性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "运行",
+                    "同形态请求TTFT/TPOT/goodput/卡时及回滚",
+                    "缩并发可能降低吞吐；目标卡要实测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "复验应同时包含48下限和特殊路径负控",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离验证矩阵",
+              "columns": [
+                "变量",
+                "预期观测",
+                "判断"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "TP1/2、ctx128/256/512K、.8/.86/.88/.9",
+                    "实际default和每rank图bytes",
+                    "与源码数学、最终峰值分别核验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "graph104 / A2A32 / 极小headroom",
+                    "104或48 floor",
+                    "不能说严格≤所有guard"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "TBO、SWA、MLA、STANDALONE、adaptive",
+                    "bytes变化，独立draft模型尺寸",
+                    "验证真实分配与bytes一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "显式并发、PD prefill、autoKV、graph disabled",
+                    "bypass与控制路径",
+                    "配置实际策略与完整生成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "三种证据，不把CPU计算当真机收益",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前验收",
+              "columns": [
+                "层级",
+                "已有",
+                "待验证"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "源码",
+                    "209组实际CPU计算；固定候选",
+                    "真实完整引擎版本/异步图入口"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "GPU捕图",
+                    "作者earlier H100专项和5090等proxy",
+                    "当前head完整CI、目标H20/Ascend及实际模型"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务SLO",
+                    "无本站生产数据",
+                    "同真实负载，正确性、并发/SLO、回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "版本和适用范围",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                9,
+                10
+              ],
+              "text": "固定head cabb3f7fef5d1defcaa31441e458778c789f73a7，base b57aaa8a164e55cb1c982896d6b3d7ac356f7f20。OPEN候选，当前base CI cancelled；作者H100 earlier revision、5090 headroom proxy和CPU数学非生产效果。不保证所有硬件、模型、Triton版本或投机算法可用。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
