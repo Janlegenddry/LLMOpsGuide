@@ -146,7 +146,7 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('stores_ended','release'),[]);
  assert.deepEqual(ids('CPU KV 满载','cache'),['cpu-offload-prefix-self-eviction']);
  assert.deepEqual(ids('VL-only DSpark','release'),['spec-draft-target-pairing-modality']);
- assert.deepEqual(ids('GGUF tokenizer','release'),['spec-draft-target-pairing-modality']);
+ assert.deepEqual(ids('GGUF tokenizer','release'),['spec-draft-target-pairing-modality','tool-history-template-revision']);
  assert.deepEqual(ids('Duplex draft','cache'),[]);
  assert.deepEqual(ids('pending_scan_pos','performance'),['long-schema-cpu-tpot']);
  assert.deepEqual(ids('DSML tail scan','performance'),['long-schema-cpu-tpot']);
@@ -172,3 +172,5 @@ test('new fault signals resolve exactly and by category',()=>{const ids=(q,c)=>f
 test('new transport and thread source signals',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('FatalTransferError','cache'),['moriio-write-terminal-peer']);assert.deepEqual(ids('UBatchAbortedError','performance'),['dbo-first-error-handoff']);assert.deepEqual(ids('UBatchAbortedError','cache'),[])});
 
 test('spill and numerical exact signal and category',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('select_chunks','cache'),['kv-preemption-spill-reuse']);assert.deepEqual(ids('GDN KKT','release'),['gdn-kkt-numerical-gates']);assert.deepEqual(ids('GDN KKT','cache'),[])});
+
+test('precise new source paths in correct categories',()=>{const ids=(q,c)=>findFieldPaths(fieldPaths,q,c).map(p=>p.id);assert.deepEqual(ids('StoreCircuitBreaker','cache'),['mooncake-two-plane-recovery']);assert.deepEqual(ids('resolved_kv_cache_dtype_signatures','cache'),['kvpool-resolved-dtype-signature']);assert.deepEqual(ids('tokenizer.chat_template','release'),['tool-history-template-revision']);assert.deepEqual(ids('_num_sampled_staging_pool','request'),['ascend-310p-async-sampling-staging']);assert.deepEqual(ids('_num_sampled_staging_pool','cache'),[])});

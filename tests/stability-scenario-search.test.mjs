@@ -2,8 +2,8 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {scenarios}from '../src/lib/stability-evidence-map.mjs';
 import {findStabilityScenarios,compactStabilityScenarios,scenarioCategories}from '../src/lib/stability-scenario-search.ts';
 const ids=a=>a.map(x=>x.id);
-test('all 60 evidence cases are discoverable by precise title and partition into explicit categories',()=>{
- const all=findStabilityScenarios('');assert.equal(all.length,60);const byCategory=scenarioCategories.slice(1).flatMap(c=>findStabilityScenarios('',c.id));assert.equal(byCategory.length,60);assert.equal(new Set(ids(byCategory)).size,60);for(const s of all)assert.ok(findStabilityScenarios(s.label).some(x=>x.id===s.id),s.label);
+test('all 64 evidence cases are discoverable by precise title and partition into explicit categories',()=>{
+ const all=findStabilityScenarios('');assert.equal(all.length,64);const byCategory=scenarioCategories.slice(1).flatMap(c=>findStabilityScenarios('',c.id));assert.equal(byCategory.length,64);assert.equal(new Set(ids(byCategory)).size,64);for(const s of all)assert.ok(findStabilityScenarios(s.label).some(x=>x.id===s.id),s.label);
  assert.deepEqual(ids(findStabilityScenarios('ＳｉｎｇＧｕａｒｄ','request')),['agent-guard-decision-contract']);
  assert.deepEqual(ids(findStabilityScenarios('_rope_buffers','release')),['ascend-rc2-ready-contract']);
  assert.deepEqual(ids(findStabilityScenarios('guardrail logprobs','cache')),[]);
@@ -12,7 +12,7 @@ test('all 60 evidence cases are discoverable by precise title and partition into
 });
 test('compaction includes newest relevant scenarios and keeps selected match visible, with full expansion',()=>{
  const all=findStabilityScenarios(''),defaults=compactStabilityScenarios(all,{defaultBrowse:true});
- assert.equal(defaults.length,6);assert.ok(ids(defaults).includes('ready'));assert.ok(ids(defaults).includes('kv-preemption-spill-reuse'));assert.ok(ids(defaults).includes('gdn-kkt-numerical-gates'));
+ assert.equal(defaults.length,6);assert.ok(ids(defaults).includes('ready'));assert.ok(ids(defaults).includes('tool-history-template-revision'));assert.ok(ids(defaults).includes('ascend-310p-async-sampling-staging'));
  for(const s of all){const compact=compactStabilityScenarios(all,{defaultBrowse:true,selected:s.id});assert.ok(compact.length<=6);assert.ok(ids(compact).includes(s.id));}
  assert.deepEqual(compactStabilityScenarios(all,{expanded:true}),all);
  const empty=findStabilityScenarios('unmatched-000xyz');assert.deepEqual(compactStabilityScenarios(empty,{selected:'ready'}),[]);
@@ -26,3 +26,5 @@ test('new source-level scenarios search exactly and wrong category excludes',()=
 test('new MoRIIO and DBO exact source signals',()=>{assert.deepEqual(ids(findStabilityScenarios('FatalTransferError','cache')),['moriio-write-terminal-peer']);assert.deepEqual(ids(findStabilityScenarios('UBatchAbortedError','performance')),['dbo-first-error-handoff']);assert.deepEqual(ids(findStabilityScenarios('UBatchAbortedError','cache')),[])});
 
 test('new spill and numerical source queries',()=>{assert.deepEqual(ids(findStabilityScenarios('select_chunks','cache')),['kv-preemption-spill-reuse']);assert.deepEqual(ids(findStabilityScenarios('GDN KKT','release')),['gdn-kkt-numerical-gates']);assert.deepEqual(ids(findStabilityScenarios('GDN KKT','cache')),[])});
+
+test('new cache/artefact/first-token signals',()=>{assert.deepEqual(ids(findStabilityScenarios('StoreCircuitBreaker','cache')),['mooncake-two-plane-recovery']);assert.deepEqual(ids(findStabilityScenarios('resolved_kv_cache_dtype_signatures','cache')),['kvpool-resolved-dtype-signature']);assert.deepEqual(ids(findStabilityScenarios('tokenizer.chat_template','release')),['tool-history-template-revision']);assert.deepEqual(ids(findStabilityScenarios('_num_sampled_staging_pool','request')),['ascend-310p-async-sampling-staging']);assert.deepEqual(ids(findStabilityScenarios('_num_sampled_staging_pool','cache')),[])});

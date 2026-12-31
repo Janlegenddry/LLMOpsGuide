@@ -3344,6 +3344,314 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#67812已合并beta后移、v0.36.0保留27配置；#65927 OPEN Hopper候选15；H20旧issue和H100作者实验分开。本站六排列真实CPU FP32，非GPU kernel测量。"
   },
+  {
+    "id": "mooncake-two-plane-recovery",
+    "short": "Mooncake Master健康、get持续失败",
+    "symptom": "缓存池master仍返回命中，但get/put超时，引擎重复重算或请求超时",
+    "question": "控制面正常是否掩盖真正peer数据面故障？熔断后重算与恢复是否真的稳定？",
+    "first": "固定实际引擎、Mooncake SDK、direct/lookup RPC、load policy、peer与同request/attempt；分别收集exists和实际get/put错误码、RPC耗时、重算以及完整终态。",
+    "evidence": [
+      {
+        "name": "实际故障平面",
+        "look": "master RPC与storage peer真实字节，-800/-901、key miss、容量和错误分类分开。"
+      },
+      {
+        "name": "熔断与恢复",
+        "look": "每进程breaker状态、pending plane、session start、真实byte probe、cleanup、其它peer。"
+      },
+      {
+        "name": "业务与降级",
+        "look": "首个故障请求/后续分别，完整输出，prefill重算压力、TTFT/TPOT/goodput与回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "exists正常而peer持续-800",
+        "next": "核验#26147当前pending恢复集合与真实byte probe；session成功不能清除transfer问题。"
+      },
+      {
+        "condition": "快速失败后读回恢复，但服务P95仍高",
+        "next": "核对重算带来的真实prefill和资源队列，首请求与后续分开；同路径完整终态与灰度回滚。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "缓存故障域与重算边界",
+        "href": "/field-guide/#cache-failure-domain",
+        "task": "先定位控制和数据，分开实际cache hit与可读性。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者910B4早期故障注入",
+        "href": "/radar/ascend-mooncake-two-plane-circuit-breaker-recovery/#report-evidence",
+        "task": "首个请求仍13.110s；后续0.31s只是作者单并发。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "两平面真实CPU源码事件回放",
+        "href": "/radar/ascend-mooncake-two-plane-circuit-breaker-recovery/#mcb-title",
+        "task": "让metadata恢复、session正常，观察仍pending transfer。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "真实WRITE终态和peer恢复",
+        "href": "/field-guide/#moriio-write-terminal-peer",
+        "task": "cleanup与资源终态不能被上层状态替代。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：冷却后master probe成功，layerwise session start也成功，真实byte transfer仍未成功。",
+      "question": "现在可认为KV Pool恢复？",
+      "choices": [
+        {
+          "label": "可以，session成功就是可读。",
+          "feedback": "session建立没有证明字节真实传输。"
+        },
+        {
+          "label": "不可；先证明pending transfer恢复及真实完整请求。",
+          "feedback": "正确。还需区分各进程及实际重算压力。"
+        },
+        {
+          "label": "只需要更低timeout，无需核对数据面。",
+          "feedback": "timeout是单次等待限制，不解决数据内容和恢复。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#26147 OPEN，作者较早910B4 b656cb8单卡、TP1 colocated，当前head真机、P/D、多peer、A3/A5待；本站36组CPU真实状态机，无RDMA/NPU。"
+  },
+  {
+    "id": "kvpool-resolved-dtype-signature",
+    "short": "KV同宽却错误命中",
+    "symptom": "同模型同前缀，在共享KV Pool不同卡/精度时命中对象长度相同，但输出/indexer异常",
+    "question": "实际resolved dtype、scale、flag和group布局是否相等？同key是否因缺失签名而碰巧相同？",
+    "first": "固定真实writer/reader模型权重、完整cache spec及scale、PP/TP/PCP/DCP、实际CP/PP/hybrid key；对照remote hit及禁cache重算。",
+    "evidence": [
+      {
+        "name": "有效数据身份",
+        "look": "真实resolved dtype/dtypes而非auto字面、scale_dim/scale_dtype/flags、全局group。"
+      },
+      {
+        "name": "布局与命中",
+        "look": "三条真实layout摘要、每PP scheduler/worker投影、完整key和旧版兼容；缺global时标未知。"
+      },
+      {
+        "name": "数值与业务",
+        "look": "真实远端读回/重算、正确性、cache冷启动/命中变化及完整SLO。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "FP8与INT8同宽、原版本digest相同",
+        "next": "核对#28486是否真正应用及命中CP/PP/hybrid路径，禁止错布局复用。"
+      },
+      {
+        "condition": "候选hash相同但global spec缺失",
+        "next": "实际legacy owner组可能省略，auto无法fallback；同key不证明兼容，需实际配置及数据验证。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "完整KV缓存身份",
+        "href": "/field-guide/#kv-identity",
+        "task": "模型、prefix、数据格式和分片均独立。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者910B4小模型与spec测试",
+        "href": "/radar/ascend-kvpool-resolved-dtype-layout-identity/#report-evidence",
+        "task": "远程hit128/188，非真正跨卡大模型复验。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "三条实际digest与缺失签名",
+        "href": "/radar/ascend-kvpool-resolved-dtype-layout-identity/#ald-title",
+        "task": "选择global vs legacy、auto vs显式、fp8/int8。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "KV dtype静默正确性",
+        "href": "/field-guide/#kv-bf16-silent-quality",
+        "task": "长度相同/Ready不证明数值正确。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：两个部署同为auto，FP8与INT8都是2048B，缺global且legacy全部组省略后key相同。",
+      "question": "怎样判定？",
+      "choices": [
+        {
+          "label": "同key同大小，直接复用。",
+          "feedback": "长度和key不足以证明数据语义一致。"
+        },
+        {
+          "label": "缺证据；补全真实resolved dtype和group，并用远端回读/重算检验。",
+          "feedback": "正确。合成legacy反例不证明实际部署可达，也不能判定安全。"
+        },
+        {
+          "label": "把原始auto hash进去就能隔离。",
+          "feedback": "同原始配置不能区分不同实际dtype。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#28486 OPEN，作者910B4 小模型、早期CI与合成spec边界；本站144组固定源码哈希，不证明真实跨卡服务。"
+  },
+  {
+    "id": "tool-history-template-revision",
+    "short": "工具历史模板热修复",
+    "symptom": "模型权重没变，工具调用历史中的bool/null或结构化响应却有异常",
+    "question": "出错的是历史渲染、模型新生成、输出parser/schema还是业务终态？制品与内嵌模板版本是否一致？",
+    "first": "固定权重/容器、内嵌和外置chat_template、tokenizer、parser、客户端schema；保留同一工具历史及真实输出stream。先隔离输入prompt，再核对解析与终态，不以HTTP200当正确。",
+    "evidence": [
+      {
+        "name": "制品身份",
+        "look": "safetensors/容器OID、模板SHA；GGUF头部和相对tensor offset，样本不代全量。"
+      },
+      {
+        "name": "输入历史",
+        "look": "typed arguments、role/包装、实际prompt/token IDs、缓存身份；bool/null及字面字符串。"
+      },
+      {
+        "name": "输出与准出",
+        "look": "独立生成、解析/schema与工具执行、完整stream、实际SLO和灰度。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "旧None在nullable schema保持字符串",
+        "next": "核对Dory新模板tojson与固定解析器；boolean旧大写可能仍可coerce，不能泛化。"
+      },
+      {
+        "condition": "GGUF文件hash改了、tensor描述符和少量样本相同",
+        "next": "确认内嵌/外置模板实际选用和完整内容校验，少量样本不能证明全张量不变。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "工具解析边界与完整终态",
+        "href": "/field-guide/#tool-parser-name-grammar",
+        "task": "分开语法、schema和业务。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "Dory两次制品修订及真实GGUF头",
+        "href": "/radar/dory2-tool-history-template-argument-type-contract/#dgh-title",
+        "task": "固定头和相对offset，样本覆盖0.0582%/0.1032%。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "真实Jinja+schema函数对照",
+        "href": "/radar/dory2-tool-history-template-argument-type-contract/#dta-title",
+        "task": "区别bool旧仍可解析、旧None、字面字符串null。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "同一版本缓存身份",
+        "href": "/field-guide/#kv-identity",
+        "task": "模板或tokenizer变化需实际输入token与缓存身份校验。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：safetensors权重OID未变，外置template变化；GGUF blob−64B且头和三处样本匹配。",
+      "question": "是否可以跳过服务回归？",
+      "choices": [
+        {
+          "label": "可以，模型没换。",
+          "feedback": "历史prompt、tokenizer/parser及工具行为可能变。"
+        },
+        {
+          "label": "不可以，按真实制品/template与schema核验完整请求。",
+          "feedback": "正确。GGUF少量样本不证明全量张量，真实服务另验。"
+        },
+        {
+          "label": "仅检查工具参数可被JSON解析即可。",
+          "feedback": "JSON可解析不等于schema或业务正确。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "固定NVIDIA模型仓库与推荐vLLM fork；96 Jinja/CPU控制、GGUF全头和少量数据样本，未运行真实模型/stream/H20/910。"
+  },
+  {
+    "id": "ascend-310p-async-sampling-staging",
+    "short": "Chunked Prefill提前错发首字",
+    "symptom": "长prompt异步chunked prefill下首字早出、与完整prompt greedy结果不一致",
+    "question": "非末chunk的采样门本应0，是否在异步消费前被后续step覆盖？",
+    "first": "固定实际卡/runner路径、镜像版本、async/chunk配置、完整prompt与同采样，先校验完整上下文的首个有效token和输出终态；对照chunk+sync、nonchunk+async。",
+    "evidence": [
+      {
+        "name": "真实gate与槽位",
+        "look": "同request/step seq_len/prefill_len、num_sampled/rejected、staging槽和引用。"
+      },
+      {
+        "name": "异步时序",
+        "look": "H2D/D2H、copy_event、在途批次上限和池wrap；不要把相同门值当安全。"
+      },
+      {
+        "name": "业务与准出",
+        "look": "同完整prompt的greedy参考、SSE终态、长短负载、实际SLO、抢占/MTP及回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "错误首token出现在非末chunk",
+        "next": "核对310P普通sample #28246单槽覆写，控制门计算与后续读回分开。"
+      },
+      {
+        "condition": "当前候选池深≥配置，但仍有错答",
+        "next": "核实实际in-flight及真实DMA/fence，MTP/rejection branch独立；不得用CPU控制替代真机。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "TTFT计时与首个有用输出",
+        "href": "/field-guide/#ttft-clock-evidence",
+        "task": "低TTFT不等于正确输出。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "作者310P3错首token与匹配控制",
+        "href": "/radar/ascend-310p-async-prefill-sampling-staging-first-token/#report-evidence",
+        "task": "4.2s错误，19.2s正确；512输出token吞吐另测。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "实际sample与pending槽位",
+        "href": "/radar/ascend-310p-async-prefill-sampling-staging-first-token/#ass-title",
+        "task": "改变pool和在途步数，观察错误发出/抑制。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "GDN 数值重复性与参考",
+        "href": "/field-guide/#gdn-kkt-numerical-gates",
+        "task": "完整业务正确性不以单一指标代替。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：旧async+chunk首token4.2s来自部分prompt；修复后19.2s才返回完整prompt正确首字。",
+      "question": "评价该变化？",
+      "choices": [
+        {
+          "label": "TTFT变大，必须回滚。",
+          "feedback": "原首token错，不能拿错误低延迟作同一成功口径。"
+        },
+        {
+          "label": "先验证完整正确性和合格SLO，再做匹配性能比较。",
+          "feedback": "正确；另核对真实异步传输、in-flight和设备路径。"
+        },
+        {
+          "label": "设置更大pool即可保证任何场景正确。",
+          "feedback": "轮转依赖真实生命周期和在途上限，未跑MTP/抢占。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#28246 OPEN，作者310P3专属路径；本站96组CPU同步视图alias与截断，不是NPU/DMA，A2/A3/910与MTP/preemption待验。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
