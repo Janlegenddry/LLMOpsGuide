@@ -21,5 +21,32 @@ export const evidenceHardware=['H20','A3','950DT','GB300','L4','RTX6000','CPU','
 export const evidenceScopes={service:'服务 / 现场',kernel:'局部算子或池',correctness:'正确性',control:'控制流或资源',theory:'理论 / 合成引用'};
 export const evidenceTradeoffs={all:'全部结果',conflict:'收益与代价并存',regression:'含不利指标',noRatio:'含不可算倍率'};
 export function classifyTradeoff(row){const dirs=row.metrics.map(m=>{const d=metricDelta(m);return d===null?'none':d===0?'neutral':(m.better==='down'?d<0:d>0)?'favorable':'unfavorable'});return{conflict:dirs.includes('favorable')&&dirs.includes('unfavorable'),regression:dirs.includes('unfavorable'),noRatio:dirs.includes('none')}}
-export function filterEvidence(rows,{hardware='all',scope='all',query='',tradeoff='all'}={}){const q=query.trim().toLowerCase();return rows.filter(r=>(hardware==='all'||r.hardware.includes(hardware))&&(scope==='all'||r.scopes.includes(scope))&&(tradeoff==='all'||classifyTradeoff(r)[tradeoff]===true)&&(!q||[r.title,r.conditions,r.verdict,r.source,r.boundary].join(' ').toLowerCase().includes(q)))}
+export function filterEvidence(rows,{hardware='all',scope='all',query='',tradeoff='all'}={}){const q=query.normalize('NFKC').trim().toLowerCase();return rows.filter(r=>(hardware==='all'||r.hardware.includes(hardware))&&(scope==='all'||r.scopes.includes(scope))&&(tradeoff==='all'||classifyTradeoff(r)[tradeoff]===true)&&(!q||[r.title,r.conditions,r.verdict,r.source,r.boundary,r.question,r.report,r.id,...r.metrics.map(m=>m.label)].join(' ').normalize('NFKC').toLowerCase().includes(q)))}
 export function metricDelta(m){if(m.better==='none'||m.baseline===0)return null;return (m.candidate-m.baseline)/m.baseline*100;}
+
+// URL state stays independent of source evidence and is safe to copy/share.
+const qLimit=160;
+export function normalizeEvidenceFilter(raw={}){
+ const h=String(raw.hardware??'all'),s=String(raw.scope??'all'),t=String(raw.tradeoff??'all');
+ return {hardware:evidenceHardware.includes(h)?h:'all',scope:Object.hasOwn(evidenceScopes,s)?s:'all',tradeoff:Object.hasOwn(evidenceTradeoffs,t)?t:'all',query:String(raw.query??'').normalize('NFKC').slice(0,qLimit)};
+}
+export function readEvidenceFilter(url){
+ const u=new URL(url),p=u.searchParams;
+ return normalizeEvidenceFilter({hardware:p.get('hardware'),scope:p.get('scope'),tradeoff:p.get('tradeoff'),query:p.get('q')});
+}
+export function writeEvidenceFilter(url,raw){
+ const u=new URL(url),state=normalizeEvidenceFilter(raw),p=u.searchParams;
+ for(const [name,key] of [['hardware','hardware'],['scope','scope'],['tradeoff','tradeoff'],['q','query']]){
+  const value=state[key];if(value==='all'&&key!=='query'||!value.trim())p.delete(name);else p.set(name,value.trim());
+ }
+ return u;
+}
+export function evidenceAnchor(url,rows=evidenceComparisons){
+ const hash=new URL(url).hash,match=hash.match(/^#evidence-([a-z0-9-]+)$/);
+ return match&&rows.some(r=>r.id===match[1])?match[1]:null;
+}
+export function evidenceDisplay(rows,state,pinnedId=null){
+ const matched=filterEvidence(rows,normalizeEvidenceFilter(state)),pinned=rows.find(r=>r.id===pinnedId);
+ const pinOutside=!!pinned&&!matched.some(r=>r.id===pinnedId);
+ return {matched,visible:pinOutside?rows.filter(r=>r.id===pinnedId||matched.some(m=>m.id===r.id)):matched,pinOutside};
+}
