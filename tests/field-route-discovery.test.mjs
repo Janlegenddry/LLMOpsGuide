@@ -110,5 +110,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('schema TPOT','performance'),['long-schema-cpu-tpot']);
  assert.deepEqual(ids('TokenIdsView','cache'),[]);
  assert.deepEqual(ids('GPU低利用率'),['ttft','long-schema-cpu-tpot']);
+ assert.deepEqual(ids('LPM负载','cache'),['lpm-fresh-head-load']);
+ assert.deepEqual(ids('129 requests','cache'),['lpm-fresh-head-load']);
+ assert.deepEqual(ids('num_waiting_uncached_tokens','release'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });

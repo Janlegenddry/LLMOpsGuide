@@ -2109,6 +2109,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#79179 仍开放；本站固定源码及真实官方tokenizer（两FP8发布相同SHA）受控非canonical 9-piece assistant、无前置assistant时复现bound差异，未观察模型generation；grammar observer为合成。作者242.24→0.0587ms是单个CPU微基准，4×4090只有旧服务15.4 tok/s观察；H20/910和候选端到端未测。',
   },
 
+
+  {
+    id:'lpm-fresh-head-load',short:'LPM 排队负载突然跳高',symptom:'SGLang 等待队列刚跨过快路径阈值，num_waiting_uncached_tokens 激增；GPU Prefill 算量、实际剩余输入和请求到达率却未同步增长，路由可能因此偏斜。',question:'这是队列真实需求增长、prefix cache 命中变化，还是 LPM 排序与负载采样采用了不同的估算口径？',
+    first:'固定实际镜像和 LPM 参数，先核对 load endpoint 的字段定义、采样时点与消费者。按 rank、request ID、排队代际追踪最近一次排序后的队首 prefix match、其余请求估算及 storage/bootstrap/chunk 队列。不能把此字段直接当 GPU 实际算量或显存。',
+    evidence:[
+      {name:'门槛与估算口径',look:'同一批合成或脱敏请求，队列长度从128到129时分别记录 prefix_indices、命中率、调度排名前后与 get_load 的 freshness；核对快路径开关、LPM 与其他策略、callback 是否实际可用。'},
+      {name:'真实执行与路由',look:'同请求/同采样窗口记录真正 Prefill 计算的 token 数、cache hit、排队/TTFT、GPU kernel、到达率、被选 rank 与替代 rank；查消费者是否读取该字段及自己的负载快照代际。'},
+      {name:'时序与负控',look:'保持 cache 及输入不变，跨阈值、全命中/零命中、tail stale、storage/bootstrap/chunk、缺 callback、非 LPM；比较 rank 后 queue 变动的合成反例与真实 scheduler 时序，不能直接宣布生产 race。'},
+    ],
+    branches:[
+      {condition:'字段在跨门槛时跳变，但实际计算 token 未同幅增加；候选镜像能复现新旧估算差异',next:'复核 #63345 固定版本及 load 实际取样调用链，确认 router/扩缩容消费者和真实调度。先隔离修正指标口径，再匹配负载验各 rank goodput 与 p95 TTFT，不能仅凭字段变小宣称优化。'},
+      {condition:'真实 Prefill 工作量、缓存未命中或到达率确实上升；或并无可对齐的采样证据',next:'沿真实请求的冷缓存、热点 rank、队列与 admission 追查；若已发生 KV 路由事件漏批，再核对缓存快照代际。缺证据时保留归因未知。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63345：128 到129条请求的负载估算跳变',href:'/radar/sglang-lpm-fresh-head-load-snapshot-contract/#report-mechanism',task:'切换请求数、LPM命中率、快路径与 callback，观察真实源码提取出的估算变化。'},
+      {stage:'公开案例',title:'固定 AST CPU 192 组合与6个边界反例',href:'/radar/sglang-lpm-fresh-head-load-snapshot-contract/#report-evidence',task:'核对 131201→129 与 tail stale 样例，理解这只是字段估算变量，不是 GPU 实测。'},
+      {stage:'动手验证',title:'负载指标到路由与服务结果的验收矩阵',href:'/radar/sglang-lpm-fresh-head-load-snapshot-contract/#report-experiments',task:'同负载重复跨门槛，关联 load 快照、实际调度、路由落点及完整请求 SLO；逐项排除采样时序。'},
+      {stage:'补充反例',title:'Router KV事件漏批：cursor追平不等于缓存树一致',href:'/radar/sglang-router-kv-snapshot-gap-repair-cursor-contract/#report-mechanism',task:'区分 engine 负载估算和 router KV 身份这两个独立失真来源。'},
+    ],
+    quiz:{context:'教学状态：合成 LPM 129 请求，每条1025 tokens、prefix match 1024。固定源码 fixture 的等待负载读数旧131201、新129；实际GPU、路由消费者未测。',question:'哪条结论有证据？',choices:[
+      {label:'生产 GPU 算量减少约1017倍，可以立刻缩容。',feedback:'读数比不是 GPU 算量比；真实执行、路由和 SLO 仍未验证。'},
+      {label:'字段估算有可复现的门槛跳变；先对齐采样、实际计算和消费者，验证影响再决策。',feedback:'正确。先验证观测口径和影响链路，才能判断容量或稳定性收益。'},
+      {label:'改变队列的合成反例说明生产 scheduler 一定存在 race。',feedback:'该反例故意破坏快照假设，真实调度时序尚未验证。'},
+    ],correct:1},
+    boundary:'#63345 开放 PR；本站选取固定提交原始 Python AST，以合成 ranker、cache/request 和 storage 复核。不是完整 engine、真实 Radix cache 或线上 replay；未证明 H20/910、router 或吞吐/延迟收益。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
