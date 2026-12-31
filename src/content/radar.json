@@ -253951,5 +253951,700 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-npu-engram-bounded-scratch-long-prefill",
+    "kind": "analysis",
+    "title": "SGLang #63338：950DT 长 Prefill OOM，Engram 为什么会出现 6 GiB 临时张量？",
+    "summary": "开放草稿只限制NPU lookup与gate临时行数，最终BF16、真实EP batch与collective不变。作者950DT isolated gate峰值下降，集成吞吐不可归因单patch；本站42 lookup边界+40实际CPU低维数学场景。",
+    "publishedAt": "2026-12-30",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "NPU/昇腾",
+      "故障分析",
+      "推理编译"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #63338 NPU Engram 长Prefill scratch上限",
+        "url": "https://github.com/sgl-project/sglang/pull/63338",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "开放草稿PR；作者950DT 32-core，完整内存/吞吐不同实验。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定旧 Engram",
+        "url": "https://github.com/sgl-project/sglang/blob/6d1222c9457ee3bd0f8b8bcb7fa3515f3337bb68/python/sglang/srt/layers/engram.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "原global buffer lookup与eager gate。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 Engram",
+        "url": "https://github.com/sgl-project/sglang/blob/377f00f81a6246832a62382b003060c2bb1d9b69/python/sglang/srt/layers/engram.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "NPU仅lookup >65536及gate >16384 token rows分块；其他路径不变。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者 gate 验证日志",
+        "url": "https://github.com/AkiYangDev/sglang/blob/a5000cb416abfa904cc27c0afcd31ce889782b64/gate.log",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "作者原始gate精度与内存记录链接；非本站设备结果。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者集成实验快照",
+        "url": "https://github.com/AkiYangDev/sglang/tree/a5000cb416abfa904cc27c0afcd31ce889782b64",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang Project",
+          "status": "attributed",
+          "note": "多PR集成及设备拓扑；不能视为单候选引擎正式发布。"
+        },
+        "publishedAt": "2026-12-30",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定候选按NPU全局lookup 65536、本地gate 16384行切片；最终BF16与collective没有缩小。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者950DT数据证明特定形态的allocator容量问题，不能当单patch通用吞吐提升。",
+        "sourceIndices": [
+          0,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "H20/910及其他950DT SKU真实兼容性、模型质量与生产稳定性未验证。",
+        "sourceIndices": [
+          0,
+          2,
+          4
+        ]
+      }
+    ],
+    "questions": [
+      "为何全局DP8的lookup scratch大于本rank？",
+      "65536/16384阈值限制的是哪个轴？",
+      "为什么单张量的量级不是整体allocator峰值？",
+      "应该怎样验收OOM缓解与吞吐？"
+    ],
+    "related": [
+      {
+        "title": "稳定性证据门与现场排障",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "硬件SKU的证据边界",
+        "path": "/radar/accelerator-sku-evidence-h20-910c-950pr-dt/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定AST与真实Torch 2.8 CPU 低维BF16 eager gate数学；合成lookup行/collective/device标签，不执行实际NPU、真实权重、allocator或通信。作者950DT数据分别归因。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "长上下文 OOM 不是只有 KV cache 或模型权重",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "开放草稿#63338针对DeepSeek V4.1 Flash resident Engram表在八张32-core 950DT的长Prefill临时内存。DP8×32768 =262144全局行，24 hash列×256宽×4B=6 GiB单FP32 lookup，去量化可能同时保留两份；gate本地32768×4×5120×4B=2.5 GiB单FP32投影。作者先限制gate后又暴露lookup 6GiB。候选只限制NPU临时行数，保留全局输出及EP batch。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4
+              ],
+              "text": "作者isolated gate allocator峰值无旋转15.63→11.25 GiB，旋转+image mask 18.23→12.60 GiB；不是整个服务显存或所有硬件。集成处理1664请求（131072输入、126976cached、4096新token、1输出），仍是多PR组合而非单patch独立验证。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "Resident 表容量与计算 scratch 需要分开预算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Engram以hash ID查表，去量化后将token相关的embedding行投影成gate key/value。全局DP buffer路径要收齐各rank IDs，owner shard计算行并合并；本地gate还需要FP32 residual、normalized dot、signed-root/sigmoid等。HBM的常驻权重、KV、FP32临时、输出、workspace和allocator保留不可合并成一个均值。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "作者32K refers 每rank每step新token，而不是单请求131K全量。8个请求×4096未缓存可组成32K/rank；DP8全局查表行是262144，不应只按本rank32K算 lookup。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "lookup 和 gate 采用独立阈值，通信及最终输出不变",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Engram 临时张量的行分块：不切通信批次、不改模型结构",
+              "caption": "按作者形状计算单个张量字节，不是allocator峰值；最终BF16及输出继续占用内存。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "nodes": [
+                {
+                  "id": "id",
+                  "label": "DP8 × 32K",
+                  "detail": "全局 262144 条ID",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "lookup",
+                  "label": "旧 lookup",
+                  "detail": "单FP32张量6 GiB",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "bf16",
+                  "label": "最终 BF16",
+                  "detail": "3 GiB，仍保留",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "rs",
+                  "label": "Reduce/Scatter",
+                  "detail": "组装后一次收敛",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "chunks",
+                  "label": "候选 lookup",
+                  "detail": "4 × 65536 行；每FP32 1.5 GiB",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "gate",
+                  "label": "旧 gate 32K",
+                  "detail": "单FP32投影2.5 GiB",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "gchunks",
+                  "label": "候选 gate",
+                  "detail": "2 × 16384，每1.25 GiB",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "cat",
+                  "label": "拼回原顺序",
+                  "detail": "input_ids/image mask随切片",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "out",
+                  "label": "EP batch 不变",
+                  "detail": "完整shape，不是减并发",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "id",
+                  "to": "lookup",
+                  "label": "旧分支"
+                },
+                {
+                  "from": "lookup",
+                  "to": "bf16",
+                  "label": "BF16转换"
+                },
+                {
+                  "from": "id",
+                  "to": "chunks",
+                  "label": "候选NPU"
+                },
+                {
+                  "from": "chunks",
+                  "to": "bf16",
+                  "label": "逐片写入"
+                },
+                {
+                  "from": "bf16",
+                  "to": "rs",
+                  "label": "仍一次 collective"
+                },
+                {
+                  "from": "gate",
+                  "to": "gchunks",
+                  "label": "按token切片"
+                },
+                {
+                  "from": "gchunks",
+                  "to": "cat",
+                  "label": "cat"
+                },
+                {
+                  "from": "cat",
+                  "to": "out",
+                  "label": "原批次"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "固定候选 _dp_global_buffer_lookup 只在rows>65536且indices.device.type==\"npu\"时提前分配最终BF16 values；zip ids_global.split(65536) 与 values.split(65536)，逐块 _owned_rows后copy。view仍保留全局rows；随后按原MAX_LEN/gatherv调用reduce-scatter，或 reduce后scatter。rows=0仍先gather再new_rows返回；不存在每片重新collective。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "Engram.gate 只在x本地行数>16384且device npu时对x、kv和可选input_ids同步切片，保持gate_basis，递归走同一gate，小片按顺序torch.cat。旧engram_gate内部FP32 dot、residual、旋转query和image mask不变；投影前的wkv、EP batch及scheduler没有变。其他设备不触发新增分块。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "单张量算术、真实CPU数学和作者NPU数据分别看",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者全宽形状的单个临时量级（GiB，非峰值）",
+              "columns": [
+                "项",
+                "旧",
+                "候选"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "lookup FP32一份",
+                    "262144×24×256×4 =6",
+                    "65536×24×256×4 =1.5"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "lookup 最终 BF16",
+                    "3",
+                    "3"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "gate FP32一份",
+                    "32768×4×5120×4 =2.5",
+                    "16384×4×5120×4 =1.25"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者gate allocator峰值，无旋转",
+                    "15.63",
+                    "11.25"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者gate allocator峰值，旋转+image mask",
+                    "18.23",
+                    "12.60"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "本站固定base/head AST执行真实 _dp_global_buffer_lookup、gate和engram_gate。lookup 40常规+2定向用小维合成owned rows及gather/reduce-scatter/scatter spy；262144→4×65536，仍1次全局gather/1次reduce-scatter；65537非MAX→65536+1仍reduce/scatter；缺非MAX全局长度两版抛错。CPU标签不分块，空输入先gather再返回。没有真实device、owner分片或表去量化。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "Gate 40组使用Torch 2.8 CPU真实eager gate math、低维BF16 [T,2,4]及投影 [T,12]；仅device标签模拟NPU触发切片，涵盖空、16384、16385、32768、32769行，有无旋转和image mask。旧新torch.equal全部通过，输入/kv和mask保持；32769→16384+16384+1。不能以小维CPU证明950DT实际大维精度或模型效果。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "省临时行数不是减少常驻显存，更不等价提升吞吐",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "lookup新路径仍完整预分配3GiB BF16并保留ids，片内 _owned_rows可能同时分配两份FP32及BF16；gate parts和cat输出存在额外存活重叠。单张量改为1/4或1/2不等于整体峰值按比例下降。实际allocator峰值需匹配上下文、存量和形态，记录 reserved/allocated。"
+            },
+            {
+              "type": "table",
+              "caption": "作者后续集成：两臂都包含本Engram文件，同时改变#63113和#63114；新token/s/卡",
+              "columns": [
+                "每rank clients",
+                "DP0 scheduler tiled→single",
+                "全client窗口 tiled→single"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "48",
+                    "16039.16→13808.10 (-13.91%)",
+                    "9141.72→9609.15 (+5.11%)"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "112",
+                    "15936.97→18638.30 (+16.95%)",
+                    "9996.63→10258.06 (+2.62%)"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4
+              ],
+              "text": "48客户端窗口中DP2供给不足，一次8.146s步；另有tiled 17.435s在选窗外。112客户端两次均10个full intervals，每rank327680新token；scheduler窗口排除启动/排空，全client收益更小。由于Engram相同，绝不能称这些吞吐差为Engram patch收益。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "运维现场：先区分哪一条内存峰值曲线撞线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "固定镜像与硬件精确SKU（作者950DT 32-core，不等于其他950DT 28-core/PR/H20/910），按rank记录resident表与KV、global_dp_buffer_len、本地new tokens、hash columns/dim、gate hc_mult/hidden_size、quant dtype、MAX_LEN/gatherv与真实lookup backend。若OOM落在_owned_rows dequant，查global行；若gate residual/rotation/mask，查local行。不要盲目下调context或cache占用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "将alloc peak和reserved、graph workspace、lookup slice计数、collective次数、step wall、queue和完整输出同时记录；跨过65536/16384边界及最后1行，不改变EP/DP真实负载和实际API入口；精度、long/mixed context、不同rank饥饿、故障恢复须另验。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "从形状边界到真实整机容量再到服务SLO",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离对照",
+              "columns": [
+                "实验",
+                "对照",
+                "验收依据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "lookup",
+                    "65535/65536/65537/262144；NPU/其他设备；MAX_LEN/非MAX",
+                    "行顺序、owner mask、真实collective一次、最终BF16容量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "gate",
+                    "16384/16385/32768/32769，rotation/image mask/空",
+                    "实际完整宽度逐token误差、输入与KV不变、尾行不丢"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "设备内存",
+                    "旧/仅gate/两者；相同resident权重与cache/graph",
+                    "matching allocated/reserved、峰值时间、长负载完成率"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "性能与可靠",
+                    "每rank供给、等形态冷/热及故障负控",
+                    "p95 TTFT/TPOT、new-token goodput、完整响应、回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：张量完整性、显存峰值、完整服务、版本",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前公开草稿与本站fixture",
+              "columns": [
+                "门",
+                "已有",
+                "缺口"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "张量语义",
+                    "作者30 950DT gate case；本站CPU低维数学和合成lookup",
+                    "目标真实owner分片/quant/多模态/全宽模型质量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "峰值",
+                    "作者isolated gate及八NPU组合容量",
+                    "目标卡镜像真实allocator及mixed load"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "作者组合1664条完成/长度；client窗口独立",
+                    "单patch匹配性能、完整业务质量、反例与稳定性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                },
+                {
+                  "cells": [
+                    "交付",
+                    "开放草稿，部分CI跳过",
+                    "最终合并版本、独立灰度/回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "实际生产兼容性仍待验证",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "固定 base 6d1222c9457ee3bd0f8b8bcb7fa3515f3337bb68，候选head 377f00f81a6246832a62382b003060c2bb1d9b69。本站用真实Python AST、Torch CPU低维eager gate和合成lookup、假device/collective spy；没有NPU、实际设备显存、通信或真实权重。作者集成多个PR，初次run未具备连续满批便不报告稳态吞吐；后续比较两臂Engram相同。950DT 32-core结果不外推到H20/910/其他SKU。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
