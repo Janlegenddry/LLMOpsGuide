@@ -262664,5 +262664,811 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-kimi-k3-empty-response-xtml-eof-gates",
+    "kind": "analysis",
+    "title": "vLLM #79210：Kimi K3 HTTP200且生成了token，为什么仍可能没有有效回答？",
+    "summary": "禁工具公开文本、EOF未提交/已提交工具、length结构标记三类空响应。实际regex parser 280组、28禁工具组合、24恢复函数、288 serving guard；auto仍有两类stream/nonstream内容差异。K3非K3.2，未测真实模型/GPU。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79210 Kimi K3 empty response修复候选",
+        "url": "https://github.com/vllm-project/vllm/pull/79210",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "OPEN；作者描述stream/nonstream空响应三类，候选四个源码文件；未见随PR新增测试文件。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 KimiK3Parser",
+        "url": "https://github.com/vllm-project/vllm/blob/afd85c20444aa718cbe81e6161d54b2bce15e656/vllm/parser/kimi_k3.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "禁工具仍extract的旧分支。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 KimiK3Parser",
+        "url": "https://github.com/vllm-project/vllm/blob/dce12d4f44d4605e42b6c73dcdcef7011014d863/vllm/parser/kimi_k3.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "禁工具bypass、EOF finalize与structural-only recovery。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 Kimi K3 reasoning parser",
+        "url": "https://github.com/vllm-project/vllm/blob/afd85c20444aa718cbe81e6161d54b2bce15e656/vllm/reasoning/kimi_k3_reasoning_parser.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "strip response wrapper严格切片，可能丢后置公开text。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 Kimi K3 reasoning parser",
+        "url": "https://github.com/vllm-project/vllm/blob/dce12d4f44d4605e42b6c73dcdcef7011014d863/vllm/reasoning/kimi_k3_reasoning_parser.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "context-aware partial wrapper抑制及后置公开文本保留。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧工具解析器",
+        "url": "https://github.com/vllm-project/vllm/blob/afd85c20444aa718cbe81e6161d54b2bce15e656/vllm/tool_parsers/kimi_k3_tool_parser.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧nonstream tool extraction和增量调用。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选工具解析器",
+        "url": "https://github.com/vllm-project/vllm/blob/dce12d4f44d4605e42b6c73dcdcef7011014d863/vllm/tool_parsers/kimi_k3_tool_parser.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "未提交候选EOF恢复、已提交工具不重放/不虚构闭合。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 Chat Completions serving",
+        "url": "https://github.com/vllm-project/vllm/blob/dce12d4f44d4605e42b6c73dcdcef7011014d863/vllm/entrypoints/openai/chat_completion/serving.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "stream/non-stream length且zero semantic、未stream tools才恢复结构标记；真空非流式显式空string。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定候选分开禁工具bypass、EOF未提交回收、length且zero semantic结构恢复，已提交tool不重放。",
+        "sourceIndices": [
+          1,
+          2,
+          4,
+          6,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "真实parser合成70 auto状态仍有committed truncated与malformed no-name两类共10个stream/nonstream content差异；不等于全协议一致。",
+        "sourceIndices": [
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实模型、完整server隐私及SSE/工具业务、目标设备未验；K3.2非本PR目标。",
+        "sourceIndices": [
+          0,
+          2,
+          4,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "completion_tokens大于零而content空为什么不是GPU必然故障？",
+      "禁用tools时为何不能先extract后丢？",
+      "EOF未提交与已提交截断怎样区分？",
+      "结构标记恢复为什么不是有效业务答案？"
+    ],
+    "related": [
+      {
+        "title": "SGLang流式工具解析边界",
+        "path": "/radar/sglang-deepseek-streaming-invoke-tail-cursor/"
+      },
+      {
+        "title": "工具parser名称协议",
+        "path": "/radar/sglang-tool-parser-unknown-name-literal-tag-contract/"
+      },
+      {
+        "title": "现场排查",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定公开K3 parser源码与实际server recovery if AST，真实regex库、合成公开文本和等构protocol/假tokenizer；无完整推理server、真实模型或GPU。隐私测试只含虚构sentinel和标记。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "不是所有空答复都是模型没生成，也不是恢复几个标记就算业务成功",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "vLLM #79210针对Kimi K3（不是K3.2 Flash的重量发布或兼容证明）的XTML Chat Completions空语义响应：HTTP200、completion_tokens>0，但content/reasoning/tool_calls可能均空。候选分别处理禁用tools时被抽掉的公开XTML、未提交的EOF缓存、length截断时纯结构标记。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "独立实际固定解析方法CPU复验280种raw tool-parser场景，另28个禁用tools的nonstream组合、24个结构恢复函数与288个真实server条件段。70个auto模式raw parser对照中，候选nonstream结果50项变化、stream15项变化；60/70的content一致，另外10项仍不一致（已提交但截断，及缺工具名的malformed call）。不能泛称流式/非流式全部语义一致。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "区分模型输出长度、解析器状态、协议终态、业务语义",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "原始detokenized输出可能包含XTML response与tools结构。Reasoning parser先分隔公开回复与内部reasoning；tool parser再根据工具策略抽取call与args。若禁用工具时仍抽取后丢弃tool_calls，或EOF留在parser缓冲区，completion_tokens仍计入但客户端没有内容。用户不需要隐藏推理内容；保护include_reasoning=False优先。"
+            },
+            {
+              "type": "table",
+              "caption": "三类不同边界",
+              "columns": [
+                "问题",
+                "候选措施",
+                "仍不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "禁tools",
+                    "绕开工具抽取，保留公开response后文本",
+                    "公开tool语法不等于可执行调用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "EOF截断",
+                    "仅未提交候选可回收公开片段，已发增量不重放",
+                    "半截JSON仍不完整"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "长度极短",
+                    "length且zero semantic时恢复已生成结构标记",
+                    "标记非真实答案；不可泄漏隐藏reasoning"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "按公开区、工具commit与结束原因做三层约束",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "HTTP200与completion_tokens>0为什么会出现空响应？",
+              "caption": "固定候选XTML控制与synthetic公开文本、无真实模型生成。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "raw",
+                  "label": "Engine已生成tokens",
+                  "detail": "XTML结构与公开内容",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "reason",
+                  "label": "Reasoning parser",
+                  "detail": "分区；保留隐私边界",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "off",
+                  "label": "Tools disabled",
+                  "detail": "不调用tool extraction",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "on",
+                  "label": "Tools enabled",
+                  "detail": "解析公开工具调用",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "eof",
+                  "label": "EOF未提交候选",
+                  "detail": "可恢复public text",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "committed",
+                  "label": "已发工具增量",
+                  "detail": "不可重放；不伪造JSON闭合",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "length",
+                  "label": "length+zero semantic",
+                  "detail": "仅结构标记恢复",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "end",
+                  "label": "HTTP响应/终态",
+                  "detail": "业务有效性另验",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "raw",
+                  "to": "reason",
+                  "label": "parser"
+                },
+                {
+                  "from": "reason",
+                  "to": "off",
+                  "label": "none/无tools"
+                },
+                {
+                  "from": "off",
+                  "to": "end",
+                  "label": "公开text"
+                },
+                {
+                  "from": "reason",
+                  "to": "on",
+                  "label": "auto"
+                },
+                {
+                  "from": "on",
+                  "to": "eof",
+                  "label": "未commit"
+                },
+                {
+                  "from": "on",
+                  "to": "committed",
+                  "label": "已commit"
+                },
+                {
+                  "from": "eof",
+                  "to": "end",
+                  "label": "公开部分"
+                },
+                {
+                  "from": "reason",
+                  "to": "length",
+                  "label": "仅length边界"
+                },
+                {
+                  "from": "length",
+                  "to": "end",
+                  "label": "不代表有效答案"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "候选_tools_disabled：未声明tools或tool_choice=none即绕开抽取，保留已由reasoning parser处理的公开content。_strip_content_wrapper保留已关闭response后的公开text并抑制部分wrapper。不同于直接把完整raw输出抛给用户。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                5,
+                6
+              ],
+              "text": "工具开启时parse_delta仅在finished且state.reasoning_ended后调用finalize_streaming。未提交候选可恢复public text；若增量tool index已发，不重新输出原始工具语法，不伪造JSON/标签闭合。exactly-once是客户端/调用层验收，不等同parser已解决。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                7
+              ],
+              "text": "serving对stream与nonstream的真实if段要求finish_reason=length、尚无语义输出、无工具已发等；helper只匹配结构标记。include_reasoning=False对reasoning标记保留隐私；公开response-wrapper标记可被恢复，但其存在本身不代表业务答案。真空nonstream显式content空字符串。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实际 regex parser + 真实server guard CPU控制验证，非完整OpenAI server",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "本站使用Mac Python3.9的真实regex库（2026.1.15），载入固定旧/新KimiK3ToolParser类方法，等构协议对象、合成字符串、假tokenizer与deterministic tool ID，工具不真实执行。14场景×4 tool policy×5 chunk=280组合，direct tool parser仅看已公开区文本。另仅对none/omitted两类跑实际nonstream composition方法和response wrapper，共28组，24组actual recovery helper，288个actual serving if AST（12 raw×2 include×2 finish原因×3既有语义状态×2 stream/non）。总620个状态，不等价完整服务测试。"
+            },
+            {
+              "type": "table",
+              "caption": "公开区的合成反例，auto模式各5种chunk",
+              "columns": [
+                "场景",
+                "旧",
+                "候选",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "response后未完成工具prefix",
+                    "stream/nonstream均空",
+                    "两模式保留public prefix",
+                    "不是工具调用完成"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整 example工具",
+                    "有效JSON",
+                    "相同JSON/工具名/顺序",
+                    "正常控制例"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "第二个调用未开始完整",
+                    "第一有效call，尾部丢失",
+                    "回收第二公开prefix",
+                    "未伪造第二call"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "已提交tool但参数截断",
+                    "stream args不完整",
+                    "stream不重放，nonstream可返回raw公共片段",
+                    "stream/nonstream内容仍不一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "无工具名且tools channel闭合",
+                    "两模式空",
+                    "nonstream回收raw，stream仍空",
+                    "剩余差异"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    5,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "text": "24/28禁用工具nonstream组合产生变化，例如有公开文字Hello及后续工具格式：旧只返回Hello，候选保留公开工具语法但calls仍为空。70个auto raw组中10组content不一致（两场景各5），其他60同content不代表终态、工具args或完整服务全部一致。回收后置raw的价值是让调用方看到发生了什么，并不让半截工具成为可执行业务。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                7
+              ],
+              "text": "真实serving gate合成288组，无实际隐藏思维内容（只用虚构sentinel与结构标记）；所有include_reasoning=False的测试未恢复reasoning字段，sentinel未恢复，已有正常content不被覆盖。长度截断且空语义的16状态恢复标记（stream/nonstream合计）；stop、已存在content或已工具commit负控不触发。仅局部helper及if行为，不声称整个真实server无泄漏。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "恢复可诊断公开片段与保证工具可执行，是不同目标",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                6,
+                7
+              ],
+              "text": "结构标记也可能被标成content，而模型并没给业务答案；必须在监控建立有效输出判据，不以非空字符串替代有效语义。对已emit tool index的增量截断，不能重复工具、补造参数或输出隐藏reasoning；客户端应验证终态和完整合法参数，不执行不完整调用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                6,
+                7
+              ],
+              "text": "作者PR只有四个源码文件改动；未得到真实GPU模型输出、完整streaming/nonstreaming integration、工具路由、安全测试或目标H20/910。本站结果支持几个机制并指出尚有差异，不等同Kimi模型自身能力或K3.2适配。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "HTTP 200 空响应排查：按同请求观察原始token→公开语义→终态",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                6,
+                7
+              ],
+              "text": "固定模型及checkpoint、实际engine/renderer/tokenizer、工具与reasoning parser、模板、include_reasoning/工具策略、输入与max_tokens、stop/length终态。仅用合规脱敏的公开输出与结构标签、计数及诊断日志；不要记录或返回隐藏推理内容。分别对齐raw output非空、解析后content/reasoning/tool_calls（仅允许公开）、增量tool index及参数状态、finish_reason、SSE完整终态。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                6,
+                7
+              ],
+              "text": "同真实业务输入测试禁用tools、auto/required、流/非流、极短budget、截断与完整跨chunk工具、实际模型输出；分别记录有效答案率、合法工具call率、finish reason、完整SSE、p95 TTFT/TPOT和goodput，确保无重复执行/错误工具/隐私回归，再独立灰度与回滚。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "完整工具/已提交截断/未提交截断是三类不同验收",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "负控与判定",
+              "columns": [
+                "条件",
+                "真实动作",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "工具关闭",
+                    "相同公开response尾部，none/无声明，流/非流",
+                    "不产生工具调用，不吞公开可读内容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整工具",
+                    "含JSON/string/重复key、分chunk",
+                    "调用名/顺序/合法参数一致，业务恰一次"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "EOF截断",
+                    "未commit/已commit/ns与stream差异",
+                    "仅公开未提交片段恢复；不补造闭合、无可执行半截"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "length & privacy",
+                    "仅结构、正常公开文本、include_reasoning false、stop",
+                    "只符合guard时恢复；无隐藏推理；终态/语义单独判定"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    4,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：公开语义、工具完整性、隐私终态、真实服务",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "已有证据与缺失",
+              "columns": [
+                "门",
+                "已有",
+                "尚缺"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "公开语义",
+                    "28禁用nonstream、raw工具矩阵",
+                    "完整reasoning/renderer与tokens路径、stream组合"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "工具语义",
+                    "实际parser及10组仍有content差异",
+                    "真实token输出、业务合法tool、不重复执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "终态隐私",
+                    "24 helper/288 if合成负控",
+                    "完整HTTP/SSE、实际include flag与敏感内容隔离评审"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "部署",
+                    "固定OPEN候选",
+                    "正式版本、实际K3目标设备、质量/SLO及回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "公开的是K3 parser候选，不是K3.2 Flash权重或性能公告",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                4,
+                6,
+                7
+              ],
+              "text": "固定base afd85c20444aa718cbe81e6161d54b2bce15e656、head dce12d4f44d4605e42b6c73dcdcef7011014d863。本站没有加载Kimi权重、真实tokenizer、完整server或客户端、GPU；只做CPU AST/source真实parser/control与合成文本。不要声称此PR修复K3.2或证明完整隐私/工具协议。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
