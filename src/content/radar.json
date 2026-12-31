@@ -274207,5 +274207,803 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-dbo-microbatch-first-error-handoff-abort",
+    "kind": "analysis",
+    "title": "vLLM DBO 微批失败为何整服务Hang：Event接棒、first error和join退场",
+    "summary": "OPEN #77825：微批失败兄弟仍Event.wait，caller Thread.join挂住。70组真实固定Python线程执行验证模型、启动与cleanup异常、同runner复用；远端collective仍需独立超时/恢复。作者GPU实测属旧head。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #77825 OPEN候选",
+        "url": "https://github.com/vllm-project/vllm/pull/77825",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "当前独立CPU验证，早期H20-3e/H200真实GPU与服务分别旧commit，未重跑。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选UBatchContext",
+        "url": "https://github.com/algebra-MCX/vllm/blob/34cc68791171dbd737fb2425c067b106325bb0bf/vllm/v1/worker/ubatching.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "首次失败、Event、Barrier、清理、重新建状态。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base UBatchContext",
+        "url": "https://github.com/vllm-project/vllm/blob/49130c548905a096cc70e91a16de356e1ac4b834/vllm/v1/worker/ubatching.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧CPU间交接，缺共享abort。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选UBatchRunner",
+        "url": "https://github.com/algebra-MCX/vllm/blob/34cc68791171dbd737fb2425c067b106325bb0bf/vllm/v1/worker/gpu/ubatch_utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "线程入口与finish、pending、stack、first failure。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定base UBatchRunner",
+        "url": "https://github.com/vllm-project/vllm/blob/49130c548905a096cc70e91a16de356e1ac4b834/vllm/v1/worker/gpu/ubatch_utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧错误选择与join。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "微批Worker regression",
+        "url": "https://github.com/algebra-MCX/vllm/blob/34cc68791171dbd737fb2425c067b106325bb0bf/tests/v1/worker/test_gpu_ubatch_slicing.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "实际GPU test，当前作者未复跑。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "DeepEP HT serving regression",
+        "url": "https://github.com/algebra-MCX/vllm/blob/34cc68791171dbd737fb2425c067b106325bb0bf/tests/entrypoints/e2e/serve/test_dbo_failure.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "注入microbatch expert compute失败并检查client/server退出。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "早期原PR #64718",
+        "url": "https://github.com/vllm-project/vllm/pull/64718",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "H200 A/B及旧stack，当前#77825独立替换。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "first failure保存，CPU event与startup barrier唤醒，线程退场后finish报告原错误。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "70组真实本地线程使用固定源方法、stub GPU与模型，原错误及同runner复用通过。",
+        "sourceIndices": [
+          1,
+          3,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "current head真实GPU、分布式collective、生产恢复与资源清理待验证。",
+        "sourceIndices": [
+          0,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "一个微批失败为什么另一个会一直等待？",
+      "first error如何穿过cleanup？",
+      "为什么本地线程退场不代表远端collective取消？",
+      "如何验收同runner复用及服务恢复？"
+    ],
+    "related": [
+      {
+        "title": "MoRIIO终态与peer恢复",
+        "path": "/radar/vllm-moriio-write-terminal-failure-peer-recovery/"
+      },
+      {
+        "title": "稳定性故障地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定候选Python真实线程/事件/barrier、合成GPU device/stream和模型；作者不同版本H20-3e/H200记录独立，非生产数据。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "一个 microbatch OOM，为什么整个服务像挂死而不是返回异常？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "vLLM #77825 OPEN修复DBO双微批：一个线程失败，兄弟在下一次CPU handoff等不到信号，caller finish()的Thread.join()不结束。候选记录first error并唤醒本地CPU Event、break startup barrier，线程退场后向上报告原异常。远端已发collective仍可能等超时。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                5,
+                6
+              ],
+              "text": "当前候选作者只做CPU线程与静态；较早H20-3e/H200上测试不能直接算当前head生产验收。本站真实读取固定候选UBatchContext、make_ubatch_contexts、begin_capturable_run实际方法，用threading.Event/Barrier/Thread真实并发，70组注入包括startup、模型yield前后、cleanup异常及同runner复用；GPU device/stream/模型和通信均stub。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "DBO把计算与通信交错，但CPU接棒仍是严格协议",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "模型双微批各线程拥有独立forward context，只允许一个线程接管当前GPU控制；在EP all-to-all阶段yield切换兄弟。若线程A失败，线程B仍在Event.wait且没人再set，caller join自然等待不结束。已有错误变量不等于错误能返回。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                7
+              ],
+              "text": "要分开本地手交/启动barrier和已提交GPU/网络任务。CPU唤醒只能结束本地Python等待、不能取消已经发出的RDMA或collective；远端rank可以在transport timeout前一直等。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "first-error保存、两类等待解除、释放注册、下轮复用",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "DBO微批故障：先令本地兄弟线程退出，错误才可能被finish交付",
+              "caption": "不是直接杀GPU任务或让远端collective立刻取消；共享abort state只覆盖本地事件和barrier。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "runner",
+                  "label": "UBatchRunner",
+                  "detail": "两微批、每次一线程",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "a",
+                  "label": "microbatch 0",
+                  "detail": "compute/comm handoff",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "b",
+                  "label": "microbatch 1",
+                  "detail": "等待另一个线程接棒",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fault",
+                  "label": "任一微批异常",
+                  "detail": "先记录第一个错误",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "abort",
+                  "label": "shared abort state",
+                  "detail": "set CPU events + abort barrier",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "wake",
+                  "label": "兄弟从wait醒来",
+                  "detail": "或捕获startup failure",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "join",
+                  "label": "finish join",
+                  "detail": "线程全部退出后原异常",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "reset",
+                  "label": "下一轮新状态",
+                  "detail": "broken barrier reset",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "neutral"
+                },
+                {
+                  "id": "peer",
+                  "label": "远端已发collective",
+                  "detail": "仍可能等transport timeout",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "runner",
+                  "to": "a",
+                  "label": "启动"
+                },
+                {
+                  "from": "runner",
+                  "to": "b",
+                  "label": "启动"
+                },
+                {
+                  "from": "a",
+                  "to": "b",
+                  "label": "yield"
+                },
+                {
+                  "from": "b",
+                  "to": "a",
+                  "label": "yield"
+                },
+                {
+                  "from": "a",
+                  "to": "fault",
+                  "label": "注入"
+                },
+                {
+                  "from": "b",
+                  "to": "fault",
+                  "label": "注入"
+                },
+                {
+                  "from": "fault",
+                  "to": "abort",
+                  "label": "首次错误"
+                },
+                {
+                  "from": "abort",
+                  "to": "wake",
+                  "label": "唤醒/破barrier"
+                },
+                {
+                  "from": "wake",
+                  "to": "join",
+                  "label": "可本地join"
+                },
+                {
+                  "from": "join",
+                  "to": "reset",
+                  "label": "下轮可复用"
+                },
+                {
+                  "from": "b",
+                  "to": "peer",
+                  "label": "已发通信"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "共享_UBatchAbortState.abort在lock下保留首个(ubatch_id, BaseException)，set所有cpu_events并ready_barrier.abort；后续异常不覆盖。check从原error raise UBatchAbortedError。_wait_for_turn在Event.wait前后都check，_cpu_yield在唤醒兄弟前也check；已开跑的GPU kernel不是这里控制的。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3
+              ],
+              "text": "UBatchContext.__enter__先注册thread id与context，barrier之后wait、restore；异常则abort、unregister后raise，因为enter失败不会自动调用exit。__exit__先保存模型异常再unregister，recv_hook异常再次abort不能覆盖已保存的首错，finally clear wait/set signal。此处不承诺其它stack.close异常也绝不能覆盖首错；本站未注入stack清理异常。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4
+              ],
+              "text": "实际Runner入口catch BaseException调用abort含device setup；begin中barrier.wait吞BrokenBarrierError但finish仍join线程；finally清_pending_finish及ExitStack，完整退场后读取first failure并用RuntimeError chained original cause；正常则合并每微批输出。make_ubatch_contexts每轮新abort state与CPU events，broken barrier reset；原runner可以复用须确认上一轮确实退出。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "区分当前head与以前GPU结果",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "本站真实Python线程控制70组",
+              "columns": [
+                "故障",
+                "实际结果",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "60 model：0/1失败微批×0/1/2次yield×cleanup异常开关×5重复",
+                    "原RuntimeError cause保留，driver在2s watchdog内返回",
+                    "模型/stream stub，非2秒性能SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "10 startup device setup异常（第0/1次调用×5）",
+                    "原device setup cause保留，break barrier，driver返回",
+                    "真实启动barrier但不实际GPU设备初始化"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "同一runner复用（每场景）",
+                    "两微批返回[0,1]，pending清空，thread/context映射清",
+                    "无真实GPU/DP/EP/collective"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "作者旧GPU证据（不是当前head）",
+              "columns": [
+                "版本/场景",
+                "结果",
+                "限制"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "H20-3e 前序 parent c80ddb4cfb",
+                    "worker watchdog sibling Event.wait/caller join，55.89s测试失败",
+                    "测试耗时不等于故障耗时"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "H20-3e 前序 fix 025fe1a5d8",
+                    "97 worker/buffer/TP测试通过；真实DeepEP HT注入，client错误且server150s内退出",
+                    "DP2 EP2 BF16 eager，作者base模型替代Chat；资源tracker仍报告1 semaphore/3 shared mem"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "H200 更早#64718",
+                    "client旧150s timeout→错误；peer rank receive约202s两次→101s一次",
+                    "旧stack，远端等待仍未立即取消"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3
+              ],
+              "text": "当前head作者报告独立CPU harness 100 threaded handoffs、200真实thread isolated cycles，以及 Ruff/compile/diff通过；GPU worker与DeepEP serving未重跑。本站70组是独立实际Python方法执行，不是作者用例重新声明，未运行GPU负载。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "首错误保留不是远端通信具备全局取消能力",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                7
+              ],
+              "text": "lock保护first failure；兄弟收到UBatchAbortedError或BrokenBarrierError不替换已记录的模型异常，但同时发生的两个真正故障只保留最先记录者。收尾hook仍可能报错；需要留存各rank原始日志及线程栈。stack.close或线程中真正GPU/网络阻塞并未被该CPU event机械地解除。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6,
+                7
+              ],
+              "text": "作者旧H200 peer receive timeout缩短但仍约101秒；恢复/重启应核验相同communicator、实际源/目标rank、完整资源清理和下一请求。不将线程退出等价GPU可继续服务；候选无完整当前head真机证据。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "让DBO故障定位不再只依赖GPU利用率与重启",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线证据门",
+              "columns": [
+                "层",
+                "观察",
+                "不可替代"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "本地handoff",
+                    "同engine世代、微批id、first error、Event.wait、finish join、startup/cleanup阶段",
+                    "设备低利用率不是通信根因"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "远端通信",
+                    "真实DP/EP/TP rank、已提交collective、backend、peer timeout、资源释放",
+                    "本地abort不能替代真实通信终止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "请求与恢复",
+                    "HTTP/stream具体失败、完整输出、SLO、同runner下一请求和资源",
+                    "不只看错误日志或进程退出"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "独立变更",
+                    "镜像版本、当前head真机复验、灰度/回滚",
+                    "早期测试不得当现版本"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "在隔离环境验证两类线程故障与真实通信边界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实验矩阵",
+              "columns": [
+                "注入",
+                "观察",
+                "条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "任一微批before/after yield、startup前barrier",
+                    "first error、兄弟join、映射清理",
+                    "有界退出且错误正确"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "recv_hook cleanup错误 & reuse",
+                    "首错误与secondary、pending、barrier reset",
+                    "同runner真正下一轮"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "GPU expert compute失败 / peer timeout",
+                    "本地与跨rank独立终态、GPU/CPU资源",
+                    "真实目标backend，故障隔离并回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "固定正常服务对照",
+                    "完整token、TTFT/TPOT、goodput",
+                    "不以CPU线程fixture代替结果"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "三层证据独立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前验收",
+              "columns": [
+                "层",
+                "已有",
+                "待验"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "CPU线程",
+                    "70实际thread本地对照；作者隔离CPU",
+                    "真实系统调度与其它异常场景"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "GPU与分布式",
+                    "作者较早H20-3e/H200",
+                    "当前head、目标H20/Ascend、已发collective"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "生产恢复",
+                    "无本站生产数据",
+                    "真实负载错误隔离、资源清理、SLO及回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选非正式修复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "text": "固定head 34cc68791171dbd737fb2425c067b106325bb0bf，base 49130c548905a096cc70e91a16de356e1ac4b834。当前CPU实证直接执行固定context/runner方法并发线程；GPU device/stream、模型及context manager stub，不运行真实GPU/通信。作者早期真实测试不同版本。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
