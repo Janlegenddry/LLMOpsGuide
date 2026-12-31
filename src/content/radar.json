@@ -276834,5 +276834,845 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-mooncake-two-plane-circuit-breaker-recovery",
+    "kind": "analysis",
+    "title": "昇腾 Mooncake KV Pool 熔断：Master 健康为何仍持续超时？双平面恢复",
+    "summary": "作者910B4旧commit外部缓存故障后续约18.4s→0.31s；首次仍13.110s。固定当前OPEN #26147真实Python状态机，36组、480事件、288断言，分开master、peer、session、真实恢复与业务SLO。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "NPU/昇腾",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "故障 #25500",
+        "url": "https://github.com/vllm-project/vllm-ascend/issues/25500",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "A2/910B3原始故障：master不可用或peer死后TTL未到。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 #26147 OPEN",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/26147",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "作者早期b656cb8的910B4真实故障注入；当前head已演进。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前固定双平面状态机",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/05420a251591ef32f857ece82b525be23628a808/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/circuit_breaker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "pending集合、session_start/transfer区分，实际锁和配置校验。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前固定Mooncake backend",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/05420a251591ef32f857ece82b525be23628a808/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/mooncake_backend.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "分类、exists、短路返回、session cleanup和timeout注入。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "base固定Mooncake backend",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/616e6124c3dc560601cbfcd80bd0e7fc40d1af09/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/backend/mooncake_backend.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "原exists及get/put路径。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前固定LookupKeyClient",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/05420a251591ef32f857ece82b525be23628a808/vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/lookup_key.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "ZMQ timeout及config读取。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "当前diff与验证范围",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/26147/files",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "当前新增状态机、单测、Mooncake backend、lookup及scheduler config。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选单测",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/05420a251591ef32f857ece82b525be23628a808/tests/ut/distributed/ascend_store/test_circuit_breaker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Ascend",
+          "status": "attributed",
+          "note": "实际状态机、错误分类及mock backend覆盖。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "metadata与transfer独立恢复；session建立不证明字节已传回。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "早期作者910B4匹配故障注入中后续等待下降，但首次并非零等待。",
+        "sourceIndices": [
+          0,
+          1
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "当前候选实际目标卡、P/D和多进程恢复、正确性与SLO仍需独立验证。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          5,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "Master能回答为什么get仍失败？",
+      "为何session成功不关闭熔断？",
+      "超时配置与故障熔断区别是什么？",
+      "怎样验证重算不会造成二次故障？"
+    ],
+    "related": [
+      {
+        "title": "KV缓存故障域",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "CPU抢占写回复用",
+        "path": "/radar/vllm-cpu-kv-preemption-spill-reuse-order-jobs/"
+      },
+      {
+        "title": "MoRIIO写终态",
+        "path": "/radar/vllm-moriio-write-terminal-failure-peer-recovery/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开作者早期910B4故障注入、当前固定Python状态机及AST/CPU验证；不代表当前head真机或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "不能让每个请求为外部缓存故障重复支付超时",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "作者#25500在Ascend 910B3/TP1，外部Mooncake故障时每请求10–12s，健康约1.7s。#26147候选让连续故障触发进程内双平面熔断，冷却后单探针；master还能返回exists hit并不证明真实KV get成功。早期910B4作者注入中后续请求约18.4s→0.31s，但首次仍13.110s，不能承诺所有故障无损。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "源码当前head 05420a251591ef32f857ece82b525be23628a808 已从原描述的transfer_probe_armed演进为pending_recovery集合与armed_probes，并分开metadata、session_start、transfer。作者旧硬件实测、当前源码、本站CPU mock控制三个证据层分开。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "Master还活着为什么请求却反复超时",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                4
+              ],
+              "text": "master提供key存在信息，存储peer负责真实RDMA/SDK数据传输。独立client掉线后、client_ttl未过，master仍可能返回旧key位置。load_async + recompute在原故障中反复调度失败get；不能将缓存命中率、master健康或端口可连等价真实字节读回。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                6
+              ],
+              "text": "原issue 910B3的健康约1.7s和候选910B4的健康0.24–0.27s来自两个不同环境，不做横向倍数。候选只覆盖MooncakeBackend；其它backend只是接口兼容。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "双平面恢复，不是简单按成功RPC清零",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "元数据命中不证明后端可以取回KV",
+              "caption": "单个实例内双平面状态机；进程是否共享、配置路径、完整业务等另验。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "request",
+                  "label": "推理请求",
+                  "detail": "prefix lookup",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "lookup",
+                  "label": "Master exists",
+                  "detail": "可能仍返回hit",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "peer",
+                  "label": "Storage peer",
+                  "detail": "get/put/range",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "breaker",
+                  "label": "双平面熔断",
+                  "detail": "独立计数/待恢复",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "local",
+                  "label": "本地重算/失败",
+                  "detail": "按真实policy",
+                  "column": 0,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "session",
+                  "label": "session start",
+                  "detail": "不等于byte transfer",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "pending",
+                  "label": "pending recovery",
+                  "detail": "元数据+数据",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "probe",
+                  "label": "单探针",
+                  "detail": "cooldown, follow-up",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "load",
+                  "label": "恢复缓存",
+                  "detail": "实际正确性/SLO",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "kv"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "request",
+                  "to": "lookup",
+                  "label": "查key"
+                },
+                {
+                  "from": "lookup",
+                  "to": "peer",
+                  "label": "hit后读"
+                },
+                {
+                  "from": "lookup",
+                  "to": "breaker",
+                  "label": "RPC错误"
+                },
+                {
+                  "from": "peer",
+                  "to": "breaker",
+                  "label": "传输错误"
+                },
+                {
+                  "from": "breaker",
+                  "to": "local",
+                  "label": "快速拒绝"
+                },
+                {
+                  "from": "breaker",
+                  "to": "probe",
+                  "label": "冷却"
+                },
+                {
+                  "from": "probe",
+                  "to": "session",
+                  "label": "会话"
+                },
+                {
+                  "from": "session",
+                  "to": "pending",
+                  "label": "仅准备"
+                },
+                {
+                  "from": "peer",
+                  "to": "pending",
+                  "label": "实际传输"
+                },
+                {
+                  "from": "probe",
+                  "to": "pending",
+                  "label": "验证"
+                },
+                {
+                  "from": "pending",
+                  "to": "load",
+                  "label": "全部恢复"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3
+              ],
+              "text": "当前状态机在CLOSED中metadata成功只清自身计数，transfer成功只清transfer；session_start成功不清transfer。record_failure将非metadata映射transfer。阈值默认3且0关闭，cooldown默认10s。OPEN拦截普通调用，冷却后锁保护单并发探针；探针失败保持旧pending并加入新失败的平面。metadata探针成功若transfer仍pending，就立即允许session_start和transfer follow-up。session建立后仍须字节transfer；若transfer先恢复但metadata未恢复，允许单metadata follow-up。"
+            },
+            {
+              "type": "table",
+              "caption": "实际backend返回契约",
+              "columns": [
+                "调用",
+                "短路返回",
+                "证据"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "exists",
+                    "[0]×key数量",
+                    "本地视为miss；不是外部缓存对象不存在证明"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "get / put",
+                    "None / False",
+                    "按调用方真实policy处理"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "layerwise start/range",
+                    "[-900]×key数量",
+                    "未执行远程操作；cleanup不在gated map"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "commit / revoke / get_end",
+                    "不由此表熔断",
+                    "仍可能失败，资源终态另验"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    3,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                7
+              ],
+              "text": "当前源码transfer结果分类：任一-800/-900/-901/-1010/-1011/-1600/-1601优先故障；无outage且有非负code为成功；仅miss/capacity/parameter error或空batch为neutral。exists不同：任何非bool Integral负值都记metadata失败，非空响应含0可判RPC健康。不能把transfer精确错误表误套exists。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                5,
+                6
+              ],
+              "text": "同一进程锁，不是集群共享熔断。作者说明direct scheduler client和worker各有breaker；开启lookup_rpc_port后worker侧LookupKeyServer共享backend。rpc_timeout_ms只在明确配置时影响ZMQ及Mooncake环境变量，已有连接/实际生效仍须核验。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者旧commit的真实910B4对照与当前源验证",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 b656cb8，1×910B4 32GiB、TP1、Qwen2.5-0.5B 并发1",
+              "columns": [
+                "场景",
+                "关闭熔断阈值0",
+                "启用阈值3/冷却10s"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "健康cache hit",
+                    "0.237–0.269s",
+                    "0.252–0.267s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "master故障 req1",
+                    "17.368s",
+                    "13.110s，开路"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "master故障 req2–5",
+                    "18.375/18.376/18.455/18.468s",
+                    "0.304/0.305/0.313/0.308s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "master恢复 req1",
+                    "10.359s",
+                    "0.357s；后续0.252/0.258s"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "client故障 recompute+async",
+                    "req2–5各25.025s超时",
+                    "req2 10.399s；req3–5 0.317/0.319/0.305s HTTP200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "client故障 fail+sync",
+                    "req2–5 HTTP500",
+                    "req2–4 HTTP500；req5 0.311s HTTP200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                },
+                {
+                  "cells": [
+                    "冻结master配置2000ms",
+                    "默认RPC timeout",
+                    "2.000s返回-901"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1
+              ],
+              "text": "作者同一次NPU实验中报告基线179352个失败load_get_keys、候选总计144个load_get_keys（约1245倍计数差异，分母并非请求数），不能外推高并发或RDMA吞吐；其容器UT 610通过但有23个kv_consumer因HDK版本门失败。P/D、A3/A5、多节点、layerwise真机未分别验证。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                7
+              ],
+              "text": "本站执行当前固定Python class并用AST获取真实transfer分类函数及gated map；只stub logger、注入合成时钟和事件。36组（3故障平面模式×3阈值×2冷却×2探针结果）、480事件状态、288断言；2/8/32线程同刻争抢仅一个获probe。不是网络、存储或NPU实测。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "快速降级不是无代价",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "开路后减少重复远端等待，但本地重算会增Prefill负担、cache miss和HBM压力。当前首批坏请求仍可能经历长RPC；阈值太小、cooldown太短或timeout太低可能丢掉本来可用的慢连接。capacity error与恶化网络必须分开，partial success含outage仍保守。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "若scheduler/worker各自维护breaker，不能把单实例probe当全局保护；同一容量池多个client的partial failure可能持续触发。cleanup仍调用底层不代表永远成功；恢复必须确认实际KV identity与完整业务。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从路由到真实字节读取，再到完整用户请求",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小四列准出证据",
+              "columns": [
+                "阶段",
+                "现场取证",
+                "决定"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "真实配置",
+                    "引擎/SDK/芯片、direct vs lookup RPC、layerwise、P/D、timeout有效值",
+                    "先证明实际路径命中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "故障归因",
+                    "同请求exists、get/put/peer错误、状态变化与计数；按master/client/容量区分",
+                    "只在真实outage上判定熔断生效"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务保护",
+                    "第一次与后续分别，完整成功、TTFT/TPOT/P95、重算队列、goodput、错误数",
+                    "不得牺牲完整输出或造成Prefill拥堵"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "恢复与租约",
+                    "各plane probe、actual read bytes、prefix/state、cleanup及跨进程/多peer复用",
+                    "按实际SLO和灰度回滚验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "在隔离环境做匹配负载和错误分类反例",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议隔离试验，不是生产操作",
+              "columns": [
+                "变量",
+                "对照",
+                "检查"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "master不可达",
+                    "固定候选真实版本阈值0/3，原timeout与显式timeout分开",
+                    "首请求、后续和恢复probe"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "peer不可达但master正常",
+                    "同load_async/recompute策略、同trace",
+                    "exists仍hit不清transfer；重算输出及SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "容量不足/失效key",
+                    "正常get miss与真实outage分别",
+                    "neutral不当网络故障，metadata分类另测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "并发恢复、session cleanup",
+                    "direct及worker lookup RPC，P/D分别",
+                    "每进程probe、资源终态、完整输出/回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "源码验证与正式服务交付独立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "目前已知与未知",
+              "columns": [
+                "证据层",
+                "已有",
+                "缺失"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "固定head/CPU",
+                    "真实class和分类，36组、288断言、3组线程竞争",
+                    "真实backend/RPC/cleanup/进程拓扑"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者机型",
+                    "早期b656cb8 910B4 colocated 单并发",
+                    "当前head、目标910、P/D/多peer/真实负载"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务",
+                    "作者部分HTTP200、相同输出",
+                    "完整stream、真实重算成本、资源终态、灰度回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选尚未合并，不能直接用于产线",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5,
+                6
+              ],
+              "text": "当前#26147仍OPEN，固定head 05420a251591ef32f857ece82b525be23628a808，base 616e6124c3dc560601cbfcd80bd0e7fc40d1af09。早期作者故障注入并非这个head的NPU复验；当前source和本站CPU回放不证明Mooncake运行时/网络/用户真实场景。需核验正式发布和兼容SDK，独立评估P/D、load policy与不同卡型。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

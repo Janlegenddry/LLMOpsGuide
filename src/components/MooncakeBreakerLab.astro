@@ -1,0 +1,47 @@
+---
+import f from '../lib/mooncake-breaker-fixture.json';
+import {breakerLabel} from '../lib/mooncake-breaker-labels';
+const example=f.cases.find(c=>c.plane==='both'&&c.threshold===3&&c.cooldown===10&&!c.failProbe)!;
+const final=example.trace.at(-1)!;
+const names:Record<string,string>={metadata:'元数据 / master',transfer:'数据传输 / peer',session_start:'会话建立'};
+const states:Record<string,string>={closed:'关闭 · 正常尝试',open:'打开 · 熔断',half_open:'半开 · 单探针'};
+---
+<section class="mcb" data-mcb aria-labelledby="mcb-title">
+<header><small>KV POOL FAILURE LAB · FIXED PYTHON SOURCE</small><h3 id="mcb-title">Master 还能回答，但是 KV 字节已经读不回来了</h3><p>执行候选固定 Python 状态机、真实线程锁与合成时钟；不是 Mooncake RPC、RDMA 或生产流量实测。分别观察 metadata / transfer 恢复。</p></header>
+<div data-mcb-controls class="mcb-controls" hidden>
+<label>故障平面<select data-mcb-plane><option value="metadata">master 不可达</option><option value="transfer">peer 不可达，master 正常</option><option value="both" selected>peer故障后 master探针也失败</option></select></label>
+<label>连续失败阈值<select data-mcb-threshold>{[1,3,5].map(x=><option value={x} selected={x===3}>{x}</option>)}</select></label>
+<label>冷却教学秒数<select data-mcb-cooldown>{[2,10].map(x=><option value={x} selected={x===10}>{x}s</option>)}</select></label>
+<label>恢复探针<select data-mcb-fail><option value="false" selected>首次成功</option><option value="true">首次失败后重试</option></select></label>
+</div>
+<div class="mcb-flow">
+<article data-mcb-meta><small>控制平面</small><b>Master</b><span data-mcb-meta-text>已恢复</span></article><i>exists →</i>
+<article data-mcb-session><small>中间动作</small><b>Session</b><span>建立不等于数据健康</span></article><i>copy →</i>
+<article data-mcb-transfer><small>数据平面</small><b>Storage peers</b><span data-mcb-transfer-text>已恢复</span></article>
+</div>
+<div class="mcb-status"><article><small>熔断状态（当前事件之后）</small><b data-mcb-state>{states[final.state]}</b></article><article><small>未恢复平面</small><b data-mcb-pending>无</b></article><article><small>真实调用 token</small><b data-mcb-admit>普通调用</b></article><article><small>教学逻辑时间</small><b data-mcb-time>{final.time}s</b></article></div>
+<div class="mcb-transport" data-mcb-motion hidden><button type="button" data-mcb-play>暂停</button><button type="button" data-mcb-prev>上一步</button><button type="button" data-mcb-next>下一步</button><input type="range" data-mcb-progress aria-label="事件进度" min="0" max={example.trace.length-1} value={example.trace.length-1}/><span data-mcb-counter>{example.trace.length}/{example.trace.length}</span></div>
+<p class="mcb-active" data-mcb-label>{breakerLabel(final.label)}</p>
+<ol class="mcb-trace" data-mcb-trace>{example.trace.map((r,i)=><li data-i={i} data-current={i===example.trace.length-1}><span>{i+1}</span><strong>{breakerLabel(r.label)}</strong><small>{names[r.op]} · {r.allowed?(r.probe?'探针':'调用'):'拦截'} · {states[r.state]}</small></li>)}</ol>
+<div class="mcb-note"><b>读图：</b>metadata 恢复、session start 成功，都不能替代真实 byte transfer 成功；如果任一待恢复平面仍未完成，状态保持打开。候选当前源码保留跨探针 pending 集合。cleanup 不受熔断操作表拦截，但仍可能遇到真实底层错误。</div>
+<section class="mcb-evidence"><h4>作者 910B4 独立故障注入（早期 commit b656cb8）</h4><div class="mcb-status"><article><small>master 故障后第2–5请求</small><b>18.4s → 0.31s</b><span>作者顺序请求，首请求仍13.11s</span></article><article><small>client 掉线：recompute + async</small><b>25s 超时 → 0.31s</b><span>后续3个请求，首个探针开路前仍10.399s</span></article><article><small>RPC timeout 单项</small><b>2.000s</b><span>冻结 master，配置2000ms，-901</span></article></div><p>作者旧 commit、1×910B4 TP1 colocated、0.5B模型；不代表当前head、P/D分离、A3/A5或多并发服务。重新计算的 Prefill 压力和故障业务SLO必须另验。</p></section>
+</section>
+<script>
+import f from '../lib/mooncake-breaker-fixture.json';
+import {breakerLabel} from '../lib/mooncake-breaker-labels';
+import {viewportReplay} from '../lib/viewport-replay';
+const root=document.querySelector<HTMLElement>('[data-mcb]');
+if(root){
+const q=(k:string)=>root.querySelector<HTMLElement>('[data-mcb-'+k+']')!,val=(k:string)=>(q(k) as HTMLSelectElement).value,names:Record<string,string>={metadata:'元数据 / master',transfer:'数据传输 / peer',session_start:'会话建立'},states:Record<string,string>={closed:'关闭 · 正常尝试',open:'打开 · 熔断',half_open:'半开 · 单探针'};
+let phase=0;
+const current=()=>f.cases.find(c=>c.plane===val('plane')&&c.threshold===Number(val('threshold'))&&c.cooldown===Number(val('cooldown'))&&String(c.failProbe)===val('fail'))!;
+function draw(rebuild=false){const c=current(),r=c.trace[phase];root!.dataset.case=JSON.stringify({plane:c.plane,threshold:c.threshold,cooldown:c.cooldown,failProbe:c.failProbe});root!.dataset.step=String(phase);root!.dataset.result=JSON.stringify(r);q('state').textContent=states[r.state];q('state').dataset.state=r.state;q('pending').textContent=r.pending.map(x=>names[x]).join(' + ')||'无';q('admit').textContent=r.allowed?(r.probe?'单探针已尝试':'普通调用'):'未获 token · 快速失败';q('time').textContent=r.time+'s';q('label').textContent=breakerLabel(r.label);q('counter').textContent=(phase+1)+' / '+c.trace.length;const p=q('progress') as HTMLInputElement;p.max=String(c.trace.length-1);p.value=String(phase);for(const k of ['meta','transfer']){const pending=r.pending.includes(k==='meta'?'metadata':'transfer');q(k).dataset.pending=String(pending);q(k+'-text').textContent=pending?'仍缺恢复证据':'无待恢复标记'}q('session').dataset.active=String(r.op==='session_start'&&r.allowed);if(rebuild)q('trace').replaceChildren(...c.trace.map((x,i)=>{const li=document.createElement('li');li.dataset.i=String(i);for(const [tag,t] of [['span',String(i+1)],['strong',breakerLabel(x.label)],['small',names[x.op]+' · '+(x.allowed?(x.probe?'探针':'调用'):'拦截')+' · '+states[x.state]]]){const e=document.createElement(tag);e.textContent=t;li.append(e)}return li}));q('trace').querySelectorAll<HTMLElement>('li').forEach((e,i)=>e.dataset.current=String(i===phase));const active=q('trace').children[phase] as HTMLElement;q('trace').scrollTop=Math.max(0,active.offsetTop-q('trace').clientHeight/3)}
+q('controls').hidden=false;q('motion').hidden=false;draw(true);
+const replay=viewportReplay({root,motion:q('motion'),button:q('play'),interval:800,playLabel:'播放',advance:()=>{phase=(phase+1)%current().trace.length;draw()}});
+for(const k of ['plane','threshold','cooldown','fail'])q(k).addEventListener('change',()=>{replay.hold();phase=0;draw(true)});
+q('prev').onclick=()=>{replay.hold();phase=(phase+current().trace.length-1)%current().trace.length;draw()};q('next').onclick=()=>{replay.hold();phase=(phase+1)%current().trace.length;draw()};q('progress').addEventListener('input',()=>{replay.hold();phase=Number((q('progress') as HTMLInputElement).value);draw()});
+}
+</script>
+<style>
+.mcb{background:#eef5f7;border:1px solid #b8d5df;color:#183d4a;border-radius:13px;padding:clamp(10px,2vw,20px);margin:18px 0;font-family:system-ui,sans-serif}.mcb header small{font-size:.73rem;font-weight:800;color:#26747e}.mcb h3{margin:5px 0;font-size:1.22rem}.mcb p{font-size:.83rem;line-height:1.6}.mcb-controls{display:grid;grid-template-columns:2fr 1fr 1fr 2fr;gap:7px;margin:9px 0}.mcb-controls[hidden],.mcb-transport[hidden]{display:none}.mcb-controls label{display:grid;gap:3px;min-width:0;font-size:.74rem}.mcb-controls select{min-height:35px;max-width:100%;padding:5px;color:#174b57;background:white;border:1px solid #a9c7d1;border-radius:5px}.mcb-flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:6px;align-items:center}.mcb-flow article,.mcb-status article{background:white;border:1px solid #bcd7de;border-radius:8px;padding:10px;display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.mcb-flow article[data-pending=true]{border:2px solid #c56d40;background:#fae5d8}.mcb-flow article[data-active=true]{border:2px solid #257f92;background:#d9f0f4}.mcb-flow small,.mcb-status small{color:#56717c;font-size:.7rem}.mcb-flow span,.mcb-status span{font-size:.72rem}.mcb-flow i{font-style:normal;color:#277c87;font-size:.7rem}.mcb-status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}.mcb-status b{font-size:.94rem}.mcb-status [data-state=open]{color:#a14e22}.mcb-status [data-state=closed]{color:#217451}.mcb-transport{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.mcb-transport button{padding:5px 9px;background:#e1eff2;border:1px solid #a2bec6;color:#1e5763;border-radius:5px;min-height:33px}.mcb-transport input{flex:1;min-width:70px}.mcb-transport span{font-size:.72rem}.mcb-active{font-weight:700;background:#dbedf1;padding:7px;border-radius:5px}.mcb-trace{position:relative;max-height:200px;overflow:auto;overflow-anchor:none;list-style:none;margin:8px 0;padding:0;display:grid;gap:3px}.mcb-trace :global(li){display:grid;grid-template-columns:25px 1fr;gap:2px 6px;padding:6px;border:1px solid #d4e2e6;background:#fff;border-radius:5px;font-size:.75rem}.mcb-trace :global(li small){grid-column:2;font-size:.7rem;color:#57747e}.mcb-trace :global(li[data-current=true]){border-color:#267e85;background:#ddf1ed}.mcb-note{border-left:3px solid #bd9c52;background:#fff5df;padding:8px;font-size:.79rem;line-height:1.6}.mcb-evidence .mcb-status{grid-template-columns:repeat(3,minmax(0,1fr))}.mcb-evidence h4{margin:10px 0 5px;font-size:.96rem}@media(max-width:600px){.mcb-controls{grid-template-columns:1fr 1fr}.mcb-controls label:first-child,.mcb-controls label:last-child{grid-column:1/-1}.mcb-flow{grid-template-columns:1fr}.mcb-flow i{justify-self:center}.mcb-status{grid-template-columns:1fr 1fr}.mcb-evidence .mcb-status{grid-template-columns:1fr}.mcb-flow article{padding:7px}}
+</style>

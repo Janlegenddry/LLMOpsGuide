@@ -1,0 +1,6 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+const f=JSON.parse(fs.readFileSync(new URL('../src/lib/mooncake-breaker-fixture.json',import.meta.url)));
+test('fixed source trace has 36 complete unique scenarios and 480 states',()=>{assert.equal(f.cases.length,36);assert.equal(f.eventStates,480);assert.equal(f.assertions,288);assert.equal(new Set(f.cases.map(x=>[x.plane,x.threshold,x.cooldown,x.failProbe].join())).size,36);for(const c of f.cases){assert.equal(c.trace.at(-1).state,'closed');assert.deepEqual(c.trace.at(-1).pending,[]);assert(c.trace.some(r=>!r.allowed&&r.state==='open'));if(c.plane!=='metadata'){assert(c.trace.some(r=>r.label==='session setup only'&&r.state==='open'&&r.pending.includes('transfer')));assert(c.trace.some(r=>r.label==='actual byte transfer probe'&&r.state==='closed'));}if(c.plane==='both')assert(c.trace.some(r=>r.pending.length===2))}});
+test('source classification distinguishes misses and gated session cleanup',()=>{assert.deepEqual(f.outage,[-1601,-1600,-1011,-1010,-901,-900,-800]);assert.deepEqual(Object.keys(f.gated).sort(),['batch_get_into_multi_buffer_ranges','batch_get_session_start','batch_put_from_multi_buffer_ranges','batch_put_session_start']);assert(!f.outage.includes(-200));assert(!f.outage.includes(-704))});
