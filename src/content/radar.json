@@ -287160,5 +287160,862 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ascend-kvpp-layer-outermost-layout-negotiation",
+    "kind": "analysis",
+    "title": "Ascend KVPP 为什么要求层最外侧？布局协商、预选旁路与物理广播契约",
+    "summary": "OPEN #28699：多rank过滤B外层布局、最终placement二次校验。两套固定resolver各29,400组CPU源码控制；真实NPU与性能未验。",
+    "publishedAt": "2026-12-26",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "NPU/昇腾",
+      "vLLM",
+      "KV Cache",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "Ascend #28699 OPEN",
+        "url": "https://github.com/vllm-project/vllm-ascend/pull/28699",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "候选启动布局校验；作者两套模拟resolver、真实NPU未验。"
+        },
+        "publishedAt": "2026-12-26",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 worker",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/59629b2131500e875d9340bfc4bbbaa591b99861/vllm_ascend/worker/worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "KVPP size>1 时检查覆盖配置并保持剩余候选顺序。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 placement",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/59629b2131500e875d9340bfc4bbbaa591b99861/vllm_ascend/core/kv_cache_placement.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "最终物理配置替换前再次验证。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base placement",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/1fc0e3e3d793fcbd9172083b04440cc4f7e9dc2d/vllm_ascend/core/kv_cache_placement.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "旧路径缺最终布局验证。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "KVPP 用户文档",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/59629b2131500e875d9340bfc4bbbaa591b99861/docs/source/user_guide/feature_guide/kvpp.md",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "MLA/SFA历史KV按层分布；推荐LBNHC/LBHNC；不是计算PP。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "vLLM v0.36.0 布局解析",
+        "url": "https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/attention/backends/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "preselected优先；worker交集；混合HNC与DCP、extensible约束。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 upstream main 解析",
+        "url": "https://github.com/vllm-project/vllm/blob/49130c548905a096cc70e91a16de356e1ac4b834/vllm/v1/attention/backends/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "builder filter hook仅此分支，preselected绕过。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定布局枚举",
+        "url": "https://github.com/vllm-project/vllm/blob/49130c548905a096cc70e91a16de356e1ac4b834/vllm/v1/kv_cache_layout.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "逻辑L,B,H,N,C、物理stride变换和block outermost。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 alias解析",
+        "url": "https://github.com/vllm-project/vllm/blob/49130c548905a096cc70e91a16de356e1ac4b834/vllm/config/cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "NHD/HND兼容名映射至LBNHC/LBHNC。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 CI",
+        "url": "https://github.com/vllm-project/vllm-ascend/actions/runs/52924073065",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "轻量检查通过但CPU单测未选中，NPU精度需要额外CI。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "KVPP多rank需按层连续广播，worker过滤B外层并保留候选顺序。",
+        "sourceIndices": [
+          0,
+          1,
+          4,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "preselected可短路core resolver，因此最终placement再检查。",
+        "sourceIndices": [
+          1,
+          2,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "实际NPU、descriptor、模型输出和SLO仍需验证。",
+        "sourceIndices": [
+          0,
+          9
+        ]
+      }
+    ],
+    "questions": [
+      "KVPP与计算PP有何区别？",
+      "为什么B外层布局让单层不能用一个连续range？",
+      "预选layout为什么需要最终guard？",
+      "何时必须禁用KVPP而非换layout？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定源码AST控制与toy逻辑地址，真实worker依赖、NPU、通信与allocator未运行。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "KVPP按层广播，B最外层的布局不满足连续字节契约",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4,
+                7
+              ],
+              "text": "Ascend #28699 OPEN。KVPP把TP中本来复制的历史KV按层分给rank，并按层广播。若物理B（block）在L（layer）之外，同一层的多个block可能被其他层隔开。候选多rank时从worker支持列表过滤所有B最外层布局，显式冲突或没有候选要早拒绝；最终placement对预选布局再检查。不是性能优化，也不能声称所有L外层布局都能被实际allocator接受。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "KVPP不是模型计算流水线PP",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                4,
+                7
+              ],
+              "text": "KVPP文档针对非hybrid MLA/SFA：历史KV按层保存，计算并行仍由TP、EP、PP、PCP定义。逻辑上统一[L,B,H,N,C]，物理layout是stride permutation。L最外层每层连续；B最外层时多个层交错，按层广播一个连续区间会包含其他层内容或遗漏本层。以L=3、B=4、H=N=C=2的等大小CPU教学例：每层32个元素，LBNHC/LBHNC/LHBNC都是1段，BLHNC/BLNHC是4段，BHLNC是8段；实际NPU的对齐、page和descriptor另验。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "多rank候选过滤不是最终配置验证的替代",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "布局准入两条线：候选过滤与最终物理计划",
+              "caption": "不是替换底层kernel或广播逻辑；单rank不受worker hook限制，最终guard属于KVPP placement路径。",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "worker",
+                  "label": "Worker候选集合",
+                  "detail": "各backend支持顺序",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "size",
+                  "label": "KVPP size>1?",
+                  "detail": "仅多rank限制",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "filter",
+                  "label": "剔除B外层布局",
+                  "detail": "保留顺序；拒绝显式冲突",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "core",
+                  "label": "Engine Core选布局",
+                  "detail": "交集与额外约束",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "pre",
+                  "label": "预设布局",
+                  "detail": "可直接绕过resolver",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "final",
+                  "label": "物理计划二次验证",
+                  "detail": "在构造descriptor前",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "stop",
+                  "label": "明确拒绝",
+                  "detail": "不静默换布局",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "ready",
+                  "label": "实际分配/广播",
+                  "detail": "仍需NPU验证",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "worker",
+                  "to": "size",
+                  "label": "候选"
+                },
+                {
+                  "from": "size",
+                  "to": "filter",
+                  "label": "多rank"
+                },
+                {
+                  "from": "size",
+                  "to": "core",
+                  "label": "单rank"
+                },
+                {
+                  "from": "filter",
+                  "to": "core",
+                  "label": "过滤"
+                },
+                {
+                  "from": "pre",
+                  "to": "final",
+                  "label": "preselected"
+                },
+                {
+                  "from": "core",
+                  "to": "final",
+                  "label": "最终布局"
+                },
+                {
+                  "from": "filter",
+                  "to": "stop",
+                  "label": "冲突"
+                },
+                {
+                  "from": "final",
+                  "to": "stop",
+                  "label": "B外层"
+                },
+                {
+                  "from": "final",
+                  "to": "ready",
+                  "label": "通过"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "真实入口",
+              "columns": [
+                "入口",
+                "条件",
+                "结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "worker hook",
+                    "KVPP size=1",
+                    "沿用backend列表"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "worker hook",
+                    "size>1，preselected优先于env",
+                    "显式B外层或未知名拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "worker hook",
+                    "size>1，混合候选",
+                    "删除BLHNC/BLNHC/BHLNC，保持顺序"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "core resolver",
+                    "preselected非None",
+                    "直接返回其layout，不走交集和候选过滤"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "final placement",
+                    "config.kv_cache_layout为B外层",
+                    "在复制config和构建descriptor之前拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                5,
+                6,
+                8
+              ],
+              "text": "NHD/HND兼容名解析为LBNHC/LBHNC；LHBNC通过此guard但可能被其他分配约束限制。v0.36.0 resolver还检查HNC混合、DCP混合page与extensible connector，main有builder filter hook；不能把release和main混用。若模型真实必须使用B外层，文档建议禁用KVPP，而非强改布局以求启动成功。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "配对真实源码与抽象外部依赖",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "本站AST提取固定head实际worker方法、placement validate/apply、真实布局枚举和alias；分别执行v0.36.0与固定main实际resolver及merge。外部Base worker、KVPPConfig、连接器偏好、descriptor builder、main builder filter为stub（identity）；未传真实混合layer specs，不能覆盖所有allocator约束。每套29,400组worker输入（2 size、10 preset、10 env、3 connector、7×7候选)，8,652拒绝，20,748进入resolver，17,880成功、2,868拒绝。各4,524组旧解析可选B外层而候选在worker阶段拒绝。这些是组合控制计数，不是线上故障率。"
+            },
+            {
+              "type": "table",
+              "caption": "独立控制与作者结果",
+              "columns": [
+                "证据",
+                "内容",
+                "局限"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "本地精确worker+resolver",
+                    "两套各29,400组；成功多rank无B外层",
+                    "stub依赖、无混合spec"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "最终guard",
+                    "10种preset含None/alias/非法名；构建前拒绝4种",
+                    "descriptor为stub"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "CPU物理地址",
+                    "6种layout×3层共18控制；1/4/8段",
+                    "教学等大小数组，不是NPU分配"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者",
+                    "15个layout scenario、每resolver 2,904 parity",
+                    "本地缺vLLM，CPU CI未选中"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "精确NPU",
+                    "two-card test_kvpp.py",
+                    "待ready-precise/实际执行"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    5,
+                    6,
+                    7,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "先判断布局冲突还是实际通信故障",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                4,
+                5
+              ],
+              "text": "旧报错 KVPP requires unified KV cache allocation 可能没有指出布局根因。新guard更早、更明确地失败，避免错误的层连续假设，但不证明NPU广播正确、不提升tok/s，也不能绕过kernel对HNC/stride的要求。诊断时应记录最终布局、每rank backend集合、PP/TP/KVPP size和覆盖项；独立测cache capacity和真实输出。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "启动准出必须包含最终布局身份与完整请求",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "四层证据",
+              "columns": [
+                "阶段",
+                "必拿证据",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "配置身份",
+                    "Ascend commit、vLLM tag、实际KVPP size、env/preselected",
+                    "多rank不选B外层，覆盖优先级可追溯"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选协商",
+                    "逐rank backend集合、最终core布局、mixed spec限制",
+                    "交集合法；空集合不默默降级"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "分配与通信",
+                    "每层descriptor实际offset/stride/span、HCCL广播与owner相符",
+                    "目标两卡正确，连续范围没有跨层污染"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务回放",
+                    "同模型单rank/多rank冷算、长上下文和并发、完整stream、显存/slo",
+                    "真实NPU输出与稳定性通过，保留回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "负控覆盖隐藏的预选布局绕过",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "最小验收矩阵",
+              "columns": [
+                "输入",
+                "负控",
+                "观察"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "size1 vs size2",
+                    "同B外层candidate",
+                    "单rank原样，多rank拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "mixed vs only-B",
+                    "两rank候选顺序互换",
+                    "剩余顺序与交集，空候选拒绝"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "preset B + env L",
+                    "优先级冲突",
+                    "preset优先，不被env掩盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "preset L + env B",
+                    "合法preset覆盖",
+                    "guard通过；实际allocator单独验证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实NPU",
+                    "LBNHC/LBHNC与禁用KVPP对照",
+                    "逐层内容、输出、回滚与SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    5,
+                    7,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "源码准入不是硬件验收",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据边界",
+              "columns": [
+                "已有",
+                "待验",
+                "放行条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "两套resolver组合控制",
+                    "实际model runner、不同spec和插件组合",
+                    "固定版本真实配置"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    6,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "最终guard与toy地址",
+                    "真实NPU descriptor和广播",
+                    "two-card模型输出/完整请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    6,
+                    9
+                  ]
+                },
+                {
+                  "cells": [
+                    "作者lightweight CI",
+                    "CPU/NPU完整测试及性能",
+                    "匹配硬件单独验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    5,
+                    6,
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "候选仍是OPEN，不视为正式支持",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5,
+                6,
+                9
+              ],
+              "text": "固定候选 59629b2131500e875d9340bfc4bbbaa591b99861，base 1fc0e3e3d793fcbd9172083b04440cc4f7e9dc2d；upstream main 49130c548905a096cc70e91a16de356e1ac4b834 与v0.36.0的差异已标记。未运行NPU/HCCL、真实vLLM、模型推理或生产环境；不能向用户H20/910直接外推，也不能宣称有吞吐收益。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
