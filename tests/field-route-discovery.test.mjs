@@ -164,3 +164,5 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
 });
 
 test("new exact symptom aliases locate the two contracts without unrelated routes",()=>{assert.deepEqual(findFieldPaths(fieldPaths,"_rope_buffers","release").map(p=>p.id),["ascend-rc2-ready-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","request").map(p=>p.id),["agent-guard-decision-contract"]);assert.deepEqual(findFieldPaths(fieldPaths,"guardrail logprobs","cache"),[])});
+
+test("physical slot, lease and NIXL prep aliases are precise",()=>{assert.deepEqual(findFieldPaths(fieldPaths,"_chunk_slots","cache").map(p=>p.id),["cpu-kv-slot-lease-accounting"]);assert.deepEqual(findFieldPaths(fieldPaths,"MAX_LEASES","cache").map(p=>p.id),["cpu-kv-slot-lease-accounting"]);assert.deepEqual(findFieldPaths(fieldPaths,"make_prepped_xfer","cache").map(p=>p.id),["nixl-prepare-sampling-population"]);assert.deepEqual(findFieldPaths(fieldPaths,"nixl_prepare_time_seconds","release"),[])});

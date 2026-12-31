@@ -2651,6 +2651,160 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "SingGuard专用安全检查wrapper的合成CPU概率和作者单GPU单策略结果，不是目标设备风险校准或生产通过；不等同推理RSI。"
   },
+  {
+    "id": "cpu-kv-slot-lease-accounting",
+    "short": "CPU KV key消失但slot/pending或lease未清",
+    "symptom": "CPU offload查询miss后free槽位没有恢复、write pending持续偏高，或明明租约成员为空但MAX_LEASES名额不足。",
+    "question": "是仍在写的物理slot必须延迟持有、完整slot归还缺失，还是逻辑租约对象续期未清？",
+    "first": "固定实际镜像、offload spec及per-group layout、chunk→slots映射、writer任务/attempt与租约配置。区别key是否可查、slot是否可写、租约是否有成员三个问题；当前tiering多slot能力未启用不能当生产缺陷。",
+    "evidence": [
+      {
+        "name": "可见性与写入生命周期",
+        "look": "核对metadata removal、pending write、writer drain或安全终态、同key新chunk与原slot所有权；数据不可见不等于旧writer终止。"
+      },
+      {
+        "name": "物理slot守恒",
+        "look": "逐chunk完整slot tuple、_chunk_slots、_deferred_release_chunk_ids、free/pending；归还前后与实际mmap/NIXL写入独立验证。"
+      },
+      {
+        "name": "租约与missing key",
+        "look": "核对每个lease成员、resident/missing、MAX_LEASES、refresh剪枝与expiry heap；有missing key不是空租约。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "writer终态后仍有孤儿slot或pending残留",
+        "next": "复查#79240候选多slot归还契约；先确认实际per-group layout能力，保留writer安全门、单/多slot与重复释放负例，不用CPU计数代替真实设备。"
+      },
+      {
+        "condition": "lease成员空但新租约额度仍不足",
+        "next": "对照#79217的refresh prune三个空条件；保留有成员或可准入新key的租约，单独验证expiry sweep、真实工作负载与灰度回退。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "物理slot与逻辑lease交互回放",
+        "href": "/radar/vllm-cpu-kv-deferred-slot-empty-lease-lifecycle/#report-mechanism",
+        "task": "手动走写入、defer、writer终态与租约refresh、L3准入、expiry。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "28对slot与48对lease固定方法",
+        "href": "/radar/vllm-cpu-kv-deferred-slot-empty-lease-lifecycle/#report-evidence",
+        "task": "辨别旧物理pending残留与逻辑空对象，区分latent和生产。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "真实资源守恒与独立验收",
+        "href": "/radar/vllm-cpu-kv-deferred-slot-empty-lease-lifecycle/#report-experiments",
+        "task": "真实异步writer/非pending、超额度、并发、重复释放和完整服务。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "CPU KV物理驻留并非连续前缀可达",
+        "href": "/radar/vllm-cpu-kv-offload-self-eviction-prefix/#report-mechanism",
+        "task": "区分容量可复用、逻辑key、prefix连续可达三个维度。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：8个物理slot中2-slot chunk失败，defer后key不可查，free仍6、pending2，writer还未确认终止；另有空lease占用名额。",
+      "question": "此时可以为了降低pending先把两个slot归还吗？",
+      "choices": [
+        {
+          "label": "可以，既然key miss就不会再写。",
+          "feedback": "旧writer可能继续写，key可见性和物理安全不同。"
+        },
+        {
+          "label": "应等待writer安全终态后完整归还全部slot；空租约另验成员与新key。",
+          "feedback": "正确。不能用逻辑配额替代物理释放，也不能把缺失但有成员的租约当空。"
+        },
+        {
+          "label": "只清理全部lease就能确认物理slot释放。",
+          "feedback": "MAX_LEASES对象数不等于物理slot数量。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79240和#79217仍开放；per-group layout在当前tiering spec明确False。本站CPU AST+合成policy，非真实writer/mmap/NIXL或目标生产。"
+  },
+  {
+    "id": "nixl-prepare-sampling-population",
+    "short": "NIXL传输慢：Prepare未观测或分母错位",
+    "symptom": "P/D的NIXL Xfer变慢，host descriptor准备耗时不明；或新prepare histogram count与native post/xfer完成数不同。",
+    "question": "是descriptor前置工作、成功make_prepped_xfer、submit/Post或完成观察；还是不同采样窗口/失败/遥测缺失造成口径差异？",
+    "first": "固定vLLM/NIXL/UCX真实版本、Pull D或Push P发起侧、engine/rank/attempt与handle；同窗口同标签核对相邻scrape delta。先区分业务请求数、成功准备handle数和有native完成遥测数。",
+    "evidence": [
+      {
+        "name": "Host准备计时",
+        "look": "descriptor参数求值在make_prepped_xfer之前；真实函数开始/返回handle、CPU/锁与准备失败，不能把全部host排队算入prepare。"
+      },
+      {
+        "name": "独立样本和窗口",
+        "look": "nixl_prepare_time_seconds、Post/Xfer、失败和telemetry缺失；成功prepare单独上报，Post已经包含于Xfer，mixed READ可能多handle。"
+      },
+      {
+        "name": "匹配服务与链路",
+        "look": "固定模型、输入、descriptor数量、真实KV layout、transport和冷暖/并发，沿P结束、D准入、首有用输出定位；不直接加减不同histogram分位数。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "准备均值或尾部升高，而native Xfer变化小",
+        "next": "进一步隔离host descriptor构建/参数求值、make_prepped_xfer路径和CPU竞争；准备计时对成功样本，不把作者1K/32K差异当单一因果。"
+      },
+      {
+        "condition": "prepare正常但Xfer慢，或计数分母不一致",
+        "next": "保留真实提交失败、native telemetry缺失与跨窗口完成，排查post/链路/接收/准入；验证不同版本的上报方向与完整业务SLO。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "Prepare / Post / Xfer独立采样动画",
+        "href": "/radar/vllm-nixl-prepare-post-xfer-sampling-contract/#report-mechanism",
+        "task": "切换准备/完成窗口，观察独立计数、失败和遥测缺失。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "H20两主机作者窗口和实际CPU复验",
+        "href": "/radar/vllm-nixl-prepare-post-xfer-sampling-contract/#report-evidence",
+        "task": "按1K与32K、Pull D与Push P、每handle分母核对实际源数据。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "独立采样和真实链路验收",
+        "href": "/radar/vllm-nixl-prepare-post-xfer-sampling-contract/#report-experiments",
+        "task": "复验新读旧、准备失败/提交失败/缺完成遥测及同负载SLO。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "实际ACK到D侧准入的独立时间边界",
+        "href": "/radar/sglang-pd-decode-shm-poll-admission-contract/#report-evidence",
+        "task": "ACK完成不等于D已入批，不用局部时间替代完整TTFT。"
+      }
+    ],
+    "quiz": {
+      "context": "教学：两handle准备100/300us，当前窗口prepare2、Xfer0；下一窗口一条提交失败、一条完成。",
+      "question": "现阶段仅用prepare均值+Post P90+Xfer P90便能得到请求尾延迟吗？",
+      "choices": [
+        {
+          "label": "可以，三个计时相加就是P90。",
+          "feedback": "Post已经含于Xfer，prepare与完成样本人群/窗口不同。"
+        },
+        {
+          "label": "不能。分别核对分母和时间窗，再对真实同请求Trace；缺遥测不等于失败。",
+          "feedback": "正确。成功prepare可独立观察，业务SLO需要同请求完整证据。"
+        },
+        {
+          "label": "Xfer0说明当前准备耗时必须是0ms。",
+          "feedback": "零完成样本不代表没有准备工作，缺样本不是0时延。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#78983 OPEN，作者两台H20特定Qwen3-32B窗口；本站24对CPU真实方法、合成时钟与指标spy，Rust静态桶，非目标RDMA/生产加速。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
