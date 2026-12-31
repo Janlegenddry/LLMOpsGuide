@@ -4422,6 +4422,237 @@ export const fieldPaths: FieldPath[] = [
     },
     "boundary": "#79211 OPEN、#79281 CLOSED未合入；真实CPU PyTorch2.8三套源函数，H2D stub；GPU/Triton与实际模型未本地运行。"
   },
+  {
+    "id": "offload-layer-dtype-namespace",
+    "short": "Offload 每层 dtype 命名空间",
+    "symptom": "scheduler/worker或PP各stage出现不同FileMapper路径，DirectFS或P2P命中异常；混合dtype可能身份碰撞",
+    "question": "mutable knob与实际每层spec是否一致？offload global selected group和完整hash字段是否可追踪？",
+    "first": "固定vLLM tag与依赖、模型revision、每层实际encoding/torch storage/width/quant mode、selected group及完整FileMapper字段。",
+    "evidence": [
+      {
+        "name": "真实每层spec",
+        "look": "MLA/attention、skip、SWA、indexer、Mamba状态，显式名称与真实encoding同一。"
+      },
+      {
+        "name": "命名空间身份",
+        "look": "每rank、每stage的global selected group、dtype identity、topology/layout/group字段、真实base_path。"
+      },
+      {
+        "name": "物理读回",
+        "look": "真实FS/P2P写读完成与有效cache字节、冷算输出、冷暖SLO和回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "同global layout因knob/stage分裂",
+        "next": "核对#78784和依赖#79184是否实际合入；不手动迁移旧文件制造命中。"
+      },
+      {
+        "condition": "dtype相同但物理width/布局不同",
+        "next": "显式标签优先可能残余，完整mapper字段、字节和模型身份另行验；不能仅比较hash。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "KV身份与真实布局",
+        "href": "/field-guide/#kv-identity",
+        "task": "编码、物理layout、版本和请求身份共同决定可用性。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "四套实际赋值及FileMapper控制",
+        "href": "/radar/vllm-kv-offload-layer-dtype-namespace-identity/#report-evidence",
+        "task": "432组合每版本，真实FS/P2P未验。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "每层dtype与namespace",
+        "href": "/radar/vllm-kv-offload-layer-dtype-namespace-identity/#odn-title",
+        "task": "切换PP视角、knob、同异布局与残余反例。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "Ascend共享KV dtype签名",
+        "href": "/field-guide/#kvpool-resolved-dtype-signature",
+        "task": "区分字节同宽与真实编码。"
+      }
+    ],
+    "quiz": {
+      "context": "显式dtype名称相同，两个stub state宽度132/68，固定其他字段得到同hash。",
+      "question": "能否证明KV可以互读？",
+      "choices": [
+        {
+          "label": "可以，hash相等就是身份全量相等。",
+          "feedback": "dtype有意保留同名fallback；不是完整物理证明。"
+        },
+        {
+          "label": "不能，验证真实encoding、layout、字节及完整身份。",
+          "feedback": "正确。构造残余不证明真实模型可达。"
+        },
+        {
+          "label": "直接清除全部旧缓存并重启。",
+          "feedback": "先查明身份与兼容，不盲删。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#78784及依赖#79184均OPEN；四套actual hash/assignment CPU stub，真实FS/P2P/模型业务未测。"
+  },
+  {
+    "id": "lora-overlap-distributed-admission",
+    "short": "LoRA overlap 多rank batch一致性",
+    "symptom": "开启overlap loading后TP进程仍活但请求hang/health503，PP stage shape不匹配退出",
+    "question": "各rank是否在同一pass决定同样的adapter请求？局部copy event不同是否导致batch分歧？",
+    "first": "固定版本、TP/PP、实际LoRA overlap开关、capacity/pinned/adapter大小，采集每rank loader请求、admit/defer、copy ready、batch token/shape。",
+    "evidence": [
+      {
+        "name": "真实准入",
+        "look": "rank相同请求/顺序/capacity；局部event状态与实际admit区别。"
+      },
+      {
+        "name": "真实执行",
+        "look": "选中batch后upload、load/scheduling stream依赖；resident finished或queue仍引用时slot保护。"
+      },
+      {
+        "name": "恢复与任务",
+        "look": "目标模型多adapter正常负载，TP/PP/TP×PP/P-D分别跑，完整输出、终态、SLO与回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "A先ready准入而B延后",
+        "next": "核对#63556候选真实版本；暂以禁用overlap为作者旧正控，评估回滚，不将TP超时当速度值。"
+      },
+      {
+        "condition": "已选batch一致仍失败",
+        "next": "检查实际权重ready、graph/slot与PP activation，确认finished row旧引用。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "并行通信和请求身份",
+        "href": "/field-guide/#pp-activation-wire-contract",
+        "task": "形状与rank决策是collective/PP匹配前提。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "A40和L40S真实故障/CPU控制",
+        "href": "/radar/sglang-lora-overlap-admission-tp-pp-stream-fence/#report-evidence",
+        "task": "作者TP call322与PP call1738分歧。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "capacity准入与stream fence",
+        "href": "/radar/sglang-lora-overlap-admission-tp-pp-stream-fence/#sla-title",
+        "task": "选择相反copy状态及跳过候选，观察实际控制。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "LoRA pointer 生命周期",
+        "href": "/field-guide/#lora-pointer-metadata-lifetime",
+        "task": "不同故障：metadata错误不等于rank admission不一致。"
+      }
+    ],
+    "quiz": {
+      "context": "TP2同batch，rank A copy未完成、B完成，但两者都有容量。",
+      "question": "如何设计准入？",
+      "choices": [
+        {
+          "label": "各自按copy ready，先到先执行。",
+          "feedback": "可能让batch/collective顺序分歧。"
+        },
+        {
+          "label": "容量一致选择，batch确定之后提交缺权重，forward依赖load stream。",
+          "feedback": "正确。真实跨rank调度一致性与GPU输出单独核验。"
+        },
+        {
+          "label": "所有rank每次扫描都提交copy。",
+          "feedback": "后续被跳过的候选也可能逐出slot。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#63556 OPEN，作者2 A40实际模型及L40S issue；192组CPU源函数stub，完整P/D/TP×PP和H20/NPU未验证。"
+  },
+  {
+    "id": "mamba-draft-checkpoint-rollback",
+    "short": "Mamba/GDN 草稿 checkpoint 回滚",
+    "symptom": "Standalone AR draft_model 后续轮acceptance突降，greedy输出仍然正确，prefix/graph路径可能另有问题",
+    "question": "试探拒绝token是否污染SSM/conv state？req slot和当前block映射正确吗？",
+    "first": "确认真实draft_model（不是MTP/Eagle）、draft MambaSpec、实际target/draft架构与K；采集每轮accepted/rejected、req-state index、block group与checkpoint时点。",
+    "evidence": [
+      {
+        "name": "真实状态",
+        "look": "first chunk清除flag、continuation仅有valid checkpoint；保存step0后、unrolled前。"
+      },
+      {
+        "name": "实际输入",
+        "look": "上一corr已消耗时跳过，拒绝padding删除，位置、seq_len、qsl、last idx和block映射。"
+      },
+      {
+        "name": "完整业务",
+        "look": "输出正确性、accepted token/轮次分母、GPU copy/同步、graph/prefix/async/SLO与回滚。"
+      }
+    ],
+    "branches": [
+      {
+        "condition": "拒绝尾部后state未restore",
+        "next": "核对#79324候选是否实际生效，compact而非重喂上轮corr；acceptance不能作吞吐倍数。"
+      },
+      {
+        "condition": "flag为true但某group block曾缺失",
+        "next": "核对该状态是否真的保存、真实scheduler可达性；不能凭boolean恢复旧state。"
+      }
+    ],
+    "links": [
+      {
+        "stage": "原理",
+        "title": "Mamba recurrent state边界",
+        "href": "/field-guide/#kv-recurrent-hit-boundary",
+        "task": "按确认状态而非token位置覆盖。"
+      },
+      {
+        "stage": "公开案例",
+        "title": "B300接受率和真实CPU张量控制",
+        "href": "/radar/vllm-standalone-ar-mamba-draft-checkpoint-rollback/#report-evidence",
+        "task": "作者0.57/3→3/3，实际SLO未证；CPU sentinel残余。"
+      },
+      {
+        "stage": "动手验证",
+        "title": "compact、restore及first chunk",
+        "href": "/radar/vllm-standalone-ar-mamba-draft-checkpoint-rollback/#mdc-title",
+        "task": "切换reject count、block invalid/remap，观察state与有效token。"
+      },
+      {
+        "stage": "补充反例",
+        "title": "投机宽度与预算",
+        "href": "/field-guide/#spec-prefill-threshold-width",
+        "task": "draft声明、接受与state推进独立。"
+      }
+    ],
+    "quiz": {
+      "context": "q_len4/rej2/continuation，旧输入10,11,12,13，10已消费，新correction93。",
+      "question": "正确的step0 token序列？",
+      "choices": [
+        {
+          "label": "10,11,93,0,0",
+          "feedback": "旧kernel标量序列包含重复corr和reject pad。"
+        },
+        {
+          "label": "11,93",
+          "feedback": "正确；状态先恢复，再推进已确认token。"
+        },
+        {
+          "label": "12,13,93",
+          "feedback": "12/13是拒绝尾部，不能推进recurrent state。"
+        }
+      ],
+      "correct": 1
+    },
+    "boundary": "#79324 OPEN；作者B300 self-draft与tiny回归，376实际CPU controls含4 artificial sentinel残余；GPU和目标生产未测。"
+  },
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {
