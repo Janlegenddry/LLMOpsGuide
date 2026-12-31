@@ -288017,5 +288017,825 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-lora-pointer-cache-layout-offset-lifetime",
+    "kind": "analysis",
+    "title": "vLLM LoRA 指针缓存：地址复用、B offset 与 single-slice 生命周期，为什么候选修复被关闭？",
+    "summary": "#79211 OPEN；#79281 已关闭未合入。实际CPU helper 三版本各1216组控制；旧metadata反例存在，但作者61,376次正常模型lookup未触发。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "推理编译",
+      "服务调度"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "原始 issue #79211 OPEN",
+        "url": "https://github.com/vllm-project/vllm/issues/79211",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "H100 环境下 helper 级真实复现 pointer reuse 与 offset 偏差；非实际模型业务复现。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 #79281 CLOSED 未合入",
+        "url": "https://github.com/vllm-project/vllm/pull/79281",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "2026-12-31 15:50:42 北京关闭；作者/维护者无正常推理链路复现。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "原 issue 固定 helper",
+        "url": "https://github.com/vllm-project/vllm/blob/b45766d680b3/vllm/lora/ops/triton_ops/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "缓存以 data_ptr tuple 为key；B offset缺失。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选固定 helper",
+        "url": "https://github.com/vllm-project/vllm/blob/d393a68548399265b3e560b3f730cf29126526f7/vllm/lora/ops/triton_ops/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "增加shape+stride与B offset；单slice不入dict。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 FP8 shrink helper",
+        "url": "https://github.com/vllm-project/vllm/blob/d393a68548399265b3e560b3f730cf29126526f7/vllm/lora/ops/triton_ops/lora_shrink_fp8_op.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "scale stride metadata加入layout key。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 FP8 expand helper",
+        "url": "https://github.com/vllm-project/vllm/blob/d393a68548399265b3e560b3f730cf29126526f7/vllm/lora/ops/triton_ops/lora_expand_fp8_op.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "仅返回地址向量；多slice仍按地址key，单slice不缓存。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选回归测试",
+        "url": "https://github.com/vllm-project/vllm/blob/d393a68548399265b3e560b3f730cf29126526f7/tests/lora/test_lora_ptr_cache.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "作者8/8与旧8/8失败，真实模型普通路径无异常。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base helper",
+        "url": "https://github.com/vllm-project/vllm/blob/fd2d787a09a06e20ca91f8bde53df750c022c33b/vllm/lora/ops/triton_ops/utils.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "本站同时控制 issue commit 与候选base行为。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "类似历史 issue/PR讨论",
+        "url": "https://github.com/vllm-project/vllm/issues/72984",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM project",
+          "status": "attributed",
+          "note": "维护者在 #79211 评论提及曾因未能正常推理复现而关闭。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "指针相同不保证当前stride和B offset一致；真实CPU helper可复现。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "single-slice缓存可能延长对象生命周期，候选去除单slice缓存。",
+        "sourceIndices": [
+          0,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "正常模型workflow尚未复现，候选已关闭未合入。",
+        "sourceIndices": [
+          0,
+          1,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "为什么相同data_ptr仍可能返回旧stride？",
+      "offset为什么不需要释放tensor也能错误？",
+      "single slice引用和allocator reserved如何区分？",
+      "为什么不能视为主线已修复？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "三套固定源码AST+真实CPU PyTorch tensor；H2D stub，GPU/Triton和真实模型未运行；作者正常workflow未复现。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "真实helper反例存在，但候选因正常服务不可复现而关闭",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                6
+              ],
+              "text": "vLLM issue #79211：LoRA triton helper LUT 只按 data_ptr 去缓存stride/hidden sizes与B offset，指针复用或同一张量更换offset可能命中旧metadata。候选 #79281 曾扩展key并去掉single-slice强引用；12月31日15:50北京已关闭、未合入。作者用RTX2070 Qwen3-0.6B 两adapter记录61,376次lookup，没有地址在正常workflow里出现第二种shape/stride/offset；维护者因此暂缓。不能说生产已出现错误或主线已修复。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "LoRA pointer LUT 缓存的是寻址元数据，不是 KV Cache",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "LoRA多slice路径给Triton kernel提供权重地址、各维stride；B还需要slice_start、hidden size与MAX_N；FP8 shrink scale还有scale stride。旧缓存假设profile_run后保持不变。相同数据地址并不充分标识view布局，且B offset变化不一定需要释放tensor。FP8 expand只缓存地址向量，当前候选仍按地址key，不应声称四个cache都改了layout key。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "两类不同的边界：缓存身份与对象生命周期",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "地址相等不等于元数据相等；helper反例与业务复现分离",
+              "caption": "候选已关闭未合入；多slice helper实际读到旧元数据，真实vLLM业务是否可达未证。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "nodes": [
+                {
+                  "id": "same",
+                  "label": "同一data_ptr序列",
+                  "detail": "不同view或allocator复用",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "key",
+                  "label": "旧key只含地址",
+                  "detail": "命中旧LUT",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "meta",
+                  "label": "新shape/stride/offset",
+                  "detail": "实际参数变了",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "wrong",
+                  "label": "旧metadata返回",
+                  "detail": "可能错误读写",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "guard",
+                  "label": "候选key含layout",
+                  "detail": "B另含offset",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "fresh",
+                  "label": "重建metadata",
+                  "detail": "新的stride与offset",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "kernel",
+                  "label": "真实kernel/输出",
+                  "detail": "需要独立业务证据",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "same",
+                  "to": "key",
+                  "label": "旧"
+                },
+                {
+                  "from": "same",
+                  "to": "meta",
+                  "label": "新view"
+                },
+                {
+                  "from": "key",
+                  "to": "wrong",
+                  "label": "hit"
+                },
+                {
+                  "from": "meta",
+                  "to": "guard",
+                  "label": "候选"
+                },
+                {
+                  "from": "guard",
+                  "to": "fresh",
+                  "label": "miss"
+                },
+                {
+                  "from": "wrong",
+                  "to": "kernel",
+                  "label": "风险"
+                },
+                {
+                  "from": "fresh",
+                  "to": "kernel",
+                  "label": "待验"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "四个具体入口",
+              "columns": [
+                "入口",
+                "旧key/引用",
+                "候选 #79281"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "_get_lora_a_ptr",
+                    "ptr tuple，缓存stride",
+                    "ptr+shape+stride；single不入dict"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "_get_lora_b_ptr",
+                    "ptr tuple，遗漏offset_start及layout",
+                    "offset+ptr+shape+stride；single不入dict"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "_get_shrink_lora_scale_ptr",
+                    "ptr tuple，缓存scale三维stride",
+                    "ptr+shape+stride；single不入dict"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "_get_expand_lora_scale_ptr",
+                    "ptr tuple，single保存tensor",
+                    "multi仍ptr tuple；single不入dict"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    2,
+                    3,
+                    4,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5
+              ],
+              "text": "single A/scale/expand直接返回权重对象；B single路径返回其view，也可能让原tensor保持存活。未包含device的候选不代表已解决跨device地址命名空间，也没有解决所有多slice缓存增长/清理或graph语义。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实际CPU张量对照，不把helper命中当服务故障",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                6
+              ],
+              "text": "issue作者H100报告：A相同地址新stride0=512、旧cache=1024；B offset 0→128仍返回[0,64]；FP8 shrink 2D→3D实际(64,8,1)旧返回(128,1,0)。作者没有提供实际模型正常推理异常。候选作者8个CPU回归通过、旧全失败；RTX2070 tests/test_layers.py 前后同为15失败/139通过/93跳过，9次普通生成token一致；额外61,376 lookup未观察到触发。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "本站固定issue commit、候选base、候选head三套源码 AST 提取 A/B/shrink/expand helper，真实PyTorch 2.8.0 CPU tensor与weakref；H2D替换为CPU torch.tensor，无Triton kernel或GPU。相同真实backing buffers确定性view不仿造地址；4类×6初始×6新shape×2 dtype×2 slices×2地址顺序=1,152/版本。旧issue/base各368错误（A112、B144、shrink112、expand0；全部地址顺序保持），候选0。另48 B offset控制旧36错，候选0；16 single-slice生命周期旧16未回收，候选0，清空dict后旧也释放。不是生产故障率。"
+            },
+            {
+              "type": "table",
+              "caption": "典型真实CPU反例",
+              "columns": [
+                "场景",
+                "旧 helper",
+                "候选",
+                "独立预期"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "A same backing (4,64,16)→(8,32,16)",
+                    "(1024,16,1)",
+                    "(512,16,1)",
+                    "(512,16,1)"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "B两slice offset0→128",
+                    "[0,64]",
+                    "[128,192]",
+                    "[128,192]"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "FP8 shrink 多slice shape改变",
+                    "可能旧stride",
+                    "重建stride",
+                    "从当前torch tensor计算"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "single slice 删除外部引用",
+                    "16/16弱引用仍存活",
+                    "0/16",
+                    "清空dict旧释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同指针顺序",
+                    "旧也重新计算",
+                    "正确",
+                    "负控，不是修复收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    4,
+                    5,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "不要因单测反例就把候选部署生产",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                6
+              ],
+              "text": "建议把本案加入升级/重启/sleep-wake/动态adapter的风险观察，而非采用关闭PR。先证明正在使用对应Triton LoRA路径、地址在同进程生命期真正被复用且布局/offset改变，再验证模型输出与内存。若标准部署中layout不可变、缓存生命周期跟随worker，本反例可能不可达；扩大key也可能增加lookup开销或缓存条目，与真实端到端收益无直接关系。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "验证实际生命周期而非孤立的地址命中",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "准出证据",
+              "columns": [
+                "阶段",
+                "现场观察",
+                "通过条件"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "实际路径",
+                    "精确vLLM/tag、LoRA backend、FP8/非FP8、TP、adapter动态更新方式",
+                    "确实使用对应helper"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "身份与metadata",
+                    "同worker epoch内地址、shape、stride、offset、adapter generation",
+                    "观察同一key变化的真实触发，否则标未复现"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "对象生命期",
+                    "reload/sleep wake/卸载后的缓存与allocated/reserved显存、GC",
+                    "区分allocator reserved与真实强引用；复现持续增长"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "模型结果",
+                    "相同模型adapter、seed/输入，冷热对照，完整stream、吞吐与SLO",
+                    "真实输出与独立复现通过；未复现不补丁推全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "把地址复用、offset 和正常workflow拆开",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实验矩阵",
+              "columns": [
+                "单项",
+                "最小对照",
+                "指标"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "同真实backing tensor新view",
+                    "same地址 vs reversed地址",
+                    "真实stride与LUT值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "B offset变化",
+                    "0→0 vs 0→128；1/2/3 slices",
+                    "slice_start与hidden_size"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "single引用",
+                    "删外部引用后GC；清dict后GC",
+                    "weakref与真实allocator状态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "正常推理workflow",
+                    "真实LoRA多adapter、reload/sleep wake、不同rank和模型",
+                    "是否出现同地址不同layout；token一致性"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "候选评审",
+                    "closed未合入；未来修正版的commit单独取证",
+                    "不做未经批准的线上变更"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    5,
+                    6
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "证据等级从helper到模型真实故障",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "独立验收",
+              "columns": [
+                "已有",
+                "缺失",
+                "决策"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "1,152+48+16/版本CPU实际控制",
+                    "GPU kernel与正常引擎可达性",
+                    "仅标helper反例"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "H100 issue helper复现",
+                    "正常模型输出实际影响",
+                    "保持观察不推断故障发生"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "RTX2070 61,376 lookup无触发",
+                    "H20/910、生产reload模式",
+                    "未复现不是绝对安全保证"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "PR关闭未合入",
+                    "后续有效修复/版本",
+                    "不标正式修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "关闭候选不等于问题不存在",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                6,
+                7
+              ],
+              "text": "截至2026-12-31 16:32北京，#79211 OPEN、#79281 CLOSED merged=false。固定候选 d393a68548399265b3e560b3f730cf29126526f7、base fd2d787a09a06e20ca91f8bde53df750c022c33b、issue b45766d680b3。仅CPU helper元数据和真实对象控制，未运行GPU/Triton、实际LoRA服务、Ascend或H20；记录真实workflow触发证据优先。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
