@@ -2380,6 +2380,33 @@ export const fieldPaths: FieldPath[] = [
     boundary:'#63359开放候选；作者Mac CPU206+574 subtest pass、11 skip、2既有bootstrap timeout。本站1920真实固定注册控制方法+8 retry+20 Neuron计数，transport/prepare等为spy，无完整NIXL网络、GPU/H20/910或生产数据。',
   },
 
+
+  {
+    id:'pd-decode-local-poll-admission',short:'P侧ACK已完成但D迟迟未入Waiting Queue',symptom:'P/D链路数据及ACK已结束，D侧出现短时admission gap，Decode单轮执行时间可能正常，TTFT仍抖动或错过下一批选择。',question:'是否本地metadata未落地、TP peers的poll状态共识迟缓、队列顺序/长度不一致，还是D预算/调度/网络本身卡住？',
+    first:'同request/attempt及各rank依次对齐ACK、metadata gate、local poll、MIN返回、waiting queue entry、batch selection、首token；取各阶段最晚rank时间。固定P/D镜像、真实host/TP拓扑、scheduler SHM配置、pending队列相同长度及有序请求身份。先核实CPU共识是否在关键路径，避免从TTFT或GPU忙度猜结论。',
+    evidence:[
+      {name:'状态与队列身份',look:'实际同rank有序pending request/attempt、每个poll值、metadata bootstrap_room和fake例外；所有rank同序同轮，等长不等于同一请求；空/非空或异长不可以静默处理。'},
+      {name:'本机collective与时序',look:'真实kind=pd exchange启用/回退、host/TP、SHM flag/sleep/namespace、32/33/512/513分段、tag与padding、Gloo次数和CPU时间。区分P侧ACK→D poll、MIN→waiting、waiting→batch selection及首token。'},
+      {name:'服务量化与独立恢复',look:'真实目标镜像、GPU、同模型/负载/缓存与并发，记录poll/admission p95、ACK到准入、TTFT/TPOT、完整请求及SLO goodput；队列异序/异长、tag wrap/跨机及异常超时、灰度回滚独立验收。'},
+    ],
+    branches:[
+      {condition:'ACK及metadata已齐，多个D rank在MIN共识或等待其下一轮poll，CPU区间占主要admission gap',next:'隔离核对#63362本机SHM优化的实际启用、每rank队列契约和fallback；同真实负载比较poll和ACK→admission，保留完整终态及SLO。'},
+      {condition:'metadata未齐、网络尚未完成、或post-MIN预算/调度等待才是瓶颈，或队列不一致',next:'先沿对应阶段排查；SHM不能补全状态、修复请求身份或解决GPU预算，异长/异序需独立根因和恢复；勿将作者GB300局部79%收益外推总TTFT。'},
+    ],
+    links:[
+      {stage:'原理',title:'#63362：metadata gate 后本机TP SHM MIN',href:'/radar/sglang-pd-decode-shm-poll-admission-contract/#report-mechanism',task:'观察4rank等待、32/33/512/513、fallback、同序条件和tag回绕。'},
+      {stage:'公开案例',title:'GB300真实admission配对与本地控制函数复验',href:'/radar/sglang-pd-decode-shm-poll-admission-contract/#report-evidence',task:'核对作者poll1.217→0.257ms、吞吐变化在噪声及本站合成4线程tag测试边界。'},
+      {stage:'动手验证',title:'逐rank队列身份、metadata、真实时序与SLO',href:'/radar/sglang-pd-decode-shm-poll-admission-contract/#report-experiments',task:'控制跨机fallback与空/异长，追踪request、rank和完整服务输出。'},
+      {stage:'补充反例',title:'P结果已就绪却还未提交KV是另一个阶段',href:'/field-guide/#pd-ready-result-post-gap',task:'把P侧结果退休/post前等待和D侧ACK后共识分开，避免错误归因。'},
+    ],
+    quiz:{context:'作者GB300 C32 poll→admission中位1.217→0.257ms，ACK→admission3.58→2.86ms，TTFT1745.1→1726.1ms，吞吐222.1→222.9tok/s/GPU变化在噪声。固定代码空队列直接return，非空异长报错。',question:'应如何验收D侧局部readiness优化？',choices:[
+      {label:'poll快79%，因此预计全局TTFT与吞吐改善79%。',feedback:'局部控制段不是完整关键路径；实际作者TTFT仅约1.1%改善，吞吐未证实。'},
+      {label:'确认每rank有序请求/metadata状态与实际共识、准入间隔，验证真实同负载的完整服务与回滚。',feedback:'正确。真实请求身份、相同poll顺序、空/非空与fallback都需要验；CPU/作者局部数据不能代替生产。'},
+      {label:'只要队列长度一样，就能保证每个请求的状态一致。',feedback:'按位置MIN要求同一请求的跨rank顺序一致；同长度不能证明身份相同。'},
+    ],correct:1},
+    boundary:'#63362开放候选；作者GB300两host P/D matched out-of-tree backend，局部admission改善，吞吐+0.4%处于噪声。本站360控制组、32资格、6异长、真实tag方法4线程10步，无实际Gloo/OS跨进程SHM/GPU或H20/910。',
+  },
+
 ];
 
 export function judgeFieldQuiz(quiz: FieldPath['quiz'], choice: number | null) {

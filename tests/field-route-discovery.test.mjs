@@ -143,5 +143,8 @@ test('local aliases, combined query, fullwidth case, negative controls and direc
  assert.deepEqual(ids('NIXL missing mamba','cache'),['pd-state-component-registration']);
  assert.deepEqual(ids('registration.keys.state','cache'),['pd-state-component-registration']);
  assert.deepEqual(ids('state count guard','release'),[]);
+ assert.deepEqual(ids('ACK admission','cache'),['pd-decode-local-poll-admission']);
+ assert.deepEqual(ids('SGLANG_OPT_SCHEDULER_SHM_SYNC','cache'),['pd-decode-local-poll-admission']);
+ assert.deepEqual(ids('513 Gloo fallback','release'),[]);
  assert.deepEqual(ids('不可能匹配的现象'),[]);
 });
