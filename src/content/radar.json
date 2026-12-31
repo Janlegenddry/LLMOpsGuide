@@ -269077,5 +269077,688 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-nixl-prepare-post-xfer-sampling-contract",
+    "kind": "analysis",
+    "title": "vLLM NIXL P/D 传输观测：Prepare、Post、Xfer到底分别在测什么？",
+    "summary": "开放候选新增成功handle prepare时延；作者两台H20 1K/32K mean 0.0700/1.2939ms。实际Python24配对窗口显示prepare与完成分母可不同；Post已含Xfer，目标SLO待验。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #78983 开放候选",
+        "url": "https://github.com/vllm-project/vllm/pull/78983",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "作者两台H20 Qwen3-32B Pull/Push窗口及测试。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧NIXL统计",
+        "url": "https://github.com/vllm-project/vllm/blob/b00d37929c50a7f5980ac3c97cce493a4cdf6992/vllm/distributed/kv_transfer/kv_connector/v1/nixl/stats.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧stats没有prepare_duration。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选NIXL统计",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/vllm/distributed/kv_transfer/kv_connector/v1/nixl/stats.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "独立样本、snapshot、aggregate、reduce、Python histogram。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选NIXL worker",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/vllm/distributed/kv_transfer/kv_connector/v1/nixl/base_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "仅成功make_prepped_xfer计时，锁只保护追加与swap。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选Pull worker",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/vllm/distributed/kv_transfer/kv_connector/v1/nixl/pull_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "普通及mixed READ由D发起。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选Push worker",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/vllm/distributed/kv_transfer/kv_connector/v1/nixl/push_worker.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "WRITE由P发起。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "Rust指标源码",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/rust/src/metrics/src/scheduler/kv_connector/nixl.rs",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "serde default，16 buckets与Python同。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "指标说明",
+        "url": "https://github.com/zhou-yuhan/vllm/blob/b9c5521f92de5c984c3e8423e7fcc714e913d887/docs/features/nixl_connector_usage.md",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "公开候选文档定义prepare/post/xfer和统计边界。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "相关大descriptor问题",
+        "url": "https://github.com/vllm-project/vllm/issues/55434",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "准备开销的发现线索，不将问题讨论当已解决。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "prepare成功handle独立于后续完成，Pull D/Push P；Post已包含于Xfer。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          4,
+          5,
+          7
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "真实CPU方法控制和作者H20测量属于不同证据层，样本分母不能任意拼接。",
+        "sourceIndices": [
+          0,
+          2,
+          3,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实目标镜像、引擎混版本、RDMA和端到端SLO需另验。",
+        "sourceIndices": [
+          0,
+          6,
+          7
+        ]
+      }
+    ],
+    "questions": [
+      "为什么prepare耗时原来不可见？",
+      "20业务请求为何80个样本？",
+      "prepare有数据而Xfer无完成数据时应如何解释？",
+      "为什么不能把Post再加到Xfer？"
+    ],
+    "related": [
+      {
+        "title": "NIXL远端TP握手契约",
+        "path": "/radar/vllm-nixl-requested-remote-tp-handshake-contract/"
+      },
+      {
+        "title": "故障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "公开固定候选源码、真实Python统计方法合成时钟/telemetry与指标spy，Rust仅静态桶；作者H20结果非本站RDMA或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "发现P/D传输慢，先确定是在准备handle还是传输后等待",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                7
+              ],
+              "text": "#78983是开放的可观测性候选，而不是NIXL加速或正式版本修复。旧Post与Xfer都从post开始，无法分辨make_prepped_xfer的host准备。候选新增vllm:nixl_prepare_time_seconds，成功handle独立记录，即使后续提交失败或完成telemetry不可用。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                6
+              ],
+              "text": "作者两台H20的Qwen3-32B对照直接有参考价值；本站另用实际Python stats、worker方法、Prom observe和合成时钟/telemetry执行24对情形，Rust只静态比桶。没有实测目标生产流量或RDMA速度。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么prepare样本数和传输完成样本数不应相等",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "NIXL描述符选择、host调用make_prepped_xfer、submit/post、观察DONE是不同节点。prepare从函数内部开始，之前数组索引/参数求值不包含；Xfer包含Post，不要再把Post相加。Pull普通/mixed READ计数在D，Push WRITE计数在P，按发起侧和engine/rank语义看。一次mixed READ可能构造多个handle，20业务请求不等于20样本。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "成功准备即记录，报告窗口与完成相关但不绑定",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "NIXL host prepare与Post/Xfer各自的时间起止和样本人群",
+              "caption": "prepare计时从make_prepped_xfer开始，不包括之前descriptor选择；Post包含于Xfer，不能再加一次。Pull D与Push P发起侧不同。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7
+              ],
+              "nodes": [
+                {
+                  "id": "ids",
+                  "label": "选择descriptor",
+                  "detail": "参数求值/索引准备",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "prepare",
+                  "label": "make_prepped_xfer",
+                  "detail": "成功返回handle才记prepare",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "post",
+                  "label": "submit / post",
+                  "detail": "Post包含于Xfer",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "done",
+                  "label": "观察DONE",
+                  "detail": "原生telemetry",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "snapshot",
+                  "label": "prepare样本",
+                  "detail": "独立窗口/角色",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "xfer",
+                  "label": "Xfer与Post样本",
+                  "detail": "成功完成且有telemetry",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "fail",
+                  "label": "异常/缺遥测",
+                  "detail": "分母单独标记",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "ids",
+                  "to": "prepare",
+                  "label": "参数已求值"
+                },
+                {
+                  "from": "prepare",
+                  "to": "post",
+                  "label": "handle"
+                },
+                {
+                  "from": "post",
+                  "to": "done",
+                  "label": "观察完成"
+                },
+                {
+                  "from": "prepare",
+                  "to": "snapshot",
+                  "label": "成功立即记录"
+                },
+                {
+                  "from": "done",
+                  "to": "xfer",
+                  "label": "完成遥测"
+                },
+                {
+                  "from": "post",
+                  "to": "fail",
+                  "label": "提交失败"
+                },
+                {
+                  "from": "done",
+                  "to": "fail",
+                  "label": "遥测缺失"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                2,
+                3,
+                4,
+                5
+              ],
+              "text": "worker用perf_counter_ns包围make_prepped_xfer；返回handle后的append受_xfer_stats_lock保护，NIXL调用自身在锁外，get_kv_connector_stats在相同锁内clone_and_reset。统计is_empty改为任意非空list；reduce在无成功Xfer但有prepare时依旧输出它的均值和P90。失败准备不进入prepare histogram；提交失败或缺native telemetry仍保留已成功准备样本。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                6,
+                7
+              ],
+              "text": "新聚合器setdefault能读缺prepare_duration的旧worker payload，Python observe使用get默认空序列，Rust serde default及16个bucket值对齐。旧聚合器反向读取新字段不保证兼容，本站实际旧方法KeyError。两个histogram人群和窗口不同，不可相减/相加分位数得单请求SLO。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者H20测量 + 本站固定源码独立控制",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "作者两台8×H20，Qwen3-32B，P TP4→D TP2，GPU BF16 KV/LBHNC，UCX双RoCE，无prefix cache。每行在3次warmup后drained窗口，各engine相邻scrape的delta；作者明确为局部诊断计时。"
+            },
+            {
+              "type": "table",
+              "caption": "作者原文数据（不是本站测量）",
+              "columns": [
+                "模式/长度",
+                "请求OK",
+                "Δprepare/Δxfer",
+                "mean prepare / xfer"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "main Pull 1024",
+                    "20/20",
+                    "无 / 80",
+                    "无 / 2.3488ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "main Pull 32768",
+                    "5/5",
+                    "无 / 20",
+                    "无 / 87.7594ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "patch Pull 1024 (D)",
+                    "20/20",
+                    "80 / 80",
+                    "0.0700 / 2.3094ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "patch Pull 32768 (D)",
+                    "5/5",
+                    "20 / 20",
+                    "1.2939 / 87.8115ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                },
+                {
+                  "cells": [
+                    "patch Push 1024 (P)",
+                    "20/20",
+                    "80 / 80",
+                    "0.0866 / 2.5899ms"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                6
+              ],
+              "text": "H20作者长输入prepare均值大于短输入，作者某报告interval descriptor为131072 vs4096；不是被证明全部差异都由descriptor数量造成，也不是证明patch减少Xfer。统计样本不是业务请求。本站24对真实方法模拟1/2/4 handles、4种结果、split/together窗口；2次成功100/300us prepare独立窗口计划完成数0，均值0.200、P90 0.280ms；后来逆序两完成累计prepare2/Xfer2。提交失败或遥测缺失prepare2/Xfer1；失败准备不计成功样本。显式race mock在prepare阻塞时snapshot none，成功后0.0001s；作者9 focused、早前562 Python、32 Rust tests。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "可见性改善不等价延迟改善",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                7
+              ],
+              "text": "短锁防止append/swap竞争，不串行整个NIXL调用。失去native telemetry不影响已记录prepare，不能用Xfer计数当所有请求成功率；prepare异常也不计入其成功分布，需另看失败计数。原有Post已含于Xfer，prepare与Xfer不同采样和不同窗口，P90相加/相减不代表业务P90。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "用分阶段计数定位P/D TTFT，而不是泛称网络慢",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                4,
+                5,
+                7
+              ],
+              "text": "锁定实际vLLM、NIXL、UCX、transport、模型、P/D角色与engine标签，检查metric是否存在以及delta分母；先对同request/attempt和handle进行trace。对比相同长度、KV layout、并发、冷热、descriptor数量，记录prepare成功/失败、post/xfer和遥测缺失；还要记录参数构造之前的排队、P完成和D真正入批。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                3,
+                7,
+                8
+              ],
+              "text": "若prepare异常先查host descriptor、CPU调度/锁与索引耗时；若prepare正常但Xfer拖长，继续拆post/链路/接收进度，检查缺遥测、burst和错误，不能仅从GPU平均利用率或带宽断言故障。实际目标引擎需独立SLO验证，候选先保留基线。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小复验矩阵",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "同实际版本/布局/角色的对照",
+              "columns": [
+                "控制",
+                "观测",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "准备成功后延迟完成",
+                    "prepare与Xfer独立delta，不同window",
+                    "计数不丢失，不强求相等"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "失败准备、提交失败、无遥测",
+                    "成功prepare、failure、native Xfer分别计数",
+                    "不把无样本当0耗时或失败"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "旧payload到新聚合+Python/Rust",
+                    "字段与桶、实际图表和mixed部署",
+                    "验证方向，不能反推兼容"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "不同seq和descriptor但匹配其它条件",
+                    "host prepare、post/xfer与端到端TTFT",
+                    "真正业务性能另测"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四道独立门",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "验收",
+              "columns": [
+                "门",
+                "已有",
+                "待验"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "身份",
+                    "候选固定SHA",
+                    "正式镜像和真实角色/rank"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "样本契约",
+                    "CPU方法及作者单样本验证",
+                    "真实混版本/多connector/遥测缺失"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实链路",
+                    "作者H20局部窗口",
+                    "用户目标PD实际拓扑与完整请求"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "未声明改善",
+                    "匹配SLO、生产灰度、回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    6,
+                    7
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "没有测试本地RDMA/NIXL或Rust运行",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                6
+              ],
+              "text": "固定base b00d37929c50a7f5980ac3c97cce493a4cdf6992 head b9c5521f92de5c984c3e8423e7fcc714e913d887。实际Python方法和合成时钟/遥测、Prom计数spy，Rust桶和serde静态核对；作者H20源报告独立归因。候选OPEN，不能当发布版或用户目标H20/910配置。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
