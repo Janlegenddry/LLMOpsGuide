@@ -263470,5 +263470,714 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-mooncake-proxy-bootstrap-ready-registration",
+    "kind": "analysis",
+    "title": "vLLM #79209：Prefill 健康检查已通过，Mooncake P/D 代理为什么仍然不 Ready？",
+    "summary": "候选把health/query和空注册表合并重试。独立118次实际注册函数及ASGI健康端点回放；54对首响应中6→36个完整连续映射，稀疏rank仍可假Ready。不是KV链路或真实GPU验证。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "KV Cache",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79209 Mooncake proxy bootstrap registration retry",
+        "url": "https://github.com/vllm-project/vllm/pull/79209",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "OPEN；作者明确例程代理的健康与bootstrap两阶段缺口，不是核心连接器GPU性能改动。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base 示例代理",
+        "url": "https://github.com/vllm-project/vllm/blob/afd85c20444aa718cbe81e6161d54b2bce15e656/examples/disaggregated/mooncake_connector/mooncake_connector_proxy.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "旧循环只重试health；query在循环外。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 head 示例代理",
+        "url": "https://github.com/vllm-project/vllm/blob/759a73f2d5d04a02e43be421254162d211ca96cf/examples/disaggregated/mooncake_connector/mooncake_connector_proxy.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "同一循环覆盖health、query及非空检查；转换rank及ready在循环外。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 head CPU回归测试",
+        "url": "https://github.com/vllm-project/vllm/blob/759a73f2d5d04a02e43be421254162d211ca96cf/tests/v1/kv_connector/unit/test_mooncake_proxy.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project",
+          "status": "attributed",
+          "note": "作者4组新增失败回归，HTTPX MockTransport与ASGITransport。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "固定候选把health和bootstrap query放入一个重试循环，但rank转换和完整性在循环外。",
+        "sourceIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "54对首响应实际协议回放中旧6、候选36对非空连续映射，候选仍6对稀疏rank假Ready及12对转换异常。",
+        "sourceIndices": [
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实请求、超时、P/D KV handoff、生产SLO、实际设备与正式版本均待验。",
+        "sourceIndices": [
+          0,
+          2
+        ]
+      }
+    ],
+    "questions": [
+      "为什么P /health200而proxy还503？",
+      "空map和稀疏map分别如何影响ready与路由？",
+      "一秒retry间隔是不是请求超时？",
+      "真实P/D生产放量还需要哪些证据？"
+    ],
+    "related": [
+      {
+        "title": "P/D IPv6 bootstrap控制面",
+        "path": "/radar/sglang-pd-ipv6-bootstrap-dp-rank-control-plane-contract/"
+      },
+      {
+        "title": "P/D交接与恢复路径",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "固定OPEN示例代理，真实HTTPX MockTransport、FastAPI ASGI /health、真实注册函数与cycle；合成HTTP故障、虚拟sleep，不是GPU/P/D真实数据面验证。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "P/D 启动卡住时，先分清 P 健康与 Bootstrap 注册，不要将 Proxy Ready 当成 KV Ready",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "vLLM #79209 是 Mooncake 示例代理的启动注册修复候选：Prefill /health 已返回200，bootstrap /query 仍可能遭遇瞬时503、连接异常或空注册map。旧代码只重试health，query失败直接退出后台注册任务；空map也可能导致ready被置位。候选将两个请求合并进重试循环，并要求非空。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3
+              ],
+              "text": "本站固定base/head实际源码、HTTPX mock与真实ASGI /health回放59对场景，共118个真实注册函数运行。54对可恢复/畸形首响应中，满足ready且每个prefiller有非空连续rank映射的数量由6对增至36对；仍有6对稀疏rank使候选ready=200而选出的rank没有对应engine_id，12对坏rank/缺engine_id仍使注册任务异常。另5对持续失败与空配置负控，不能称候选为完整启动门禁。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "为什么探针绿了、代理却仍然503？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "示例代理lifespan创建P/D HTTP clients、异步启动get_prefiller_info，并构造以dp_size遍历的轮询迭代器。/health读取app.state.ready；只有注册循环处理完所有prefill client才set。该事件未必代表每个P的数据传输能力或D端资源可用。"
+            },
+            {
+              "type": "table",
+              "caption": "观察面与状态边界",
+              "columns": [
+                "观察",
+                "可证明",
+                "不能证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P /health 200",
+                    "P探针当前应答",
+                    "bootstrap rank表有效"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "/query 200 & {}",
+                    "请求成功但无记录",
+                    "存在可路由engine"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "proxy /health 200",
+                    "ready事件置位",
+                    "rank覆盖、真实传输、业务完整"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "请求成功并满足SLO",
+                    "该次真实请求通过",
+                    "未来所有负载或版本均通过"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "一秒重试补上了query阶段，但未覆盖注册表结构",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "Prefill健康、注册元数据、Proxy Ready 和真实KV传输是四个不同阶段",
+              "caption": "固定 vLLM 示例代理. 非空只是候选的新增检查，不是注册schema完整性判据。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "nodes": [
+                {
+                  "id": "p",
+                  "label": "Prefill /health",
+                  "detail": "HTTP200仅说明探针成功",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "q",
+                  "label": "Bootstrap /query",
+                  "detail": "获得 DP registry",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "retry",
+                  "label": "暂时失败/空map",
+                  "detail": "候选等待1秒再health+query",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "rank",
+                  "label": "Registry → rank map",
+                  "detail": "非空≠完整、连续、有效",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "all",
+                  "label": "所有P处理完",
+                  "detail": "全局ready.set()",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "health",
+                  "label": "Proxy /health",
+                  "detail": "ready→200；未ready→503",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "compute"
+                },
+                {
+                  "id": "bad",
+                  "label": "稀疏rank/坏字段",
+                  "detail": "ready可能假阳性或任务异常",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "danger"
+                },
+                {
+                  "id": "wire",
+                  "label": "真实P/D请求",
+                  "detail": "KV传输与服务SLO另验",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "neutral"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "p",
+                  "to": "q",
+                  "label": "health OK"
+                },
+                {
+                  "from": "q",
+                  "to": "retry",
+                  "label": "503/连接/空"
+                },
+                {
+                  "from": "retry",
+                  "to": "p",
+                  "label": "重试"
+                },
+                {
+                  "from": "q",
+                  "to": "rank",
+                  "label": "truthy registry"
+                },
+                {
+                  "from": "rank",
+                  "to": "all",
+                  "label": "转换完成"
+                },
+                {
+                  "from": "rank",
+                  "to": "bad",
+                  "label": "稀疏/坏shape"
+                },
+                {
+                  "from": "all",
+                  "to": "health",
+                  "label": "ready"
+                },
+                {
+                  "from": "health",
+                  "to": "wire",
+                  "label": "另做真实请求"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "旧：while内health及raise_for_status；失败sleep(1)后继续，成功跳出while，随后query、raise_for_status和JSON解码位于重试外。head：health→query→data=response.json()→if data break 全部处于try，HTTPError与ValueError重试；每次失败仍sleep(1)。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "退出while后，两版都遍历data.items()访问dp_entry[engine_id]，用int(dp_rank)作key、dp_size=len(data)。稀疏示例{1:{engine_id:p1}}非空、dp_size=1，却仅有rank1；prefiller_cycle按range(dp_size)选rank0，后续真实源码索引dp_engine_id[rank]可触发KeyError。缺字段/坏rank转换不在新增重试内。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "注册按prefill_clients顺序执行，多个P中前一个长期不可用会阻塞之后的注册；现有HTTP client timeout=None，不能把一秒重试间隔理解成一次请求超时或完整截止时间。空prefill_clients直接ready.set，无路由能力；这也是配置层负控。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "独立CPU协议复验：实际注册函数、ASGI健康端点和路由迭代器",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "作者在PR中报告另一个base b45766d680b3d0c6f32510ffcb754279ca70b06c：新增4个测试失败3、通过5；候选8通过，另在Windows Python3.12复跑8通过。本站没有复刻作者的GPU或镜像；固定PR base/head用Python3.9、HTTPX0.28.1、FastAPI0.128.8，runpy载入完整代理文件。实际get_prefiller_info、/health与prefiller_cycle运行；HTTPX MockTransport模拟HTTP响应，ASGITransport调用健康端点，仅替换注册函数的sleep以记录虚拟1秒等待，最多5次等待后测试主动终止。"
+            },
+            {
+              "type": "table",
+              "caption": "54对首响应矩阵（3种健康×9种query×1或2个P）",
+              "columns": [
+                "类别",
+                "base",
+                "head"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "ready200且所有P非空连续rank",
+                    "6",
+                    "36"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "ready200但rank映射不符合连续/非空",
+                    "12",
+                    "6"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "ready503且注册异常",
+                    "36",
+                    "12"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "固定P数量，首次query失败后健康恢复",
+              "columns": [
+                "首query",
+                "旧结果",
+                "候选结果"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "503 / ConnectError",
+                    "任务异常，ready503",
+                    "重新health+query，ready200"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "空map / 无效JSON / JSON null",
+                    "空map假ready；无效/null失败",
+                    "再试，取得非空正常map"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "稀疏rank1",
+                    "ready200但选rank0无engine",
+                    "同样问题，非空不够"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                },
+                {
+                  "cells": [
+                    "缺engine_id / 非整数rank",
+                    "KeyError / ValueError",
+                    "同样异常，仍503"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "5对持续/配置负控：持续health503，两版在第5个虚拟sleep由测试主动终止，ready503；持续空map旧ready200却0 slot，候选等待；持续query连接/非法JSON旧立即异常，候选等待；零P两版ready200却没有slot。没有测真实网络挂起、全链路KV传输或真实服务成功率。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "重试能够吸收短暂启动错位，但不能吞掉错误、无限等或宣布错误健康",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "应将候选retry语义和生产策略分开评估。生产建议设有限总启动时限并记录health/query各自耗时和失败原因；输入schema、期望DP rank集合、唯一engine身份单独验证。不要盲目忽略所有异常，也不要把稀疏rank当成一般合法DP编号，需按实际引擎和路由协议确认；本例程对rank0..dp_size-1有明确假设。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2
+              ],
+              "text": "若重试期间配置信息改变或P重启，需记录注册世代/版本与实际D接入。不能据此次固定源码候选推断已有动态注册生命周期、超时/回退、熔断或在真实Mooncake/NCCL/RDMA数据面上的行为。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "现场先保留四种证据，再决定是启动顺序、注册还是数据面",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "仅在受控环境留存真实P与D的部署版本、P地址和bootstrap端口、代理版本；同次启动关联health状态、query HTTP/JSON状态、实际rank映射与期望P实例、ready变化以及后台任务异常。注意P端探针200不代表bootstrap成功；ready后先做一条真实P/D请求，验证KV handoff与完整输出，再按SLO压测。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3
+              ],
+              "text": "灰度验证瞬时503/连接失败和空表能否自动恢复；持续失败是否由明确时限诊断、不会永久假ready。注入缺rank、重复/坏identity、重启、不同P先后注册、多P拓扑等反例。分类记录就绪耗时P50/P95、ready假阳性、路由错误、完整请求成功率、TTFT/TPOT与回滚。这里只给验收方法，不建议直接修改生产AIGW/Mooncake配置。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "保持健康状态不变，只改变bootstrap结果或P数量",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "建议逐步回放",
+              "columns": [
+                "动作",
+                "应观察",
+                "仍需证明"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "P 200 / query503",
+                    "旧后台退出；候选sleep→health→query",
+                    "同启实例启动时限"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "P200 / query{}",
+                    "旧ready200；候选继续等待",
+                    "真实期望rank集合非空"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "只有rank1但dp_size=1",
+                    "两版ready200，实际cycle选择rank0缺key",
+                    "真实路由拒绝错误meta"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "持续失败、零配置",
+                    "等待或假ready，不能给业务流量",
+                    "明确超时、无P拒绝、告警及回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：健康、注册完整性、真实交付、部署与回退",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "上线准出独立证据",
+              "columns": [
+                "阶段",
+                "已验证",
+                "真实环境仍缺"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "健康→query重试",
+                    "真实源码118运行",
+                    "实际网络瞬时/持续故障、deadline"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "注册与路由",
+                    "连续性和稀疏反例",
+                    "期望rank集、世代与多P覆盖"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "请求交付",
+                    "未测真实KV",
+                    "P/D handoff、有效token、正确业务终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "cells": [
+                    "变更与稳定性",
+                    "OPEN候选与CPU控制",
+                    "正式版本、设备拓扑、匹配负载SLO、灰度及回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "仅限Mooncake示例代理，不能套用到所有P/D组件",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "text": "固定base afd85c20444aa718cbe81e6161d54b2bce15e656，head 759a73f2d5d04a02e43be421254162d211ca96cf。无真实模型、GPU、RDMA、K8s、AIGW、真实Mooncake connector和生产流量。source fixture只改变模拟HTTP响应与虚拟sleep；候选未合并，不宣告正式发布。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
