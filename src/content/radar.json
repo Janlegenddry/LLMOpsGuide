@@ -293611,5 +293611,917 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "sglang-priority-preemption-private-kv-page-credit",
+    "kind": "analysis",
+    "title": "SGLang 优先级抢占：为什么明明有可释放 KV 页，高优请求仍在排队？",
+    "summary": "OPEN #57452（12月31日更新）：抢占估算加入可释放私有KV页，排除保护与不兼容池；本站452次真实CPU选择+160门禁，目标生产未验。",
+    "publishedAt": "2026-12-12",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "SGLang",
+      "KV Cache",
+      "服务调度",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "SGLang #57452 OPEN（12月31日更新）",
+        "url": "https://github.com/sgl-project/sglang/pull/57452",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "作者64项CPU tests，真实CPU paged/SWA，NPU allocator CPU通过；昇腾硬件未测。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选 prefill_admission",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "抢占选择估算增加private tokens；release_running_requests仍仅传decode reservation。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 base prefill_admission",
+        "url": "https://github.com/sgl-project/sglang/blob/fb81322ceae42c27ff269ed9744f57b39a68c541/python/sglang/srt/managers/scheduler_components/prefill_admission.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "仅未来decode reservation参与选择。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 allocator capability",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/allocator/base.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "默认False；request_slot_reserve规则。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 Paged allocator",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/allocator/paged.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "opt-in；真实free_segment按页对齐及末页释放。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 Token allocator",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/allocator/token.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "opt-in page_size=1。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 PageInterleave",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/allocator/page_interleave.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "明确False，逻辑slots与物理pages不同。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 SWA allocator",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/allocator/swa.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "继承默认False，full/window容量分别计算。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 NPU paged 继承",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/hardware_backend/npu/allocator_npu.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "NPUPagedTokenToKVPoolAllocator继承paged，未实测Ascend。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 PrefillBudget",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/mem_cache/prefill_budget.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "remaining_total、逻辑页向上取整、offset释放。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定回归测试",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/test/registered/unit/managers/test_prefill_adder.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "64总量、16页、47 owned、16 protected；40可抢占，49拒绝。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 decode estimator",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/managers/scheduler_components/decode_token_estimator.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "running decode ratio与admitted decode估计。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定 retract_victim",
+        "url": "https://github.com/sgl-project/sglang/blob/bcd30a1c42f792355918bd73d4bf16c18dd7f6e0/python/sglang/srt/managers/schedule_batch.py",
+        "review": {
+          "category": "community",
+          "publisher": "SGLang project",
+          "status": "attributed",
+          "note": "实际retraction及失败abort处理；不保证总能恢复低优请求。"
+        },
+        "publishedAt": "2026-12-12",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "选择仅加opt-in私有页credit；真实释放与future reservation offset单独记账。",
+        "sourceIndices": [
+          1,
+          2,
+          3,
+          4,
+          9
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "作者和本站CPU 64 slots案例40可选/49拒绝，保护页保留。",
+        "sourceIndices": [
+          0,
+          4,
+          9,
+          10
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标硬件/真实模型服务、SWA/CP与低优业务终态需单独验证。",
+        "sourceIndices": [
+          0,
+          6,
+          7,
+          8,
+          12
+        ]
+      }
+    ],
+    "questions": [
+      "为何抢占前有空闲与可回收页仍不调度？",
+      "为什么 protected 长度需单独向上取整？",
+      "private credit和decode offset如何避免重复算？",
+      "如何设计高低优业务双向验收？"
+    ],
+    "related": [
+      {
+        "title": "现场排障证据地图",
+        "path": "/field-guide/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者CPU paged/SWA/NPU allocator测试；本站真实固定Torch allocator和选择函数，retraction/req/cache部分stub，非生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "有可回收 KV 却一直排队：抢占估算漏掉了什么？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                8,
+                9,
+                10
+              ],
+              "text": "SGLang #57452 OPEN，2026-12-12 提出，12-31 最新更新。旧优先级抢占只计低优 victim 未来 decode reservation，不计它已占用且可释放的 private KV pages；因此高优请求可能明明可腾出空间却被拒绝。候选仅对声明支持的 allocator 增加私有 committed KV 页 credit，排除 cache-protected prefix；真实 retraction 路径释放实际页，offset 仍只扣未来 reservation，避免重复计数。作者64项CPU tests，通过NPU allocator CPU控制、未测试昇腾设备。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "先分清 cache-protected 页、private页与未来 decode 预留",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                4,
+                9
+              ],
+              "text": "一个正在 decode 的请求可以同时占当前 committed KV 页与尚未申请的未来 token 预算。共享 prefix 的 page 可能被其他请求引用，不能直接计为该 victim 可释放容量。当前 private KV 的尾页即使只使用一部分，retraction释放时也是整页。故候选公式 max(0, ceil_page(owned_kv_len) − ceil_page(cache_protected_len))；注意两个长度各自向上取整而非先做差再取整。单位是 allocator/budget token slots，不是字节、GPU显存或已验证吞吐。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "先选择，再真正释放；保护页不能算 victim credit",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "抢占候选的两本账：未来 decode 预留与当前 private KV 真实释放",
+              "caption": "private credit只用于选择，不额外扣减reservation offset；真正 retraction 流程负责释放页。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                9,
+                12
+              ],
+              "nodes": [
+                {
+                  "id": "req",
+                  "label": "高优先级请求",
+                  "detail": "估算缺少多少 token slots",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "sort",
+                  "label": "排序低优 victim",
+                  "detail": "threshold / finished / beam / abort",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "reserve",
+                  "label": "未来 decode reservation",
+                  "detail": "running_decode estimator",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "kv"
+                },
+                {
+                  "id": "private",
+                  "label": "已占用 private KV pages",
+                  "detail": "仅 opt-in，排除保护页",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "gate",
+                  "label": "Σ可释放量 ≥ 缺口？",
+                  "detail": "选择够用才真的retract",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "no",
+                  "label": "拒绝：不动任何 victim",
+                  "detail": "缺口仍>0",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "release",
+                  "label": "offset + allocator 回收",
+                  "detail": "reservation与实际页分账",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "communication"
+                },
+                {
+                  "id": "retry",
+                  "label": "重新 admission / requeue",
+                  "detail": "实际请求终态另验",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "compute"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "req",
+                  "to": "sort",
+                  "label": "缺口"
+                },
+                {
+                  "from": "sort",
+                  "to": "reserve",
+                  "label": "估算"
+                },
+                {
+                  "from": "sort",
+                  "to": "private",
+                  "label": "opt-in"
+                },
+                {
+                  "from": "reserve",
+                  "to": "gate",
+                  "label": "剩余decode"
+                },
+                {
+                  "from": "private",
+                  "to": "gate",
+                  "label": "private pages"
+                },
+                {
+                  "from": "gate",
+                  "to": "no",
+                  "label": "不足"
+                },
+                {
+                  "from": "gate",
+                  "to": "release",
+                  "label": "足够"
+                },
+                {
+                  "from": "release",
+                  "to": "retry",
+                  "label": "真实释放"
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "实际源码选择与释放",
+              "columns": [
+                "阶段",
+                "候选",
+                "反例"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "缺口计算",
+                    "full_untruncated_fill_ids−prefix_len + admitted_decode−remaining_for_preemption",
+                    "prefill prefix 尚未匹配，保守上界"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "victim 资格",
+                    "低优排序；排除finished/beam/不可恢复abort/已选",
+                    "priority_diff必须大于threshold"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "未来 reservation",
+                    "estimator.running_decode",
+                    "ratio可能<1，非固定实际生成量"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "private credit",
+                    "opt-in + 非CP padded + holds_kv + 无session；分别向上取整",
+                    "SWA/PageInterleave/session/CP disabled，不把窗口或物理单位混同"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "选够才提交",
+                    "Σ reservation + private credit 达到缺口",
+                    "不足不 retract 任何候选"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实释放",
+                    "release_running_requests只传reservation；retract_victim实际free与requeue/abort",
+                    "不能把credit重复扣offset；失败要核验完整结果"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    6,
+                    7,
+                    9,
+                    11,
+                    12
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者 64-slot 对照与独立真实 Torch CPU 源码实测",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                4,
+                8,
+                9,
+                10,
+                11
+              ],
+              "text": "作者真实 CPU paged allocator，64 slots/page16，已分配48，owned=47，protected=16，剩余空闲16；victim decode reservation8，故初始有效remaining=8。新请求 max_new_tokens40 时缺32，旧只计8拒绝，候选8+32满足并实际释放两页，空闲变48；49时缺41、最多40，不抢占，避免把保护页算进来。作者另真实 SWA 回归：16可抢占，40拒绝；NPU paged CPU test通过，Ascend未验。"
+            },
+            {
+              "type": "table",
+              "caption": "真实 CPU 页释放对照（本站独立复现）",
+              "columns": [
+                "新请求预算",
+                "缺口",
+                "base 决策 / free",
+                "候选决策 / free"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "40",
+                    "32",
+                    "拒绝 / 16",
+                    "允许 / 48"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    4,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "49",
+                    "41",
+                    "拒绝 / 16",
+                    "拒绝 / 16"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    4,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11
+              ],
+              "text": "本站 Apple CPU Torch2.8.0 执行 exact base/head preempt_to_schedule、candidate private helper、完整 base/token/paged allocator类、固定 PrefillBudget与 estimator 选取函数；真实 torch alloc/free/free_segment，实际保护页 id 检查和 no-duplicate。request/running batch/tree cache、CP控制、retraction wrapper、外部硬件依赖为stub，budget手工初始化。同作者场景2组；再144组容量/页大小/单通过与双victim/need_sort staged free 场景，base可抢48、候选96；其中24组base选两victim而候选只选一个，48组base拒绝但候选可选，48组均不足。80组资格与禁用credit控制（实际paged allocator，session/holds/opt-out为测试stand-in）；160组实际helper门禁（SWA/PageInterleave/NPU继承capability flag，非整个allocator运行）。总452次真实 preemption 方法调用 +160 helper；仅CPU，不是实际模型/线上抢占率。"
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "减少不必要排队，也可能触发低优业务的额外重算",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                6,
+                7,
+                8,
+                12
+              ],
+              "text": "更准确的 credit 让高优请求得到合理资源，但不能只看 admission成功：被抢占请求可能重 prefill、KV offload或abort。若真实负载出现大量抢占，可能增加低优 TTFT、TPOT、重算、SLO violation。SWA/PageInterleave/CP/会话池语义复杂，不能默认打开计数。作者未测实际 GPU/NPU 量产服务收益。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "从缺口、选择、真实释放到回队/准入，四本事件账对齐",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "SRE 验收门禁",
+              "columns": [
+                "阶段",
+                "观察",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "选择前",
+                    "等待请求优先级、prefix预测、allocator类型、剩余reserve、page/owned/protected",
+                    "明确估算足够与不足阈值"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    9,
+                    10,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "选择",
+                    "threshold、合法victim、每个decode/私有页credit、所选数量",
+                    "不足时不改变victim或offset"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    9,
+                    10,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "释放",
+                    "实际 free pages/slots before-after、protected cache id、offset变化",
+                    "真实释放不重复；私有credit不二次扣offset"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    9,
+                    10,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务",
+                    "高优排队与TTFT、低优requeue/abort/recompute、完整输出及goodput",
+                    "同负载和路由对照，不能用单次抢占证明收益"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    2,
+                    4,
+                    9,
+                    10,
+                    12
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "最小边界回归：多一页与保护页不能越界",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际验证矩阵",
+              "columns": [
+                "输入",
+                "负控",
+                "预期"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "页16，owned47，protected16",
+                    "需要40 vs49",
+                    "私有32可释放，49不足不动"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "页1/8/16多请求",
+                    "partial tail和protected不同对齐",
+                    "credit按页计算、真实ID不重合"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "单/双victim",
+                    "不足/足够/超一slot",
+                    "合法最少前缀选择，保留不需牺牲者"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "SWA/PageInterleave/CP/session/holds false",
+                    "真实capability gates",
+                    "不计private，仍保留原decode reservation路径"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                },
+                {
+                  "cells": [
+                    "实际生产",
+                    "重放混合优先级请求",
+                    "观察两优先级完整终态、回滚条件与显存"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "算得更准 ≠ 自动达到可用性目标",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据分层",
+              "columns": [
+                "已有",
+                "未验",
+                "准出"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "作者64项CPU测试",
+                    "H20/910实际硬件和服务",
+                    "目标版本真实流量对照"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    8,
+                    10,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "本站452次真实CPU调用+160 helper",
+                    "SWA实际 allocator/CP padded、异步重traction完整路径",
+                    "仅固定源码控制，不夸大"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    8,
+                    10,
+                    12
+                  ]
+                },
+                {
+                  "cells": [
+                    "真实 private pages 释放",
+                    "实际低优重算/abort及新请求后续 admission",
+                    "同时对齐两方业务终态、TTFT P95和goodput"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    4,
+                    8,
+                    10,
+                    12
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "历史候选最新修订，非正式版本",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                8,
+                12
+              ],
+              "text": "固定 head bcd30a1c42f792355918bd73d4bf16c18dd7f6e0、base fb81322ceae42c27ff269ed9744f57b39a68c541。没有运行用户真实 SGLang/PD/AIGW、GPU或NPU。CPU retraction stub调用真实页释放，仅证明选定条件；SWA、CP padded与NPU硬件未在本站运行。等待合入正式版本与业务验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
