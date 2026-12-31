@@ -273276,5 +273276,936 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-moriio-write-terminal-failure-peer-recovery",
+    "kind": "analysis",
+    "title": "vLLM MoRIIO WRITE 失败：为什么D端一直deferred？v1.2.6的两道安全恢复门",
+    "summary": "Draft OPEN #79250 作者MI300X/Pollara idle后WRITE挂死。190组固定Python CPU对照验证终态、writer聚合和peer缓存清理；官方MoRI v1.2.6 #907 WR终态与#1157 peer reset独立，旧版本不能保证安全回收。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "PD 分离",
+      "GPU 通信",
+      "故障分析"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79250 Draft OPEN",
+        "url": "https://github.com/vllm-project/vllm/pull/79250",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "作者MI300X/Pollara，v0.36.0/mori1.2.4，WRITE deferred挂死；3轮恢复与900s soak仍待。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选MoRIIO engine",
+        "url": "https://github.com/praveingk/vllm/blob/cb10d65f7458184170d86bdc98746ae04731456d/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_engine.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "native/poll、definitive状态、notify/ACK、consumer聚合、deregister。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定基线MoRIIO engine",
+        "url": "https://github.com/vllm-project/vllm/blob/cb2d1077be85664a552fce40cf3d74bcd1820731/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_engine.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "旧finalize异常路径。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选MoRIIO connector",
+        "url": "https://github.com/praveingk/vllm/blob/cb10d65f7458184170d86bdc98746ae04731456d/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_connector.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "六张cache、remote_engine_id和精确peer范围、锁外deregister。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "固定候选MoRIIO common",
+        "url": "https://github.com/praveingk/vllm/blob/cb10d65f7458184170d86bdc98746ae04731456d/vllm/distributed/kv_transfer/kv_connector/v1/moriio/moriio_common.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "FatalTransferError与dst_engine_id。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "作者CPU测试",
+        "url": "https://github.com/praveingk/vllm/blob/cb10d65f7458184170d86bdc98746ae04731456d/tests/v1/kv_connector/unit/moriio/test_moriio_write_failure_recovery.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "6新增与12旧unit tests。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MoRI #831",
+        "url": "https://github.com/ROCm/mori/pull/831",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "失败QP替换。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MoRI v1.2.5 formal",
+        "url": "https://github.com/ROCm/mori/releases/tag/v1.2.5",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "11/6发布，包含#831。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MoRI #907",
+        "url": "https://github.com/ROCm/mori/pull/907",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "失败status等该transfer全部WR不再访问内存；旧状态可能过早Failed。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MoRI #1157",
+        "url": "https://github.com/ROCm/mori/pull/1157",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "DeregisterRemoteEngine重置整个peer旧QP、route、MR和session。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MoRI v1.2.6 formal",
+        "url": "https://github.com/ROCm/mori/releases/tag/v1.2.6",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / ROCm MoRI",
+          "status": "attributed",
+          "note": "12/26发布，明确包括#907和#1157；Python3.11/3.12 ROCm10.1 wheels及升级要求。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "Python fatal须全部statuses终态且至少一失败，pending保持普通错误，D聚合全部writer。",
+        "sourceIndices": [
+          0,
+          1,
+          4,
+          5
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "官方MoRI v1.2.6包含#907和#1157；v1.2.5替换QP不代替多WR终态保证。",
+        "sourceIndices": [
+          6,
+          7,
+          8,
+          9,
+          10
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "真实目标NIC/卡、通知投递、late write及完整恢复soak待验。",
+        "sourceIndices": [
+          0,
+          1,
+          3,
+          8,
+          9,
+          10
+        ]
+      }
+    ],
+    "questions": [
+      "为什么timeout不能立即释放D块？",
+      "为什么Failed状态须核对MoRI版本？",
+      "全部writer如何聚合？",
+      "重握手怎样证明重建QP？"
+    ],
+    "related": [
+      {
+        "title": "P/D交接排障",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "P/D传输与账本",
+        "path": "/radar/vllm-nixl-prepare-post-xfer-sampling-contract/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "作者设备观察与固定Python AST合成状态、时钟、通知与cache控制对照；官方MoRI版本独立核验，无真实RDMA或生产。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "P端错误后D端长期deferred，为什么只重启网关不恢复？",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0
+              ],
+              "text": "vLLM #79250 Draft OPEN：作者MI300X + AMD Pollara、v0.36.0/mori1.2.4、DeepSeek-V4.1-Flash TP8 EP8 1P1D llm-d链路，两次观察空闲约25分钟后WRITE报WR flush，后续走P的请求全部D deferred，直连D仍工作，EPP/Envoy重启无效，P重启才恢复。观察是特定环境，不证明空闲本身是根因。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                6,
+                7,
+                8,
+                9,
+                10
+              ],
+              "text": "候选检测全部status终态且至少一个失败，区分fatal与仍pending；尝试通知D、归还P source、清理peer会话。官方版本额外证明安全前提：v1.2.6 #907才明确Failed等待该transfer所有WR不再访问内存，#1157才重置peer；v1.2.5 QP替换不等于WR终态。旧1.2.4不能无条件保证D块回收安全。本站190组固定Python CPU合成对照，无RDMA。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "两种等待：请求终态与死peer后续恢复",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                6,
+                9
+              ],
+              "text": "旧WRITE transport异常后P处理本地source ACK，D未收到write_failed仍等待远端KV；后续同peer缓存session可能复用坏QP或旧MR。WR flush是结果而非一定能给出最初异步事件、链路老化或retry耗尽的因果。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                8,
+                9,
+                10
+              ],
+              "text": "D侧接到失败可能释放目的块并被新请求复用；一个pending WRITE晚到就可能覆盖新owner，因此超时不是quiescence。Python一组transfer statuses与每个status底层多个NIC/QP/WR是两层；旧MoRI状态失败可能早于同transfer其它WR完成。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "真正判断全部状态终态且至少一个失败，而不是所有失败",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "P/D WRITE 报错不等于可以释放D侧目的块：先证明没有后续写，再尝试通知并重建peer",
+              "caption": "Python的status-level判断依赖底层MoRI版本级WR终态；v1.2.6明确包含#907，不可把旧版本Failed等价所有WR停下。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                4,
+                8,
+                9,
+                10
+              ],
+              "nodes": [
+                {
+                  "id": "batch",
+                  "label": "P端 WRITE status",
+                  "detail": "每layer或组件状态",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "communication"
+                },
+                {
+                  "id": "scan",
+                  "label": "所有状态终态？",
+                  "detail": "≥1失败 + 全部完成",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "pending",
+                  "label": "仍有pending",
+                  "detail": "普通TransferError",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "no",
+                  "label": "不通知D回收",
+                  "detail": "仍可能late write",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "fatal",
+                  "label": "FatalTransferError",
+                  "detail": "status契约须可信",
+                  "column": 1,
+                  "row": 1,
+                  "tone": "danger"
+                },
+                {
+                  "id": "notify",
+                  "label": "write_failed",
+                  "detail": "每writer报告",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "communication"
+                },
+                {
+                  "id": "consumer",
+                  "label": "D聚合全部writer",
+                  "detail": "失败或成功终态",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "ack",
+                  "label": "P source ACK",
+                  "detail": "本transfer只一次",
+                  "column": 1,
+                  "row": 2,
+                  "tone": "control"
+                },
+                {
+                  "id": "invalidate",
+                  "label": "精确peer清六张缓存",
+                  "detail": "锁外deregister",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "kv"
+                },
+                {
+                  "id": "fresh",
+                  "label": "下一请求重握手",
+                  "detail": "v1.2.6才有peer reset",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "communication"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "batch",
+                  "to": "scan",
+                  "label": "等待/轮询"
+                },
+                {
+                  "from": "scan",
+                  "to": "pending",
+                  "label": "含pending"
+                },
+                {
+                  "from": "pending",
+                  "to": "no",
+                  "label": "未证明终态"
+                },
+                {
+                  "from": "scan",
+                  "to": "fatal",
+                  "label": "全部终态且失败"
+                },
+                {
+                  "from": "fatal",
+                  "to": "notify",
+                  "label": "通知尝试"
+                },
+                {
+                  "from": "notify",
+                  "to": "consumer",
+                  "label": "按sender聚合"
+                },
+                {
+                  "from": "fatal",
+                  "to": "ack",
+                  "label": "本地结算"
+                },
+                {
+                  "from": "ack",
+                  "to": "invalidate",
+                  "label": "下一步"
+                },
+                {
+                  "from": "invalidate",
+                  "to": "fresh",
+                  "label": "旧版本另验"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4,
+                8
+              ],
+              "text": "实际_batch_failed_definitively：Failed记any_failed，非成功且非失败立即False；空/全成功False；混合成功+失败而无pending为True。native wait与poll fallback在错误路径调用；fail_fast可前置结束等待，仍pending只能普通TransferError，不通知D、不invalidate。旧版本Failed的WR语义必须独立核对。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                4,
+                5
+              ],
+              "text": "实际_finalize_if_complete等writes_done达到expected、去重终态并取通知目标，清status、completion_notified置True，再等待。Fatal进入_abort：逐目标send_notify write_failed，异常catch后继续，_mark_request_done本地ACK且terminal一次，dst不为空才invalidate。普通TransferError上交worker handler，不走fatal通知；成功走write_done；真实投递不是调用本身。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2
+              ],
+              "text": "writer fields num_writers×pp_size；单writer无sender字段，多writer用[pp_rank,tp_rank]。D现有_record_writer_report按transfer id聚合，具名sender重复不加数量，有任意失败也要等所有writer报告再terminal；老不具名消息每个计一次，混版本去重仍需核验。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                3,
+                9,
+                10
+              ],
+              "text": "worker基于remote_host:handshake_port组合base ID；invalidate在handshake lock下取六张cache并集，匹配exact base或base+_dp，避免误清port63010；退出锁再调用deregister，失败记日志，旧绑定缺失no-op。重握手不代表底层QP一定重建。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "实际本地方法与作者设备记录是不同证据",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "真实wait函数AST 108组：3个status×3状态，native/poll×fail_fast",
+              "columns": [
+                "状态",
+                "实际判定",
+                "D通知资格"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "全成功",
+                    "4组 success",
+                    "正常write_done"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    4,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "全部终态且≥1失败（可含成功）",
+                    "28组 fatal",
+                    "仅状态契约可信才尝试失败通知"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    4,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "含pending（即使另有失败）",
+                    "76组 plain",
+                    "不因超时释放D块"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    4,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "table",
+              "caption": "实际Python control fixture",
+              "columns": [
+                "维度",
+                "观察",
+                "边界"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "48 finalize对照",
+                    "fatal通知所有目标、P ACK一次、可选invalidate；plain传播；成功通知异常另验",
+                    "合成notify异常，不证明真实投递或worker资源安全"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "22 consumer序列",
+                    "1/2/4 writers全失败组合、具名重复，全部答复才terminal",
+                    "没有真实跨rank传输"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "12 peer清理负控",
+                    "六张cache逐个存在；base与_dp/_tp清，端口前缀碰撞保留；deregister失败仍清控制面",
+                    "锁外调用spy，不证明底层重连"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    3,
+                    5
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                5
+              ],
+              "text": "作者18 CPU tests（6新+12旧）通过；同一MI300X/Pollara pair补充失败通知后D deferred归零观察；3轮idle→fail→next success及900s soak尚未完成，不能称已验证完整无重启自愈。"
+            },
+            {
+              "type": "table",
+              "caption": "正式MoRI版本能力证明",
+              "columns": [
+                "版本",
+                "官方新增",
+                "不能混淆"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "v1.2.4（作者故障）",
+                    "旧失败状态/会话语义",
+                    "Failed()不保证多WR停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.2.5（11/6）",
+                    "#831替换故障QP",
+                    "QP替换不是#907终态或#1157 peer reset"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "v1.2.6（12/26）",
+                    "#907失败等全部WR + #1157 deregister重置peer",
+                    "版本能力不代替实际目标镜像、混版本及真机验收"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    6,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "早失败与安全归还之间必须有真实传输栅栏",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                8,
+                9,
+                10
+              ],
+              "text": "MoRI #907说明一个status可能覆盖多个QP/WR，旧版本first error即Failed而其它WR仍在跑。从Python“所有status终态”不代表物理停止，尤其v1.2.4/1.2.5。旧deregister API的no-op只是控制面清理的描述，不能把失败通知或目的块回收也当安全。底层停止证明与版本纳入门。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                10
+              ],
+              "text": "v1.2.6 release含#907与#1157，有Python/ROCm/wheel升级要求。控制面清除、锁外deregister、失败通知异常分别观察；通知链断掉D仍可能deferred，pending仍原错误模式。READ端恢复、多rank lockstep和D接收超时不是该候选解决范围。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "P/D挂死先留证，不只看网络指标",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "分层核验",
+              "columns": [
+                "层",
+                "采集",
+                "不合格"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "请求与writer",
+                    "同request/attempt、transfer id、expected writers、PP/TP sender、failed_recving及deferred",
+                    "部分writer不能回收目的块"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "传输与资源",
+                    "实际MoRI版本/status/WR/QP终态、源ACK、目的块owner和复用、通知投递",
+                    "timeout或旧Failed不证明停止"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "peer恢复",
+                    "base与_dp/_tp、六张cache、deregister、新握手MR/QP及其它peer",
+                    "清cache不等于修复QP"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "服务与变更",
+                    "实际卡/镜像、完整输出、TTFT/TPOT/失败恢复时间、idle与回滚",
+                    "候选非正式生产修复"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    7,
+                    8,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "先检查late write，再谈无重启恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "隔离真机验证矩阵",
+              "columns": [
+                "变量",
+                "观察",
+                "通过"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "全terminal失败 vs pending+failed",
+                    "真实WR终态、目标槽位guard、通知到达",
+                    "未stop不释放或复用"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "多writer、重复或丢失通知、版本",
+                    "sender计数、D终态和有界恢复",
+                    "齐套才失败终态"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "peer重启/idle、prefix碰撞、deregister失败",
+                    "新MR/QP、其它peer进展",
+                    "修复单peer且不误伤"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "目标实际版本与升级",
+                    "完整生成SLO、3轮idle及soak",
+                    "正确与恢复均过，保留回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四道门，不能只测控制面就晋级",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "证据分层",
+              "columns": [
+                "门",
+                "已有",
+                "缺口"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "状态安全",
+                    "真实CPU108等待组合",
+                    "实际目标MoRI WR停止、late-write负控"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "通知与writer",
+                    "48 finalize、22 consumer",
+                    "真实投递、异构rank、worker处理与D释放"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "peer恢复",
+                    "12 CPU清理例、官方v1.2.6 reset",
+                    "实际目标镜像重连、其它peer、作者完整soak"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务上线",
+                    "作者现象",
+                    "正式版本、正确性、匹配SLO及回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    1,
+                    3,
+                    5,
+                    8,
+                    9,
+                    10
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "开放草稿，尤其不把旧版本等价安全",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                3,
+                8,
+                9,
+                10
+              ],
+              "text": "固定head cb10d65f7458184170d86bdc98746ae04731456d；base cb2d1077be85664a552fce40cf3d74bcd1820731。本站仅实际AST函数及合成状态、时钟、notify、锁、cache，无真实RDMA、MoRI C++、GPU或生产。#907及#1157已在v1.2.6 release，仍需候选调用与真机验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
