@@ -257006,5 +257006,888 @@
         }
       ]
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "vllm-glm54-fp8-megamoe-scale-format-gate",
+    "kind": "analysis",
+    "title": "vLLM #79191：GLM-5.4 同样是 FP8，为什么 MegaMoE 会让准确率从 92.9% 跌到 68.1%？",
+    "summary": "GLM-5.4-FP8 官方128×128与原始MXFP8 1×32不同；旧MegaMoE误读任意FP32 scale，仅保留指数。作者4×B300真实质量配对，本站固定420 gate、6归一、14 scale、5 tile CPU复核；正式版本和目标卡未测。",
+    "publishedAt": "2026-12-31",
+    "reviewedAt": "2026-12-31",
+    "topics": [
+      "vLLM",
+      "故障分析",
+      "推理编译",
+      "GPU 通信"
+    ],
+    "visibility": "public",
+    "containsPrivateData": false,
+    "sources": [
+      {
+        "title": "vLLM #79191 GLM-5.4 FP8 MegaMoE gate",
+        "url": "https://github.com/vllm-project/vllm/pull/79191",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "开放PR：作者4×B300、GSM8K1319、匹配flags，0.681→0.929。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "旧 MegaMoE selection/scale",
+        "url": "https://github.com/vllm-project/vllm/blob/26546a74cb5b85f8fc1a685f957d7b15ffe044d5/vllm/models/glm_loop/nvidia/ep_mega_moe.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "判断量化resolved标签，未查fp8 block size；实际_exponents。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选 MegaMoE selection/scale",
+        "url": "https://github.com/vllm-project/vllm/blob/51e7dc16596b98abb0e677dcdb75508eaa5d7e07/vllm/models/glm_loop/nvidia/ep_mega_moe.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "新增fp8严格[1,32]门，auto回退，explicit报错。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "GLM Loop arch converter",
+        "url": "https://github.com/vllm-project/vllm/blob/51e7dc16596b98abb0e677dcdb75508eaa5d7e07/vllm/transformers_utils/model_arch_config_convertor.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "有weight_block_size的raw mxfp8归一为fp8；plain MXFP8另走ModelOpt。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "vLLM ModelConfig 量化解析",
+        "url": "https://github.com/vllm-project/vllm/blob/51e7dc16596b98abb0e677dcdb75508eaa5d7e07/vllm/config/model.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "从arch config及override确定运行quantization，而非仅repo标签。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "MegaMoE kernel scale expansion",
+        "url": "https://github.com/vllm-project/vllm/blob/51e7dc16596b98abb0e677dcdb75508eaa5d7e07/vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "_expand_scale只按整数倍repeat_interleave复制已经转换的字节，不能找回mantissa。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "候选选择与精度测试",
+        "url": "https://github.com/vllm-project/vllm/blob/51e7dc16596b98abb0e677dcdb75508eaa5d7e07/tests/models/glm_loop/test_ep_mega_moe.py",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "128×128 auto false、explicit ValueError，作者27 pass。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "GLM-5.4-FP8 官方固定配置",
+        "url": "https://huggingface.co/zai-org/GLM-5.4-FP8/blob/8821d1de13c36c09d7eb89c3b5c95dc6d24599cd/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "实际读取quant_method fp8, weight_block_size [128,128], fmt e4m3 dynamic；未下载权重。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      },
+      {
+        "title": "GLM-5.4 原始官方固定配置",
+        "url": "https://huggingface.co/zai-org/GLM-5.4/blob/e123c583d8cea643b7fec941d9b4b925a4ca4c2b/config.json",
+        "review": {
+          "category": "community",
+          "publisher": "vLLM Project / Z.ai",
+          "status": "attributed",
+          "note": "实际读取quant_method mxfp8, weight_block_size [1,32], fmt e4m3 dynamic；不代表备用仓库。"
+        },
+        "publishedAt": "2026-12-31",
+        "accessedAt": "2026-12-31"
+      }
+    ],
+    "claims": [
+      {
+        "status": "inference",
+        "text": "实际官方GLM-5.4-FP8为128×128，GLM-5.4原始为1×32 MXFP8；raw与resolved标签不可混。",
+        "sourceIndices": [
+          3,
+          4,
+          7,
+          8
+        ]
+      },
+      {
+        "status": "inference",
+        "text": "固定候选只限制128×128/缺block误选，未实现正确scale转换；作者GSM8K数据与CPU字节分开。",
+        "sourceIndices": [
+          0,
+          1,
+          2,
+          5,
+          6
+        ]
+      },
+      {
+        "status": "pending",
+        "text": "目标生产H20/910、其他量化、实际权重与全业务正确性未验。",
+        "sourceIndices": [
+          0,
+          2,
+          6
+        ]
+      }
+    ],
+    "questions": [
+      "FP8与MXFP8为何可能显示同一resolved标签？",
+      "1.5的FP32 scale为何会变成1？",
+      "auto与显式backend遇128×128怎样处理？",
+      "线上效果与goodput如何分开验收？"
+    ],
+    "related": [
+      {
+        "title": "稳定性现场与准出门",
+        "path": "/field-guide/"
+      },
+      {
+        "title": "加速卡SKU与精确证据",
+        "path": "/radar/accelerator-sku-evidence-h20-910c-950pr-dt/"
+      },
+      {
+        "title": "950DT能力选择与回退",
+        "path": "/radar/ascend-950dt-28-core-wheel-topology-capability/"
+      }
+    ],
+    "report": {
+      "version": 1,
+      "scope": "来自官方固定模型config、固定AST选择/归一化方法、实际CPU torch正FP32 exponent及tile算术；模拟SM100/拓扑，未加载真实模型权重/GPU。作者B300评测单独归因。",
+      "sections": [
+        {
+          "id": "conclusion",
+          "title": "模型Ready、HTTP200、吞吐更高，却可能算法结果错误",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "公开#79191针对GLM-5.4-FP8 128×128 block FP8误选MegaMoE。相同resolved fp8标签掩盖scale格式差异，_exponents对FP32 scale只取指数位，1.5→1，mantissa静默丢失，_expand_scale再复制到kernel形状而未恢复精度。候选仅禁止不适用格式走MegaMoE：auto保持默认MoE，显式不支持则报错。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                6
+              ],
+              "text": "作者真实4×B300、DP4+EP/TP1、同serve flags与1319题GSM8K 5-shot C64，旧 MegaMoE 0.681，候选停用MegaMoE 0.929；无效回答0.001→0。更高准确率伴随较低吞吐，说明性能指标不能替代正确性。未证明H20/910或其它模型/全量效果。"
+            }
+          ]
+        },
+        {
+          "id": "background",
+          "title": "两份官方 checkpoint 的 raw config 本来就不同",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "实际官方固定config回读",
+              "columns": [
+                "仓库",
+                "raw quant_method",
+                "weight_block_size",
+                "fmt / activation"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "zai-org/GLM-5.4-FP8",
+                    "fp8",
+                    "[128,128]",
+                    "e4m3 / dynamic"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "zai-org/GLM-5.4",
+                    "mxfp8",
+                    "[1,32]",
+                    "e4m3 / dynamic"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    7,
+                    8
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                3,
+                4,
+                8
+              ],
+              "text": "GLM Loop arch converter对有weight_block_size的raw mxfp8改为fp8，ModelConfig基于arch config与override解析运行标签。因此官方原始MXFP8的raw字段不能直接代入 ep_mega_moe_enabled 的model_config.quantization；实际resolved fp8并保留1×32元数据。无block的plain mxfp8仍走其它native loader。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5,
+                7,
+                8
+              ],
+              "text": "普通128×128 block-FP8由一块128×128权重共享FP32 scale；1×32 MXFP8使用细粒度UE8M0指数scale。两者E4M3 weight数值格式相同也不意味着scale相容。1×32适配需要检查实际scale编码与layout，不能从仓库名称、FP8字样或GPU型号单独推断。"
+            }
+          ]
+        },
+        {
+          "id": "mechanism",
+          "title": "单独校验块格式，避免 silent numerical corruption",
+          "blocks": [
+            {
+              "type": "diagram",
+              "title": "同叫 FP8，权重scale粒度与编码可能不兼容",
+              "caption": "固定公开配置+真实源代码控制流与CPU exponent算术；不模拟完整模型或硬件精度。",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                7,
+                8
+              ],
+              "nodes": [
+                {
+                  "id": "a",
+                  "label": "GLM-5.4-FP8",
+                  "detail": "raw fp8 128×128 E4M3",
+                  "column": 0,
+                  "row": 0,
+                  "tone": "control"
+                },
+                {
+                  "id": "m",
+                  "label": "GLM-5.4",
+                  "detail": "raw mxfp8 1×32 E4M3",
+                  "column": 0,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "conv",
+                  "label": "arch converter",
+                  "detail": "两者 resolved block FP8",
+                  "column": 1,
+                  "row": 0,
+                  "tone": "compute"
+                },
+                {
+                  "id": "old",
+                  "label": "旧 gate",
+                  "detail": "fp8标签 → MegaMoE",
+                  "column": 2,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "ex",
+                  "label": "旧 _exponents",
+                  "detail": "FP32 1.5 → UE8M0 127 → 1",
+                  "column": 3,
+                  "row": 0,
+                  "tone": "danger"
+                },
+                {
+                  "id": "head",
+                  "label": "候选 gate",
+                  "detail": "严格校验fp8 [1,32]",
+                  "column": 2,
+                  "row": 1,
+                  "tone": "control"
+                },
+                {
+                  "id": "stock",
+                  "label": "128×128 auto",
+                  "detail": "default MoE；不静默损坏",
+                  "column": 3,
+                  "row": 1,
+                  "tone": "kv"
+                },
+                {
+                  "id": "mx",
+                  "label": "1×32",
+                  "detail": "可过这条gate，其余条件另验",
+                  "column": 2,
+                  "row": 2,
+                  "tone": "compute"
+                },
+                {
+                  "id": "explicit",
+                  "label": "explicit unsupported",
+                  "detail": "明确报错，不启动错格式",
+                  "column": 3,
+                  "row": 2,
+                  "tone": "danger"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "a",
+                  "to": "conv",
+                  "label": "fp8"
+                },
+                {
+                  "from": "m",
+                  "to": "conv",
+                  "label": "raw mxfp8归一"
+                },
+                {
+                  "from": "conv",
+                  "to": "old",
+                  "label": "旧仅标签"
+                },
+                {
+                  "from": "old",
+                  "to": "ex",
+                  "label": "mantissa丢失"
+                },
+                {
+                  "from": "conv",
+                  "to": "head",
+                  "label": "候选严格格式"
+                },
+                {
+                  "from": "head",
+                  "to": "stock",
+                  "label": "auto不支持"
+                },
+                {
+                  "from": "head",
+                  "to": "mx",
+                  "label": "1×32满足"
+                },
+                {
+                  "from": "head",
+                  "to": "explicit",
+                  "label": "显式不支持"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                4
+              ],
+              "text": "候选 ep_mega_moe_enabled 保留SM100 family、EP、DP×PCP>1、TP1、非batch invariant等要求。resolved fp8的weight_block_size必须精确等于[1,32]，128×128或缺block拒绝；auto返回False，显式deep_gemm_mega_moe ValueError，其他backend不走这条选择。resolved mxfp8/modelopt_mxfp8原排除条件不变，不能只把quant参数写成mxfp8来解决。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                5
+              ],
+              "text": "实际 _exponents：FP32按int32 view >>23后uint8，留下biased exponent；正有限normal scale的重建2^(byte−127)。0.75→0.5、1.5→1、约1.99→1；正power of two原值不变。实际 _expand_scale 对整数倍形状repeat_interleave并保持字节，不做再量化，非整除形状才报错。候选禁止错误路径，不实现128×128到MXFP8数学正确转换。"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "title": "作者模型质量实测与本站CPU逻辑、字节验证独立",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "作者 real GLM-5.4-FP8 4×B300 GSM8K 1319题、5shot、C64",
+              "columns": [
+                "指标",
+                "旧 main：MegaMoE有",
+                "候选：MegaMoE无"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "accuracy",
+                    "0.681",
+                    "0.929"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "invalid responses",
+                    "0.001",
+                    "0.000"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "total latency s",
+                    "128.901",
+                    "140.397"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "questions/s",
+                    "10.233",
+                    "9.395"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "总输出tokens",
+                    "143515",
+                    "130467"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                },
+                {
+                  "cells": [
+                    "output tok/s",
+                    "1113.370",
+                    "929.269"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    6
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                1,
+                2,
+                3,
+                5
+              ],
+              "text": "本站固定base/head AST：420配置（3 backend×7 resolved格式×5拓扑×2 SM100×2 invariant），44条返回/错误文字变化，其中8条enabled布尔变化（128×128、缺block，auto/explicit，DP或PCP可用）；实际源码converter方法以stub父类供raw config，6种raw归一；真实CPU torch2.8正FP32 14个scale exponent值和真实 _expand_scale 5种形状，3整除接受、2不整除拒绝。未运行执行器或模型权重、DeepGEMM kernel、真实GPU。"
+            },
+            {
+              "type": "table",
+              "caption": "实际CPU exponent算术（有限正normal FP32，不是模型logit误差）",
+              "columns": [
+                "原scale",
+                "byte",
+                "重建scale",
+                "相对误差"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "0.25",
+                    "125",
+                    "0.25",
+                    "0%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "0.75",
+                    "126",
+                    "0.5",
+                    "−33.33%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "1.5",
+                    "127",
+                    "1",
+                    "−33.33%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "约1.99",
+                    "127",
+                    "1",
+                    "−49.75%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "2",
+                    "128",
+                    "2",
+                    "0%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                },
+                {
+                  "cells": [
+                    "3.125",
+                    "128",
+                    "2",
+                    "−36%"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    1,
+                    2,
+                    5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tradeoffs",
+          "title": "拒绝不支持格式不是加速，也不是所有 FP8 都应停用 MegaMoE",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2
+              ],
+              "text": "作者同配置准确率提高24.8个百分点，但输出tokens/s和questions/s均降低；生成总tokens不同，吞吐不能看做同一算量的公平速度比。要比较服务质量与SLO-qualified goodput，固定请求分布、decode长度约束、成功终态和稳定并发。候选只修复错误选择，不声称为128×128新增正确MegaMoE支持。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                5,
+                6
+              ],
+              "text": "源码gate并非完整quant loader白名单：例如合成resolved none值未被该新增检查拒绝，不证明这种格式能实际构建。对1×32、compressed-tensors、模型架构及实际权重格式需分别验证其它约束；H20不属于作者SM100实例，不能据此声称适用H20或Ascend。"
+            }
+          ]
+        },
+        {
+          "id": "production",
+          "title": "线上效果回归要追溯真实权重而非只看模型名",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                3,
+                4,
+                7,
+                8
+              ],
+              "text": "固定完整checkpoint repo/commit、实际config raw与归一化后的quantization、block尺寸和scale tensor dtype/样本值、实际selection log、wheel/kernel、GPU SKU、TP/EP/DP/PCP、batch invariant。若启动日志出现MegaMoE但128×128 block FP8，先隔离配方重复评测并核对actual backend，不盲目调采样或重训。"
+            },
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                2,
+                6
+              ],
+              "text": "目标镜像基于同输入/同采样、相同正确性评测集与真实长混业务流量；比较旧/候选默认backend，记录完整输出、工具/短码/复读等实际业务指标、SLO-qualified goodput、失败分母与回滚。不要只比较请求200、TPOT或GPU利用率。"
+            }
+          ]
+        },
+        {
+          "id": "experiments",
+          "title": "版本和量化格式先归因，再做匹配质量与吞吐",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "准出实验",
+              "columns": [
+                "实验",
+                "负控",
+                "验收"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "元数据",
+                    "raw mxfp8 1×32 vs fp8 128×128 vs missing block",
+                    "resolved quant type与actual scale dtype/geometry一致"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "选择器",
+                    "auto/explicit、SM100、DP/PCP/EP/TP、batch invariant",
+                    "不适用格式回退或明确拒绝，真实kernel日志"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "数学与真实权重",
+                    "power-of-two与arbitrary FP32 scale、不同tile粒度",
+                    "实际权重正确性、无silent rounding错误"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "业务负载",
+                    "同flags、完整请求、固定采样与评测分母",
+                    "质量、有效goodput、p95 TTFT/TPOT、回滚"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "acceptance",
+          "title": "四门：正确权重、真实选型、完整质量、服务恢复",
+          "blocks": [
+            {
+              "type": "table",
+              "caption": "当前证据与未验项",
+              "columns": [
+                "门",
+                "已有",
+                "缺失"
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    "配置身份",
+                    "官方两个固定config，实际converter",
+                    "目标镜像真实scale tensor与完整权重"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "选型正确",
+                    "固定AST guard/CPU数学，作者27 UT",
+                    "目标卡与实际kernel、所有format/拓扑"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "完整质量",
+                    "作者B300 GSM8K配对",
+                    "其他真实业务评测与完整请求SLO"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                },
+                {
+                  "cells": [
+                    "版本回滚",
+                    "开放PR，作者撤销两项测试失败",
+                    "正式合并/目标镜像、灰度回退"
+                  ],
+                  "basis": "inference",
+                  "sourceIndices": [
+                    0,
+                    2,
+                    3,
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "title": "开放PR、作者设备和本站CPU实验严格分开",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "basis": "inference",
+              "sourceIndices": [
+                0,
+                1,
+                2,
+                3,
+                5,
+                6,
+                7,
+                8
+              ],
+              "text": "固定base 26546a74cb5b85f8fc1a685f957d7b15ffe044d5，head 51e7dc16596b98abb0e677dcdb75508eaa5d7e07。作者使用vllm nightly image加固定Python source、B300真实模型；GSM8K针对一组配方，不是全面模型能力。本站仅官方配置元数据、真实CPU AST/字节与模拟选择器实参，无权重、GPU或实际DeepGEMM。正式版本、H20/910和完整业务稳定性均待验证。"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]
